@@ -29,6 +29,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.Window
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
@@ -58,8 +59,8 @@ import kotlin.math.roundToInt
 /**
  * Zero-Compose, pure native Android View floating screenshot action bar.
  * Inflates in milliseconds with minimal RAM (~1-2 MB) when waking from cold idle,
- * runs hardware RenderThread 120Hz spring animations, and applies real Android 12+
- * Window.setBackgroundBlurRadius() frosted glass blur strictly clipped to the rounded bar.
+ * runs hardware RenderThread 120Hz spring animations, and renders frosted glass via
+ * a 1/4-scale (1/16th-pixel) downsampled hardware-cached RenderEffect backdrop.
  */
 class OverlayManager(
     private val context: Context,
@@ -102,6 +103,7 @@ class OverlayManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bgScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var overlayDialog: Dialog? = null
+    private var activeBackdropView: DownsampledBlurBackdropView? = null
     private var thumbLoadJob: Job? = null
     private var windowAnimator: ValueAnimator? = null
     private var progressAnimator: ObjectAnimator? = null
@@ -119,12 +121,13 @@ class OverlayManager(
 
         val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val density = context.resources.displayMetrics.density
-        val screenWidthPx = context.resources.displayMetrics.widthPixels
+        val (screenWidthPx, navBottomInsetPx, statusTopInsetPx) = resolveWindowMetrics(windowManager, density)
         val maxRefresh = resolveMaxRefreshRate()
         val isDark = resolveDarkMode(settings.themeMode)
+        val hasRealImage = screenshot.uriString.isNotBlank() || screenshot.filePath.isNotBlank()
         val crossBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
-        val palette = resolvePalette(isDark, crossBlurSupported)
+        val palette = resolvePalette(isDark, crossBlurSupported || hasRealImage)
 
         val themedContext = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_NoActionBar)
         val dialog = Dialog(themedContext).apply {
@@ -140,9 +143,17 @@ class OverlayManager(
 
         val baseX = if (isVertical) dp(10f, density) else 0
         val baseY = when (hudPosition) {
-            HudPosition.RIGHT_VERTICAL -> dp(88f, density)
-            HudPosition.BOTTOM_DOCK -> dp(22f, density)
-            HudPosition.TOP_ISLAND -> dp(42f, density)
+            HudPosition.RIGHT_VERTICAL -> navBottomInsetPx + dp(68f, density)
+            HudPosition.BOTTOM_DOCK -> navBottomInsetPx + dp(14f, density)
+            HudPosition.TOP_ISLAND -> statusTopInsetPx + dp(10f, density)
+        }
+
+        val horizontalBarWidthPx = (screenWidthPx - dp(24f, density))
+            .coerceIn(dp(296f, density), dp(460f, density))
+        val targetWindowWidth = if (isVertical) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            horizontalBarWidthPx
         }
 
         // Exact rounded glass outline used by SurfaceFlinger to clip live cross-window blur
@@ -153,46 +164,7 @@ class OverlayManager(
             setStroke(dp(1f, density).coerceAtLeast(1), palette.glassBorder)
         }
 
-        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        win.setBackgroundDrawable(glassDrawable)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && crossBlurSupported) {
-            runCatching { win.setBackgroundBlurRadius(dp(30f, density)) }
-        }
-
         val enterSlidePx = if (isVertical) 82f * density else 94f * density
-        val attrs = win.attributes.apply {
-            type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-            format = PixelFormat.TRANSLUCENT
-            width = if (isVertical) {
-                WindowManager.LayoutParams.WRAP_CONTENT
-            } else {
-                (screenWidthPx - dp(28f, density)).coerceAtLeast(dp(260f, density))
-            }
-            height = WindowManager.LayoutParams.WRAP_CONTENT
-            gravity = when (hudPosition) {
-                HudPosition.RIGHT_VERTICAL -> Gravity.END or Gravity.BOTTOM
-                HudPosition.BOTTOM_DOCK -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                HudPosition.TOP_ISLAND -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            }
-            x = if (isVertical) (baseX - enterSlidePx).roundToInt() else baseX
-            y = if (isVertical) baseY else (baseY - enterSlidePx).roundToInt()
-            alpha = 0f
-            windowAnimations = 0
-            if (maxRefresh > 60f) {
-                preferredRefreshRate = maxRefresh
-            }
-        }
-        win.attributes = attrs
 
         fun updateWindowTransform(dxPx: Float, dyPx: Float, windowAlpha: Float) {
             if (!dialog.isShowing) return
@@ -272,7 +244,8 @@ class OverlayManager(
             if (isVertical) {
                 setPadding(dp(9f, density), dp(10f, density), dp(9f, density), dp(10f, density))
             } else {
-                setPadding(dp(12f, density), dp(10f, density), dp(12f, density), dp(10f, density))
+                minimumWidth = horizontalBarWidthPx
+                setPadding(dp(10f, density), dp(9f, density), dp(10f, density), dp(10f, density))
             }
         }
 
@@ -316,8 +289,8 @@ class OverlayManager(
         }
 
         // Rounded live screenshot thumbnail view
-        val thumbW = if (isVertical) dp(44f, density) else dp(48f, density)
-        val thumbH = if (isVertical) dp(52f, density) else dp(62f, density)
+        val thumbW = dp(44f, density)
+        val thumbH = if (isVertical) dp(52f, density) else dp(56f, density)
         val thumbImage = ImageView(themedContext).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageResource(R.drawable.ic_hud_image)
@@ -342,10 +315,17 @@ class OverlayManager(
             }
         }
 
-        // Load hardware-cached Bitmap directly on IO thread
-        if (screenshot.uriString.isNotBlank() || screenshot.filePath.isNotBlank()) {
-            val reqW = if (isVertical) 120 else 160
-            val reqH = if (isVertical) 150 else 220
+        val backdropView = DownsampledBlurBackdropView(
+            context = themedContext,
+            density = density,
+            targetBlurDp = 68f
+        )
+        activeBackdropView = backdropView
+
+        // Load hardware-cached Bitmap & downsampled 1/4-scale backdrop crop on IO thread
+        if (hasRealImage) {
+            val reqW = if (isVertical) 160 else 220
+            val reqH = if (isVertical) 240 else 280
             thumbLoadJob = bgScope.launch {
                 for (attempt in 0 until 3) {
                     val bmp = ThumbnailCache.loadBitmapFast(
@@ -356,11 +336,34 @@ class OverlayManager(
                         reqHeight = reqH
                     )
                     if (bmp != null) {
+                        val downsampledBackdrop = DownsampledBlurBackdropView.buildDownsampledCrop(
+                            source = bmp,
+                            hudPosition = hudPosition
+                        )
                         withContext(Dispatchers.Main) {
                             if (overlayDialog === dialog && dialog.isShowing) {
                                 thumbImage.imageTintList = null
                                 thumbImage.scaleType = ImageView.ScaleType.CENTER_CROP
                                 thumbImage.setImageBitmap(bmp)
+                                if (downsampledBackdrop != null) {
+                                    backdropView.setDownsampledBitmap(downsampledBackdrop)
+                                    // Move single tint + glass rim onto content layer above blurred backdrop
+                                    root.background = GradientDrawable().apply {
+                                        shape = GradientDrawable.RECTANGLE
+                                        cornerRadius = 28f * density
+                                        setColor(palette.glassBg)
+                                        setStroke(dp(1f, density).coerceAtLeast(1), palette.glassBorder)
+                                    }
+                                    glassDrawable.setColor(Color.TRANSPARENT)
+                                    glassDrawable.setStroke(0, Color.TRANSPARENT)
+                                    // Disable per-frame cross-window blur now that the 1/16th-pixel
+                                    // hardware-cached RenderEffect layer is active
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        runCatching { win.setBackgroundBlurRadius(0) }
+                                    }
+                                }
+                            } else if (downsampledBackdrop != null && !downsampledBackdrop.isRecycled) {
+                                downsampledBackdrop.recycle()
                             }
                         }
                         break
@@ -382,8 +385,12 @@ class OverlayManager(
             if (open) progressAnimator?.pause() else progressAnimator?.resume()
         }
 
-        val podSize = dp(44f, density)
-        val podCorner = 15f * density
+        val thumbGap = dp(8f, density)
+        val horizontalInnerWidth = horizontalBarWidthPx - dp(20f, density)
+        val horizontalPodSize = ((horizontalInnerWidth - thumbW - thumbGap - dp(15f, density)) / 6)
+            .coerceIn(dp(36f, density), dp(46f, density))
+        val podSize = if (isVertical) dp(44f, density) else horizontalPodSize
+        val podCorner = if (isVertical) 15f * density else 14f * density
         val iconSize = dp(20f, density)
         val vGap = dp(7f, density)
 
@@ -504,7 +511,7 @@ class OverlayManager(
             }
             contentRow.addView(
                 thumbCard,
-                LinearLayout.LayoutParams(thumbW, thumbH).apply { marginEnd = dp(10f, density) }
+                LinearLayout.LayoutParams(thumbW, thumbH).apply { marginEnd = thumbGap }
             )
 
             mainActionsView = LinearLayout(themedContext).apply {
@@ -520,7 +527,7 @@ class OverlayManager(
                     }
                     addView(
                         cell,
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        LinearLayout.LayoutParams(0, podSize, 1f).apply {
                             if (idx < horizontalOrder.lastIndex) marginEnd = dp(2f, density)
                         }
                     )
@@ -536,17 +543,17 @@ class OverlayManager(
                 }
                 addView(
                     backPod,
-                    LinearLayout.LayoutParams(dp(42f, density), podSize).apply { marginEnd = dp(5f, density) }
+                    LinearLayout.LayoutParams(podSize, podSize).apply { marginEnd = dp(5f, density) }
                 )
                 val presets = listOf(1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h")
                 presets.forEachIndexed { idx, (mins, label) ->
-                    val chip = buildTimerChip(themedContext, label, palette, 14f * density, hapticsEnabled) {
+                    val chip = buildTimerChip(themedContext, label, palette, 13f * density, hapticsEnabled) {
                         closeWithAnimation(OverlayAction.DeleteAfter(mins))
                     }
                     addView(
                         chip,
                         LinearLayout.LayoutParams(0, podSize, 1f).apply {
-                            if (idx < presets.lastIndex) marginEnd = dp(5f, density)
+                            if (idx < presets.lastIndex) marginEnd = dp(4f, density)
                         }
                     )
                 }
@@ -570,11 +577,77 @@ class OverlayManager(
             )
         }
 
-        dialog.setContentView(root)
+        // Clipped rounded glass host combining the 1/4-scale RenderEffect backdrop with foreground actions
+        val glassHost = FrameLayout(themedContext).apply {
+            outlineProvider = RoundedRectOutlineProvider(28f * density)
+            clipToOutline = true
+            if (!isVertical) {
+                minimumWidth = horizontalBarWidthPx
+            }
+            addView(backdropView, FrameLayout.LayoutParams(0, 0))
+            addView(
+                root,
+                FrameLayout.LayoutParams(
+                    if (isVertical) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            backdropView.updateTargetSize(right - left, bottom - top)
+        }
+
+        // Attach content view FIRST so PhoneWindow.installDecor() cannot reset our window width/flags
+        dialog.setContentView(
+            glassHost,
+            ViewGroup.LayoutParams(targetWindowWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+
+        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        win.setBackgroundDrawable(glassDrawable)
+        win.setLayout(targetWindowWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+        val attrs = win.attributes.apply {
+            type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            format = PixelFormat.TRANSLUCENT
+            width = targetWindowWidth
+            height = WindowManager.LayoutParams.WRAP_CONTENT
+            gravity = when (hudPosition) {
+                HudPosition.RIGHT_VERTICAL -> Gravity.END or Gravity.BOTTOM
+                HudPosition.BOTTOM_DOCK -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                HudPosition.TOP_ISLAND -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            }
+            x = if (isVertical) (baseX - enterSlidePx).roundToInt() else baseX
+            y = if (isVertical) baseY else (baseY - enterSlidePx).roundToInt()
+            alpha = 0f
+            windowAnimations = 0
+            if (maxRefresh > 60f) {
+                preferredRefreshRate = maxRefresh
+            }
+        }
+        win.attributes = attrs
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && crossBlurSupported) {
+            // Lightweight fallback live blur until the downsampled RenderEffect backdrop attaches
+            val fallbackBlurPx = dp(28f, density).coerceIn(40, 88)
+            runCatching { win.setBackgroundBlurRadius(fallbackBlurPx) }
+        }
         overlayDialog = dialog
 
         try {
             dialog.show()
+            // Re-assert exact window width after show() in case OEM PhoneWindow adjusts dialog bounds
+            if (!isVertical && win.attributes.width != horizontalBarWidthPx) {
+                win.setLayout(horizontalBarWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
             // Hardware 120Hz spring entrance
             windowAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
                 duration = 230L
@@ -607,6 +680,9 @@ class OverlayManager(
             setTextColor(palette.amber)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1
+            isSingleLine = true
+            setPadding(0, 0, 0, 0)
             gravity = Gravity.CENTER
             background = pillDrawable(palette.amberBg, cornerPx)
             attachSpringClick(hapticsEnabled, onClick)
@@ -683,39 +759,41 @@ class OverlayManager(
 
         return if (isDark) {
             val primary = dynamicPrimary ?: 0xFFA8C7FA.toInt()
+            val basePrimaryBg = dynamicPrimaryBg ?: 0xFF1F3760.toInt()
             HudPalette(
                 isDark = true,
-                glassBg = if (blurEnabled) 0xB8181C24.toInt() else 0xF0181C24.toInt(),
-                glassBorder = 0x38FFFFFF,
+                glassBg = if (blurEnabled) 0x6E141822.toInt() else 0xF0181C24.toInt(),
+                glassBorder = if (blurEnabled) 0x52FFFFFF else 0x38FFFFFF,
                 primary = primary,
-                primaryBg = dynamicPrimaryBg ?: 0xFF1F3760.toInt(),
+                primaryBg = if (blurEnabled) ((basePrimaryBg and 0x00FFFFFF) or 0xB8000000.toInt()) else basePrimaryBg,
                 onPrimaryContainer = primary,
-                neutralBg = 0xCC282D38.toInt(),
+                neutralBg = if (blurEnabled) 0x99262C38.toInt() else 0xCC282D38.toInt(),
                 onSurface = 0xFFE6E8EE.toInt(),
                 onSurfaceMuted = 0xFF9AA0AD.toInt(),
-                trackBg = 0x2BFFFFFF,
+                trackBg = 0x38FFFFFF,
                 mint = 0xFF34D399.toInt(),
-                mintBg = 0x3334D399,
+                mintBg = 0x3D34D399,
                 amber = 0xFFFBBF24.toInt(),
-                amberBg = 0x33FBBF24,
+                amberBg = 0x3DFBBF24,
                 crimson = 0xFFF87171.toInt(),
-                crimsonBg = 0x33F87171,
+                crimsonBg = 0x3DF87171,
                 cyan = 0xFF38BDF8.toInt(),
-                cyanBg = 0x3338BDF8
+                cyanBg = 0x3D38BDF8
             )
         } else {
             val primary = dynamicPrimary ?: 0xFF1A73E8.toInt()
+            val basePrimaryBg = dynamicPrimaryBg ?: 0xFFDCE8FF.toInt()
             HudPalette(
                 isDark = false,
-                glassBg = if (blurEnabled) 0xBDFFFFFF.toInt() else 0xF4FFFFFF.toInt(),
-                glassBorder = 0x80CBD5E1.toInt(),
+                glassBg = if (blurEnabled) 0x7AFFFFFF.toInt() else 0xF4FFFFFF.toInt(),
+                glassBorder = if (blurEnabled) 0xB8FFFFFF.toInt() else 0x80CBD5E1.toInt(),
                 primary = primary,
-                primaryBg = dynamicPrimaryBg ?: 0xFFDCE8FF.toInt(),
+                primaryBg = if (blurEnabled) ((basePrimaryBg and 0x00FFFFFF) or 0xC4000000.toInt()) else basePrimaryBg,
                 onPrimaryContainer = primary,
-                neutralBg = 0xCCF1F5F9.toInt(),
+                neutralBg = if (blurEnabled) 0x9EF1F5F9.toInt() else 0xCCF1F5F9.toInt(),
                 onSurface = 0xFF1E2430.toInt(),
                 onSurfaceMuted = 0xFF64748B.toInt(),
-                trackBg = 0x22000000,
+                trackBg = 0x26000000,
                 mint = 0xFF059669.toInt(),
                 mintBg = 0x24059669,
                 amber = 0xFFD97706.toInt(),
@@ -725,6 +803,28 @@ class OverlayManager(
                 cyan = 0xFF0284C7.toInt(),
                 cyanBg = 0x240284C7
             )
+        }
+    }
+
+    private fun resolveWindowMetrics(windowManager: WindowManager, density: Float): Triple<Int, Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val metrics = windowManager.currentWindowMetrics
+                val width = metrics.bounds.width()
+                val navBottom = metrics.windowInsets
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+                val statusTop = metrics.windowInsets
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                Triple(
+                    if (width > 0) width else context.resources.displayMetrics.widthPixels,
+                    navBottom,
+                    statusTop
+                )
+            }.getOrElse {
+                Triple(context.resources.displayMetrics.widthPixels, dp(24f, density), dp(32f, density))
+            }
+        } else {
+            Triple(context.resources.displayMetrics.widthPixels, dp(24f, density), dp(32f, density))
         }
     }
 
@@ -748,6 +848,8 @@ class OverlayManager(
             runCatching { if (dlg.isShowing) dlg.dismiss() }
             overlayDialog = null
         }
+        activeBackdropView?.release()
+        activeBackdropView = null
         if (notifyClosed) {
             onOverlayFullyClosed()
         }

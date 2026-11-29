@@ -17,11 +17,13 @@ import com.example.data.UserSettings
 import com.example.service.ScreenshotActions
 import com.example.service.ScreenshotMonitorService
 import com.example.service.ZeroBatteryEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -32,6 +34,11 @@ enum class VaultFilter(val label: String) {
     KEPT("Kept"),
     DELETED("Deleted")
 }
+
+@Immutable
+data class ScreenshotFeed(
+    val items: List<ScreenshotEntity> = emptyList()
+)
 
 class DashboardViewModel(
     private val repository: ScreenshotRepository,
@@ -75,28 +82,23 @@ class DashboardViewModel(
             initialValue = emptyList()
         )
 
-    val filteredScreenshots: StateFlow<List<ScreenshotEntity>> = combine(
+    val screenshotFeed: StateFlow<ScreenshotFeed> = combine(
         allScreenshots,
         pendingDeletions,
         _vaultFilter
     ) { all, pending, filter ->
-        when (filter) {
+        val items = when (filter) {
             VaultFilter.PENDING -> pending
             VaultFilter.KEPT -> all.filter { it.status == "KEPT" }
             VaultFilter.DELETED -> all.filter { it.status == "DELETED" }
         }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
-
-    val hasActiveCountdowns: StateFlow<Boolean> = pendingDeletions
-        .map { list -> list.any { it.deletionTime > 0L } }
+        ScreenshotFeed(items)
+    }
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = false
+            initialValue = ScreenshotFeed()
         )
 
     val stats: StateFlow<DashboardStats> = allScreenshots.map { list ->
@@ -120,14 +122,19 @@ class DashboardViewModel(
             totalKept = kept,
             savedBytes = savedBytes
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DashboardStats()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = DashboardStats()
+        )
 
     fun refreshEngineState(context: Context) {
-        ZeroBatteryEngine.refreshArmedState(context)
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            ZeroBatteryEngine.refreshArmedState(appContext)
+        }
     }
 
     fun setTab(index: Int) {
@@ -154,17 +161,13 @@ class DashboardViewModel(
     fun setHapticsEnabled(enabled: Boolean) = userPreferences.setHapticsEnabled(enabled)
     fun setThemeMode(mode: AppThemeMode) = userPreferences.setThemeMode(mode)
 
-    fun cycleThemeMode(currentlyDark: Boolean) {
-        userPreferences.setThemeMode(if (currentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK)
-    }
-
     fun startMonitoring(context: Context) {
         userPreferences.setMonitorArmed(true)
         when (userPreferences.settings.value.engineMode) {
             MonitorEngineMode.ZERO_BATTERY -> {
                 stopTurboServiceOnly(context)
                 ZeroBatteryEngine.armZeroBatteryWatcher(context)
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     ZeroBatteryEngine.rescheduleAllPendingAlarms(context, repository)
                 }
             }
@@ -205,14 +208,14 @@ class DashboardViewModel(
     }
 
     fun keepScreenshotForever(context: Context, id: Long) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             ZeroBatteryEngine.cancelDeletionAlarm(context, id)
             repository.updateStatus(id, "KEPT", -1L)
         }
     }
 
     fun keepAllPending(context: Context) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.getPendingDeletionsList().forEach {
                 ZeroBatteryEngine.cancelDeletionAlarm(context, it.id)
             }
@@ -221,7 +224,7 @@ class DashboardViewModel(
     }
 
     fun deleteScreenshotImmediately(context: Context, screenshot: ScreenshotEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             ZeroBatteryEngine.cancelDeletionAlarm(context, screenshot.id)
             if (screenshot.status == "DELETED") {
                 repository.deleteRecordOnly(screenshot.id)
@@ -232,7 +235,7 @@ class DashboardViewModel(
     }
 
     fun scheduleDeletion(context: Context, id: Long, minutes: Long) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val deletionTime = System.currentTimeMillis() + (minutes * 60_000L)
             repository.updateStatus(id, "PENDING", deletionTime)
             ZeroBatteryEngine.scheduleDeletionAlarm(context, id, deletionTime)
@@ -252,7 +255,7 @@ class DashboardViewModel(
     }
 
     fun clearDatabase(context: Context) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.getPendingDeletionsList().forEach {
                 ZeroBatteryEngine.cancelDeletionAlarm(context, it.id)
             }

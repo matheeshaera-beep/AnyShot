@@ -109,7 +109,10 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         if (event == null) return
         val app = application as? ScreenshotApplication ?: return
         val settings = app.userPreferences.settings.value
-        if (!settings.monitorArmed || !settings.suppressSystemPopup) return
+        if (!settings.monitorArmed) return
+
+        val shouldSuppress = settings.suppressSystemPopup && !settings.hudPosition.isVertical
+        if (!shouldSuppress && !settings.overlayEnabled) return
 
         // Ultra-fast package pre-filter so regular user app scrolling uses ~0% CPU
         val eventPkg = event.packageName?.toString()?.lowercase().orEmpty()
@@ -124,10 +127,13 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         // If a multi-pass sweep is already escalating, don't interrupt or restart it
         if (activeSweepJob?.isActive == true) return
 
-        // Quick check: if a screenshot window is currently visible, start verified multi-pass sweep + instant HUD handoff
+        // Quick check: if a screenshot window is currently visible, trigger instant HUD handoff
+        // and only dismiss the system popup when not in Vertical Bar coexistence mode
         val foundWindow = findScreenshotOverlayWindow(aggressive = false)
         if (foundWindow != null) {
-            startVerifiedSweep(aggressive = true, forceRestart = false)
+            if (shouldSuppress) {
+                startVerifiedSweep(aggressive = true, forceRestart = false)
+            }
             triggerFastCaptureHandoff(app)
         }
     }
@@ -142,7 +148,8 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
 
     private fun startVerifiedSweep(aggressive: Boolean, forceRestart: Boolean = false) {
         val app = application as? ScreenshotApplication ?: return
-        if (!app.userPreferences.settings.value.suppressSystemPopup) return
+        val settings = app.userPreferences.settings.value
+        if (!settings.suppressSystemPopup || settings.hudPosition.isVertical) return
         if (!forceRestart && activeSweepJob?.isActive == true) return
 
         activeSweepJob?.cancel()

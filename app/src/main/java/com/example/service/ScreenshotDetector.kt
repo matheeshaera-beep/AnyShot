@@ -115,20 +115,22 @@ object ScreenshotDetector {
         }
     }
 
+    private val MEDIA_PROJECTION: Array<String> = buildList {
+        add(MediaStore.Images.Media._ID)
+        add(MediaStore.Images.Media.DISPLAY_NAME)
+        add(MediaStore.Images.Media.DATA)
+        add(MediaStore.Images.Media.DATE_ADDED)
+        add(MediaStore.Images.Media.DATE_MODIFIED)
+        add(MediaStore.Images.Media.SIZE)
+        add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(MediaStore.Images.Media.RELATIVE_PATH)
+            add(MediaStore.Images.Media.IS_PENDING)
+        }
+    }.toTypedArray()
+
     private fun queryLatestScreenshotCandidate(context: Context, hintUri: Uri?): CandidateMedia? {
-        val projection = buildList {
-            add(MediaStore.Images.Media._ID)
-            add(MediaStore.Images.Media.DISPLAY_NAME)
-            add(MediaStore.Images.Media.DATA)
-            add(MediaStore.Images.Media.DATE_ADDED)
-            add(MediaStore.Images.Media.DATE_MODIFIED)
-            add(MediaStore.Images.Media.SIZE)
-            add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(MediaStore.Images.Media.RELATIVE_PATH)
-                add(MediaStore.Images.Media.IS_PENDING)
-            }
-        }.toTypedArray()
+        val projection = MEDIA_PROJECTION
 
         if (hintUri != null &&
             hintUri.toString().startsWith(MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString()) &&

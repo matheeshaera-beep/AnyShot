@@ -1,16 +1,5 @@
 package com.example.ui.screens
 
-import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -57,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -68,11 +56,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ScreenshotEntity
 import com.example.data.ThumbnailCache
+import com.example.ui.ScreenshotFeed
 import com.example.ui.VaultFilter
 import com.example.ui.components.CountdownProgressBar
 import com.example.ui.components.ZenithIconActionPod
 import com.example.ui.components.ZenithSlidingSegmentedControl
-import com.example.ui.components.ZenithSprings
 import com.example.ui.components.zenithBounceClickable
 import com.example.ui.formatBytes
 import com.example.ui.theme.AppTheme
@@ -81,11 +69,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val TIMER_PRESETS = listOf(1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h")
+
 fun LazyListScope.screenshotFeedSection(
-    screenshots: List<ScreenshotEntity>,
+    feed: ScreenshotFeed,
     activeFilter: VaultFilter,
     pendingCount: Int,
-    nowMillis: Long,
     hapticsEnabled: Boolean,
     onSelectFilter: (VaultFilter) -> Unit,
     onKeepAllPending: () -> Unit,
@@ -97,7 +86,7 @@ fun LazyListScope.screenshotFeedSection(
     onEdit: (ScreenshotEntity) -> Unit,
     onCopy: (ScreenshotEntity) -> Unit
 ) {
-    item(key = "feed_header") {
+    item(key = "feed_header", contentType = "header") {
         FeedFilterHeader(
             activeFilter = activeFilter,
             pendingCount = pendingCount,
@@ -107,25 +96,18 @@ fun LazyListScope.screenshotFeedSection(
         )
     }
 
-    if (screenshots.isEmpty()) {
-        item(key = "feed_empty") {
-            EmptyScreenshotsCard(
-                activeFilter = activeFilter,
-                modifier = Modifier.animateItem(
-                    fadeInSpec = ZenithSprings.FloatGentle,
-                    placementSpec = ZenithSprings.SpatialBouncy,
-                    fadeOutSpec = ZenithSprings.FloatGentle
-                )
-            )
+    if (feed.items.isEmpty()) {
+        item(key = "feed_empty", contentType = "empty") {
+            EmptyScreenshotsCard(activeFilter = activeFilter)
         }
     } else {
         items(
-            items = screenshots,
-            key = { it.id }
+            items = feed.items,
+            key = { it.id },
+            contentType = { "screenshot_card" }
         ) { frame ->
             ScreenshotItemCard(
                 screenshot = frame,
-                nowMillis = nowMillis,
                 hapticsEnabled = hapticsEnabled,
                 onInspect = { onInspectFrame(frame) },
                 onKeepForever = { onKeepForever(frame.id) },
@@ -133,12 +115,7 @@ fun LazyListScope.screenshotFeedSection(
                 onReschedule = { minutes -> onReschedule(frame, minutes) },
                 onShare = { onShare(frame) },
                 onEdit = { onEdit(frame) },
-                onCopy = { onCopy(frame) },
-                modifier = Modifier.animateItem(
-                    fadeInSpec = ZenithSprings.FloatGentle,
-                    placementSpec = ZenithSprings.SpatialBouncy,
-                    fadeOutSpec = ZenithSprings.FloatGentle
-                )
+                onCopy = { onCopy(frame) }
             )
         }
     }
@@ -169,11 +146,7 @@ private fun FeedFilterHeader(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            AnimatedVisibility(
-                visible = activeFilter == VaultFilter.PENDING && pendingCount > 1,
-                enter = scaleIn(ZenithSprings.FloatBouncy) + fadeIn(ZenithSprings.FloatGentle),
-                exit = scaleOut(ZenithSprings.FloatGentle) + fadeOut(ZenithSprings.FloatGentle)
-            ) {
+            if (activeFilter == VaultFilter.PENDING && pendingCount > 1) {
                 TextButton(
                     onClick = onKeepAllPending,
                     modifier = Modifier.testTag("keep_all_pending_button"),
@@ -210,7 +183,6 @@ private fun FeedFilterHeader(
 @Composable
 private fun ScreenshotItemCard(
     screenshot: ScreenshotEntity,
-    nowMillis: Long,
     hapticsEnabled: Boolean,
     onInspect: () -> Unit,
     onKeepForever: () -> Unit,
@@ -233,12 +205,12 @@ private fun ScreenshotItemCard(
         }
     }
 
-    var bitmap by remember(screenshot.uriString) {
+    var thumbnail by remember(screenshot.uriString) {
         mutableStateOf(ThumbnailCache.getCached("${screenshot.uriString}|180|240"))
     }
     LaunchedEffect(screenshot.uriString, screenshot.filePath) {
-        if (bitmap == null) {
-            bitmap = ThumbnailCache.loadThumbnail(
+        if (thumbnail == null) {
+            thumbnail = ThumbnailCache.loadThumbnail(
                 context = context,
                 uriString = screenshot.uriString,
                 filePath = screenshot.filePath,
@@ -253,15 +225,14 @@ private fun ScreenshotItemCard(
     }
 
     val isPending = screenshot.status == "PENDING"
-    val isKept = screenshot.status == "KEPT"
     val isDeleted = screenshot.status == "DELETED"
     val hasActiveTimer = isPending && screenshot.deletionTime > 0L
 
-    val cardBorder by animateColorAsState(
-        targetValue = if (hasActiveTimer) semantic.amber.copy(alpha = 0.40f) else MaterialTheme.colorScheme.outlineVariant,
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "item_border"
-    )
+    val cardBorder = if (hasActiveTimer) {
+        semantic.amber.copy(alpha = 0.40f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
     Surface(
         modifier = modifier
@@ -294,9 +265,9 @@ private fun ScreenshotItemCard(
                         .testTag("frame_thumbnail_${screenshot.id}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    bitmap?.let { bmp ->
+                    thumbnail?.let { img ->
                         Image(
-                            bitmap = bmp.asImageBitmap(),
+                            bitmap = img,
                             contentDescription = screenshot.fileName,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -329,10 +300,12 @@ private fun ScreenshotItemCard(
 
                     Spacer(modifier = Modifier.height(3.dp))
 
-                    val meta = if (screenshot.fileSizeBytes > 0L) {
-                        "$capturedLabel · ${formatBytes(screenshot.fileSizeBytes)}"
-                    } else {
-                        capturedLabel
+                    val meta = remember(capturedLabel, screenshot.fileSizeBytes) {
+                        if (screenshot.fileSizeBytes > 0L) {
+                            "$capturedLabel · ${formatBytes(screenshot.fileSizeBytes)}"
+                        } else {
+                            capturedLabel
+                        }
                     }
                     Text(
                         text = meta,
@@ -345,7 +318,6 @@ private fun ScreenshotItemCard(
                         CountdownProgressBar(
                             capturedTime = screenshot.capturedTime,
                             deletionTime = screenshot.deletionTime,
-                            nowMillis = nowMillis,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -442,19 +414,15 @@ private fun ScreenshotItemCard(
                 }
             }
 
-            AnimatedVisibility(
-                visible = showReschedule && !isDeleted,
-                enter = fadeIn(ZenithSprings.FloatGentle) + expandVertically(),
-                exit = fadeOut(ZenithSprings.FloatGentle) + shrinkVertically()
-            ) {
+            if (showReschedule && !isDeleted) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h").forEach { (minutes, label) ->
-                        Surface(
+                    TIMER_PRESETS.forEach { (minutes, label) ->
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 40.dp)
@@ -466,17 +434,15 @@ private fun ScreenshotItemCard(
                                         showReschedule = false
                                     }
                                 )
-                                .clip(RoundedCornerShape(12.dp)),
-                            shape = RoundedCornerShape(12.dp),
-                            color = semantic.amberBg
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(semantic.amberBg),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = semantic.amber
-                                )
-                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = semantic.amber
+                            )
                         }
                     }
                 }
@@ -488,35 +454,43 @@ private fun ScreenshotItemCard(
 @Composable
 private fun StatusChip(status: String, hasTimer: Boolean) {
     val semantic = AppTheme.semantic
-    val (bg, fg, label) = when {
-        status == "KEPT" -> Triple(semantic.mintBg, semantic.mint, "Kept")
-        status == "DELETED" -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Deleted")
-        hasTimer -> Triple(semantic.amberBg, semantic.amber, "Timed")
-        else -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, "Pending")
+    val bg: Color
+    val fg: Color
+    val label: String
+    when {
+        status == "KEPT" -> {
+            bg = semantic.mintBg
+            fg = semantic.mint
+            label = "Kept"
+        }
+        status == "DELETED" -> {
+            bg = MaterialTheme.colorScheme.surfaceVariant
+            fg = MaterialTheme.colorScheme.onSurfaceVariant
+            label = "Deleted"
+        }
+        hasTimer -> {
+            bg = semantic.amberBg
+            fg = semantic.amber
+            label = "Timed"
+        }
+        else -> {
+            bg = MaterialTheme.colorScheme.primaryContainer
+            fg = MaterialTheme.colorScheme.onPrimaryContainer
+            label = "Pending"
+        }
     }
-    val animBg by animateColorAsState(bg, ZenithSprings.ColorSmooth, label = "chip_bg")
-    val animFg by animateColorAsState(fg, ZenithSprings.ColorSmooth, label = "chip_fg")
 
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(animBg)
+            .background(bg)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
-        AnimatedContent(
-            targetState = label,
-            transitionSpec = {
-                (scaleIn(ZenithSprings.FloatBouncy, initialScale = 0.8f) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
-                    (scaleOut(ZenithSprings.FloatGentle, targetScale = 0.8f) + fadeOut(ZenithSprings.FloatGentle))
-            },
-            label = "chip_label"
-        ) { target ->
-            Text(
-                text = target,
-                style = MaterialTheme.typography.labelSmall,
-                color = animFg
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg
+        )
     }
 }
 

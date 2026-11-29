@@ -245,8 +245,8 @@ class ScreenshotMonitorService : Service() {
     }
 
     private fun triggerDebouncedScan(hintUri: Uri?, delayMs: Long) {
-        // Trigger suppressor immediately before even scanning MediaStore so stock popup dies instantly
-        if (userPreferences.settings.value.suppressSystemPopup) {
+        val settings = userPreferences.settings.value
+        if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
             ScreenshotPopupSuppressorService.requestImmediateSweep()
         }
         observerDebounceJob?.cancel()
@@ -266,7 +266,7 @@ class ScreenshotMonitorService : Service() {
 
     private suspend fun showCaptureHudAndAlert(screenshot: ScreenshotEntity) {
         val settings = userPreferences.settings.value
-        if (settings.suppressSystemPopup) {
+        if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
             ScreenshotPopupSuppressorService.requestImmediateSweep()
         }
         withContext(Dispatchers.Main) {

@@ -1,28 +1,13 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,12 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -108,49 +96,20 @@ fun MonitorHeroCard(
     modifier: Modifier = Modifier
 ) {
     val semantic = AppTheme.semantic
-    val cardBg by animateColorAsState(
-        targetValue = if (isEngineActive) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (semantic.isDark) 0.42f else 0.55f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "hero_bg"
-    )
-    val cardBorder by animateColorAsState(
-        targetValue = if (isEngineActive) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant
-        },
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "hero_border"
-    )
-    val badgeBg by animateColorAsState(
-        targetValue = if (isEngineActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "hero_icon_bg"
-    )
-    val badgeTint by animateColorAsState(
-        targetValue = if (isEngineActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "hero_icon_tint"
-    )
-    val buttonCorner by animateDpAsState(
-        targetValue = if (isEngineActive) 24.dp else 16.dp,
-        animationSpec = ZenithSprings.DpBouncy,
-        label = "hero_btn_corner"
-    )
-    val buttonBg by animateColorAsState(
-        targetValue = if (isEngineActive) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary,
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "hero_btn_bg"
-    )
-    val buttonFg by animateColorAsState(
-        targetValue = if (isEngineActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "hero_btn_fg"
-    )
+    val cardBg = if (isEngineActive) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (semantic.isDark) 0.42f else 0.55f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val cardBorder = if (isEngineActive) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    val badgeBg = if (isEngineActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val badgeTint = if (isEngineActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val buttonBg = if (isEngineActive) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary
+    val buttonFg = if (isEngineActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -184,20 +143,11 @@ fun MonitorHeroCard(
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    AnimatedContent(
-                        targetState = isEngineActive,
-                        transitionSpec = {
-                            (slideInVertically(ZenithSprings.SpatialBouncy) { it / 2 } + fadeIn(ZenithSprings.FloatGentle)) togetherWith
-                                (slideOutVertically(ZenithSprings.SpatialBouncy) { -it / 2 } + fadeOut(ZenithSprings.FloatGentle))
-                        },
-                        label = "hero_status"
-                    ) { active ->
-                        Text(
-                            text = if (active) stringResource(R.string.engine_live) else stringResource(R.string.engine_standby),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Text(
+                        text = if (isEngineActive) stringResource(R.string.engine_live) else stringResource(R.string.engine_standby),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "${engineMode.label} · ${formatDurationMinutes(defaultAutoDeleteMinutes)}",
@@ -216,35 +166,26 @@ fun MonitorHeroCard(
                             onClick = onToggleService
                         )
                         .testTag("engine_toggle_button"),
-                    shape = RoundedCornerShape(buttonCorner),
+                    shape = CircleShape,
                     color = buttonBg,
                     border = if (isEngineActive) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
                 ) {
-                    AnimatedContent(
-                        targetState = isEngineActive,
-                        transitionSpec = {
-                            (scaleIn(ZenithSprings.FloatBouncy, initialScale = 0.85f) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
-                                (scaleOut(ZenithSprings.FloatGentle, targetScale = 0.85f) + fadeOut(ZenithSprings.FloatGentle))
-                        },
-                        label = "hero_btn"
-                    ) { active ->
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (active) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (active) "Pause" else "Start",
-                                tint = buttonFg,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = if (active) stringResource(R.string.engine_stop) else stringResource(R.string.engine_start),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = buttonFg
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isEngineActive) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isEngineActive) "Pause" else "Start",
+                            tint = buttonFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isEngineActive) stringResource(R.string.engine_stop) else stringResource(R.string.engine_start),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = buttonFg
+                        )
                     }
                 }
             }
@@ -298,38 +239,42 @@ private fun HeroStatCell(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(2.dp))
-        ZenithRollingText(
+        Text(
             text = value,
             style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
-            color = accent
+            color = accent,
+            maxLines = 1
         )
     }
 }
 
+/**
+ * Self-contained countdown progress bar.
+ * Runs its 1-second tick strictly inside this composable scope so parent lists and screens
+ * experience ZERO recompositions while timers count down.
+ */
 @Composable
 fun CountdownProgressBar(
     capturedTime: Long,
     deletionTime: Long,
-    nowMillis: Long,
     modifier: Modifier = Modifier
 ) {
     val semantic = AppTheme.semantic
+    var nowMillis by remember(deletionTime) { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(deletionTime) {
+        while (nowMillis < deletionTime) {
+            delay(1000L)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+
     val remaining = (deletionTime - nowMillis).coerceAtLeast(0L)
     val totalDuration = (deletionTime - capturedTime).coerceAtLeast(60_000L)
-    val targetFraction = (remaining.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
-    val animFraction by animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
-        label = "cd_frac"
-    )
-    val isUrgent = remaining <= 30_000L
-    val barColor by animateColorAsState(
-        targetValue = if (isUrgent) semantic.crimson else semantic.amber,
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "cd_color"
-    )
+    val targetFraction = (remaining.toFloat() / totalDuration.toFloat()).coerceIn(0.02f, 1f)
+    val barColor = if (remaining <= 30_000L) semantic.crimson else semantic.amber
 
-    val timeLabel = remember(remaining) {
+    val timeLabel = remember(remaining / 1000L) {
         if (remaining <= 0L) {
             "Deleting..."
         } else {
@@ -372,7 +317,7 @@ fun CountdownProgressBar(
                     .fillMaxSize()
                     .graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0.5f)
-                        scaleX = animFraction.coerceAtLeast(0.02f)
+                        scaleX = targetFraction
                     }
                     .clip(CircleShape)
                     .background(barColor)
@@ -405,6 +350,15 @@ fun FloatingNavDock(
             NavDestination(1, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings, 0, "nav_tab_control")
         )
     }
+    var innerWidthPx by remember { mutableIntStateOf(0) }
+    val segmentWidthPx = if (innerWidthPx > 0) innerWidthPx.toFloat() / destinations.size else 0f
+    val segmentWidthDp = with(density) { segmentWidthPx.toDp() }
+    val targetPx = segmentWidthPx * selectedIndex.coerceIn(0, destinations.lastIndex)
+    val pillTx by animateFloatAsState(
+        targetValue = targetPx,
+        animationSpec = ZenithSprings.FloatPillGlide,
+        label = "dock_tx"
+    )
 
     Box(
         modifier = modifier
@@ -416,35 +370,27 @@ fun FloatingNavDock(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 10.dp
+            shadowElevation = 0.dp
         ) {
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
                     .padding(5.dp)
+                    .onSizeChanged { innerWidthPx = it.width }
             ) {
-                val segmentWidth = maxWidth / destinations.size
-                val targetPx = with(density) {
-                    (segmentWidth * selectedIndex.coerceIn(0, destinations.lastIndex)).toPx()
+                if (innerWidthPx > 0) {
+                    Box(
+                        modifier = Modifier
+                            .width(segmentWidthDp)
+                            .fillMaxHeight()
+                            .graphicsLayer { translationX = pillTx }
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
                 }
-                val pillTx by animateFloatAsState(
-                    targetValue = targetPx,
-                    animationSpec = ZenithSprings.FloatPillGlide,
-                    label = "dock_tx"
-                )
-
-                // GPU-composited gliding active pill
-                Box(
-                    modifier = Modifier
-                        .width(segmentWidth)
-                        .fillMaxHeight()
-                        .graphicsLayer { translationX = pillTx }
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                )
 
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -452,16 +398,11 @@ fun FloatingNavDock(
                 ) {
                     destinations.forEach { dest ->
                         val selected = selectedIndex == dest.index
-                        val contentColor by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = ZenithSprings.ColorSmooth,
-                            label = "dock_fg"
-                        )
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.08f else 0.96f,
-                            animationSpec = ZenithSprings.FloatBouncy,
-                            label = "dock_icon"
-                        )
+                        val contentColor = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
 
                         Row(
                             modifier = Modifier
@@ -482,12 +423,7 @@ fun FloatingNavDock(
                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                 contentDescription = dest.label,
                                 tint = contentColor,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
+                                modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(7.dp))
                             Text(
@@ -496,28 +432,22 @@ fun FloatingNavDock(
                                 color = contentColor,
                                 maxLines = 1
                             )
-                            AnimatedVisibility(
-                                visible = dest.badgeCount > 0,
-                                enter = scaleIn(ZenithSprings.FloatBouncy) + fadeIn(ZenithSprings.FloatGentle),
-                                exit = scaleOut(ZenithSprings.FloatGentle) + fadeOut(ZenithSprings.FloatGentle)
-                            ) {
-                                Row {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
-                                                else MaterialTheme.colorScheme.primaryContainer
-                                            )
-                                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                                    ) {
-                                        Text(
-                                            text = dest.badgeCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
+                            if (dest.badgeCount > 0) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                                            else MaterialTheme.colorScheme.primaryContainer
                                         )
-                                    }
+                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = dest.badgeCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
                                 }
                             }
                         }
@@ -589,11 +519,11 @@ fun AdaptiveNavRail(
                 ) {
                     destinations.forEach { dest ->
                         val selected = selectedIndex == dest.index
-                        val contentColor by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = ZenithSprings.ColorSmooth,
-                            label = "rail_fg"
-                        )
+                        val contentColor = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -640,15 +570,15 @@ fun ScreenshotLightboxDialog(
 ) {
     val context = LocalContext.current
     val semantic = AppTheme.semantic
-    var previewBitmap by remember(screenshot.uriString) { mutableStateOf<Bitmap?>(null) }
+    var previewBitmap by remember(screenshot.uriString) { mutableStateOf<ImageBitmap?>(null) }
     var copiedFeedback by remember { mutableStateOf(false) }
 
-    val enterScale = remember { Animatable(0.91f) }
+    val enterScale = remember { Animatable(0.92f) }
     val enterAlpha = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
         launch { enterScale.animateTo(1f, ZenithSprings.FloatBouncy) }
-        launch { enterAlpha.animateTo(1f, ZenithSprings.FloatGentle) }
+        launch { enterAlpha.animateTo(1f, tween(130)) }
     }
 
     LaunchedEffect(copiedFeedback) {
@@ -732,9 +662,9 @@ fun ScreenshotLightboxDialog(
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
-                    previewBitmap?.let { bmp ->
+                    previewBitmap?.let { img ->
                         Image(
-                            bitmap = bmp.asImageBitmap(),
+                            bitmap = img,
                             contentDescription = screenshot.fileName,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()

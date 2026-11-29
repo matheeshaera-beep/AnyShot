@@ -32,7 +32,11 @@ enum class MonitorEngineMode(val key: String, val label: String) {
 
 enum class HudPosition(val key: String, val label: String) {
     BOTTOM_DOCK("bottom", "Bottom"),
-    TOP_ISLAND("top", "Top");
+    TOP_ISLAND("top", "Top"),
+    RIGHT_VERTICAL("right_vertical", "Vertical");
+
+    val isVertical: Boolean
+        get() = this == RIGHT_VERTICAL
 
     companion object {
         fun fromKey(key: String?): HudPosition =

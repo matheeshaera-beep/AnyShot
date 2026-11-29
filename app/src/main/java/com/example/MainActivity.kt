@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,6 +21,8 @@ import com.example.data.AppThemeMode
 import com.example.ui.DashboardScreen
 import com.example.ui.DashboardViewModel
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
 
@@ -35,9 +38,14 @@ class MainActivity : ComponentActivity() {
         )[DashboardViewModel::class.java]
 
         setContent {
-            val settings by viewModel.userSettings.collectAsStateWithLifecycle()
+            val themeModeFlow = remember(viewModel) {
+                viewModel.userSettings.map { it.themeMode }.distinctUntilChanged()
+            }
+            val themeMode by themeModeFlow.collectAsStateWithLifecycle(
+                initialValue = app.userPreferences.settings.value.themeMode
+            )
             val systemDark = isSystemInDarkTheme()
-            val useDark = when (settings.themeMode) {
+            val useDark = when (themeMode) {
                 AppThemeMode.DARK -> true
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.SYSTEM -> systemDark
@@ -58,7 +66,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            MyApplicationTheme(themeMode = settings.themeMode) {
+            MyApplicationTheme(themeMode = themeMode) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     DashboardScreen(viewModel = viewModel)
                 }

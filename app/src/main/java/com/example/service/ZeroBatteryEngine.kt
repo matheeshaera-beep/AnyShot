@@ -151,7 +151,7 @@ class ScreenshotTriggerJobService : JobService() {
 
                 if (detected != null) {
                     val settings = app.userPreferences.settings.value
-                    if (settings.suppressSystemPopup) {
+                    if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
                         ScreenshotPopupSuppressorService.requestImmediateSweep()
                     }
                     val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||

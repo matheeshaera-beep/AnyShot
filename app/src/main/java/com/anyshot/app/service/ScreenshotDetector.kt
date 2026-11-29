@@ -8,10 +8,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import com.anyshot.app.data.AppRuleResolver
-import com.anyshot.app.data.PerceptualHash
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ScreenshotRepository
-import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.data.UserPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +29,7 @@ data class DetectedScreenshot(
 
 /**
  * Low-latency MediaStore screenshot detector with URI deduplication,
- * source-app tagging, Per-App Rules evaluation, lazy dHash computation, and lazy OCR indexing.
+ * source-app tagging, Per-App Rules evaluation, and lazy OCR indexing.
  */
 object ScreenshotDetector {
 
@@ -127,23 +125,8 @@ object ScreenshotDetector {
                     ZeroBatteryEngine.scheduleDeletionAlarm(context, rowId, resolved.deletionTime)
                 }
 
-                // Lazily compute dHash (and OCR if auto-kept by rule) off the capture critical path
-                backgroundIndexScope.launch {
-                    if (settings.duplicateBurstDetection) {
-                        val thumb = ThumbnailCache.loadBitmapFast(
-                            context = context,
-                            uriString = saved.uriString,
-                            filePath = saved.filePath,
-                            reqWidth = 128,
-                            reqHeight = 128
-                        )
-                        if (thumb != null) {
-                            val hash = PerceptualHash.computeFromBitmap(thumb)
-                            repository.updateDHash(rowId, hash)
-                            if (!thumb.isRecycled) thumb.recycle()
-                        }
-                    }
-                    if (resolved.shouldAutoIndexOcr) {
+                if (resolved.shouldAutoIndexOcr) {
+                    backgroundIndexScope.launch {
                         val scan = OcrAndBarcodeEngine.scanScreenshot(context, saved)
                         if (scan.fullText.isNotBlank()) {
                             repository.updateOcrText(rowId, scan.fullText)

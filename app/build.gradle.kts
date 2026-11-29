@@ -7,13 +7,13 @@ plugins {
 val semverRegex = Regex("""^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-[A-Za-z0-9._-]+)?$""")
 val rawVersionTag = (project.findProperty("anyshotVersionName") as? String)
   ?: System.getenv("GITHUB_REF_NAME")?.takeIf { semverRegex.matches(it) }
-  ?: "1.2.0"
-val resolvedVersionName = rawVersionTag.removePrefix("v").ifBlank { "1.2.0" }
+  ?: "2.0.0"
+val resolvedVersionName = rawVersionTag.removePrefix("v").ifBlank { "2.0.0" }
 val resolvedVersionCode = (project.findProperty("anyshotVersionCode") as? String)?.toIntOrNull()
   ?: run {
     val parts = resolvedVersionName.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-    val major = parts.getOrElse(0) { 1 }
-    val minor = parts.getOrElse(1) { 2 }
+    val major = parts.getOrElse(0) { 2 }
+    val minor = parts.getOrElse(1) { 0 }
     val patch = parts.getOrElse(2) { 0 }
     (major * 10000 + minor * 100 + patch).coerceAtLeast(1)
   }
@@ -86,7 +86,6 @@ dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
@@ -99,7 +98,6 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.biometric)
-  implementation(libs.androidx.documentfile)
   implementation(libs.play.services.mlkit.text.recognition)
   implementation(libs.play.services.mlkit.barcode.scanning)
   implementation(libs.kotlinx.coroutines.android)

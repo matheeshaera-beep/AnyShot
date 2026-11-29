@@ -19,7 +19,6 @@ import androidx.core.app.NotificationManagerCompat
 import com.anyshot.app.MainActivity
 import com.anyshot.app.R
 import com.anyshot.app.ScreenshotApplication
-import com.anyshot.app.data.MonitorEngineMode
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.data.ThumbnailCache
 import kotlinx.coroutines.CoroutineScope
@@ -227,7 +226,7 @@ class ScreenshotTriggerJobService : JobService() {
                 }
             } finally {
                 val settings = app.userPreferences.settings.value
-                if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
+                if (settings.monitorArmed) {
                     ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
                 }
                 jobFinished(params, false)
@@ -240,7 +239,7 @@ class ScreenshotTriggerJobService : JobService() {
         jobScope.cancel()
         val app = application as ScreenshotApplication
         val settings = app.userPreferences.settings.value
-        if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
+        if (settings.monitorArmed) {
             ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
         }
         return false
@@ -379,7 +378,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val settings = app.userPreferences.settings.value
-                if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
+                if (settings.monitorArmed) {
                     ZeroBatteryEngine.armZeroBatteryWatcher(context.applicationContext)
                 }
                 ZeroBatteryEngine.rescheduleAllPendingAlarms(context.applicationContext, app.repository)

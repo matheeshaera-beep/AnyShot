@@ -1,20 +1,86 @@
 <resources>
     <string name="app_name">AnyShot</string>
+
+    <!-- Navigation -->
     <string name="nav_vault">Vault</string>
     <string name="nav_rules">Rules</string>
     <string name="nav_settings">Settings</string>
-    <string name="engine_live">Protection active</string>
-    <string name="engine_standby">Monitoring paused</string>
-    <string name="engine_start">Start</string>
-    <string name="engine_stop">Pause</string>
-    <string name="permissions_required_title">Permissions needed</string>
-    <string name="action_keep_all">Keep all</string>
-    <string name="action_empty_trash">Empty trash</string>
-    <string name="action_preview_overlay">Preview HUD</string>
-    <string name="action_reset_db">Clear history</string>
-    <string name="accessibility_suppressor_desc">Hides Android\'s default screenshot popup so AnyShot\'s floating HUD replaces it cleanly and tags each shot with its source app for per-app rules.</string>
+
+    <!-- Vault -->
+    <string name="vault_status_active">Auto-capture active</string>
+    <string name="vault_status_paused">Auto-capture paused</string>
+    <string name="vault_badge_active">Active</string>
+    <string name="vault_badge_paused">Paused</string>
+    <string name="vault_search_hint">Search text, notes, or apps…</string>
+    <string name="vault_storage_reclaimed">Space saved</string>
+    <string name="vault_empty_all_title">Your vault is clear</string>
+    <string name="vault_empty_all_body">Take a screenshot anywhere on your phone to triage it in one tap, or preview the floating bar below.</string>
+    <string name="vault_empty_pending_title">No active timers</string>
+    <string name="vault_empty_pending_body">Screenshots with an auto-delete timer appear here so you can keep or clear them early.</string>
+    <string name="vault_empty_trash_title">Trash is empty</string>
+    <string name="vault_empty_trash_body">Deleted screenshots rest here until they expire automatically.</string>
+    <string name="vault_empty_search_body">Try searching words inside a screenshot, personal notes, or app names.</string>
+    <string name="vault_private_locked_title">Private vault locked</string>
+    <string name="vault_private_locked_body">Hidden on your device and excluded from your system gallery.</string>
+    <string name="vault_unlock_action">Unlock</string>
+    <string name="vault_preview_bar_action">Try floating bar</string>
+    <string name="vault_setup_prompt_title">Finish quick setup</string>
+    <string name="vault_setup_prompt_body">Grant screenshot access so AnyShot can triage captures automatically.</string>
+    <string name="vault_setup_prompt_action">Set up</string>
+
+    <!-- Actions -->
+    <string name="action_keep">Keep</string>
+    <string name="action_kept">Kept</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_share">Share</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_restore">Restore</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_done">Done</string>
+    <string name="action_save">Save</string>
+    <string name="action_close">Close</string>
+    <string name="action_empty_trash">Empty</string>
+    <string name="action_preview_overlay">Preview floating bar</string>
+    <string name="action_clear_history">Clear history</string>
+
+    <!-- Detail & Editor -->
+    <string name="editor_title">Edit Screenshot</string>
+    <string name="detail_missing_image">This screenshot was moved or deleted from your device.</string>
+    <string name="detail_more_options">More actions</string>
+    <string name="detail_note_placeholder">Add a searchable note…</string>
+    <string name="detail_ocr_empty">Scan this screenshot to extract and copy text or QR codes.</string>
+
+    <!-- Rules -->
+    <string name="rules_title">Rules</string>
+    <string name="rules_subtitle">Automatic cleanup and privacy defaults</string>
+    <string name="rules_section_cleanup">Cleanup</string>
+    <string name="rules_section_per_app">Per-app rules</string>
+    <string name="rules_section_privacy">Privacy</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">On-device processing · No accounts or cloud sync</string>
+    <string name="settings_section_capture">Capture</string>
+    <string name="settings_section_storage">Privacy &amp; Storage</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_section_about">Setup &amp; About</string>
+
+    <!-- Guided Setup / Onboarding -->
+    <string name="setup_title">Set up AnyShot</string>
+    <string name="setup_subtitle">Grant only what you want. Everything stays on your phone.</string>
+    <string name="setup_step_media_title">Screenshots access</string>
+    <string name="setup_step_media_body">Detects new screenshots and lets you organize or clean them up.</string>
+    <string name="setup_step_overlay_title">Floating triage bar</string>
+    <string name="setup_step_overlay_body">Shows a compact action bar right after you take a screenshot.</string>
+    <string name="setup_step_notifications_title">Reminders &amp; alerts</string>
+    <string name="setup_step_notifications_body">Delivers screenshot reminders you schedule.</string>
+    <string name="setup_step_accessibility_title">Hide system popup</string>
+    <string name="setup_step_accessibility_body">Optional. Dismisses the default system preview and enables per-app rules.</string>
+
+    <!-- System Integration -->
+    <string name="accessibility_suppressor_desc">Optional helper that dismisses Android\'s default screenshot preview and identifies the active app for per-app rules.</string>
     <string name="qs_tile_label">AnyShot</string>
-    <string name="widget_search_description">Search your offline AnyShot screenshot OCR text, notes, and collections.</string>
-    <string name="widget_search_hint">Search AnyShot OCR &amp; notes…</string>
-    <string name="editor_title">Quick Crop &amp; Markup</string>
+    <string name="widget_search_description">Search your AnyShot screenshot text, notes, and collections.</string>
+    <string name="widget_search_hint">Search screenshots &amp; notes…</string>
 </resources>

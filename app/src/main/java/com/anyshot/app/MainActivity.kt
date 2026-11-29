@@ -1,11 +1,9 @@
 package com.anyshot.app
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,8 +16,8 @@ import com.anyshot.app.ui.DashboardViewModel
 import com.anyshot.app.ui.theme.AnyShotTheme
 
 /**
- * Extends FragmentActivity (required for androidx.biometric.BiometricPrompt) with Edge-to-Edge,
- * widget search deep-linking, reminder notification deep-linking, and adaptive refresh-rate control.
+ * Main entry activity supporting Edge-to-Edge, BiometricPrompt, and search/detail deep-links.
+ * Display refresh rate follows Android's native adaptive refresh rate automatically.
  */
 class MainActivity : FragmentActivity() {
 
@@ -42,10 +40,6 @@ class MainActivity : FragmentActivity() {
         setContent {
             val viewModel: DashboardViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
-
-            LaunchedEffect(settings.maxRefreshRateEnabled) {
-                applyPreferredRefreshRate(settings.maxRefreshRateEnabled)
-            }
 
             AnyShotTheme(themeMode = settings.themeMode) {
                 DashboardScreen(
@@ -80,37 +74,6 @@ class MainActivity : FragmentActivity() {
         }
         if (intent.getBooleanExtra(EXTRA_OPEN_NEW_COLLECTION, false)) {
             pendingOpenNewCollection = true
-        }
-    }
-
-    private fun applyPreferredRefreshRate(enableMax: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        } ?: return
-
-        val attrs = window.attributes
-        val currentMode = activeDisplay.mode
-        if (enableMax) {
-            val bestMode = activeDisplay.supportedModes
-                .filter {
-                    it.physicalWidth == currentMode.physicalWidth &&
-                        it.physicalHeight == currentMode.physicalHeight
-                }
-                .maxByOrNull { it.refreshRate }
-                ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
-            if (bestMode != null && attrs.preferredDisplayModeId != bestMode.modeId) {
-                attrs.preferredDisplayModeId = bestMode.modeId
-                attrs.preferredRefreshRate = bestMode.refreshRate
-                window.attributes = attrs
-            }
-        } else if (attrs.preferredDisplayModeId != 0 || attrs.preferredRefreshRate != 60f) {
-            attrs.preferredDisplayModeId = 0
-            attrs.preferredRefreshRate = 60f
-            window.attributes = attrs
         }
     }
 }

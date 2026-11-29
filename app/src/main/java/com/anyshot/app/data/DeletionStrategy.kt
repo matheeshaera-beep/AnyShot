@@ -35,20 +35,19 @@ enum class PendingMediaOperation {
 }
 
 /**
- * Abstracts silent file management (All Files Access) vs Play-Safe MediaStore confirmation
- * flows (MediaStore.createTrashRequest / MediaStore.createDeleteRequest on Android 11+).
+ * Play-safe scoped storage deletion and trash management:
+ * - Android 11+ (API 30+): MediaStore.createTrashRequest() / MediaStore.createDeleteRequest()
+ * - Android 7-10 (API 24-29): Direct file / MediaStore operations with WRITE_EXTERNAL_STORAGE
+ * - Private Vault files: App-owned internal storage deleted directly without prompts.
  */
 object DeletionStrategy {
 
-    fun hasSilentStorageAccess(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
+    fun hasLegacyDirectStorageAccess(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE
             ) == PackageManager.PERMISSION_GRANTED
-        }
     }
 
     fun getTrashStagingDir(context: Context): File {
@@ -72,10 +71,6 @@ object DeletionStrategy {
         }
     }
 
-    /**
-     * Soft-deletes a screenshot to Trash staging (when silent access granted) or requests
-     * Play-Safe MediaStore trash confirmation on Android 11+.
-     */
     suspend fun stageToSoftTrash(
         context: Context,
         screenshot: ScreenshotEntity
@@ -91,18 +86,16 @@ object DeletionStrategy {
             return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to screenshot.filePath
         }
 
-        if (hasSilentStorageAccess(context)) {
+        if (hasLegacyDirectStorageAccess(context)) {
             val dest = File(getTrashStagingDir(context), "${screenshot.id}_${screenshot.fileName.ifBlank { "shot.png" }}")
             val copied = copyScreenshotToFile(context, screenshot, dest)
             if (copied) {
-                deleteExternalMediaSilently(context, screenshot)
+                deleteExternalMediaDirectly(context, screenshot)
                 return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to dest.absolutePath
             }
-            // Fallback: record stays trashed in DB even if original is already gone
             return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to screenshot.filePath
         }
 
-        // Play-Safe Android 11+ MediaStore.createTrashRequest
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val uri = runCatching { Uri.parse(screenshot.uriString) }.getOrNull()
             if (uri != null && uri.scheme == "content") {
@@ -119,13 +112,9 @@ object DeletionStrategy {
             }
         }
 
-        // Best-effort logical trash fallback
         DeletionOutcome.Completed(listOf(screenshot.id)) to screenshot.filePath
     }
 
-    /**
-     * Restores a soft-trashed screenshot back to the Screenshots gallery.
-     */
     suspend fun restoreFromSoftTrash(
         context: Context,
         screenshot: ScreenshotEntity
@@ -144,7 +133,7 @@ object DeletionStrategy {
             }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasSilentStorageAccess(context)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val uri = runCatching { Uri.parse(screenshot.uriString) }.getOrNull()
             if (uri != null && uri.scheme == "content") {
                 val intentSender = runCatching {
@@ -171,10 +160,6 @@ object DeletionStrategy {
         )
     }
 
-    /**
-     * Permanently deletes one or more screenshots using Silent Storage Access or Play-Safe
-     * MediaStore.createDeleteRequest().
-     */
     suspend fun deletePermanently(
         context: Context,
         screenshots: List<ScreenshotEntity>
@@ -198,12 +183,6 @@ object DeletionStrategy {
             return@withContext DeletionOutcome.Completed(screenshots.map { it.id })
         }
 
-        if (hasSilentStorageAccess(context)) {
-            externalItems.forEach { deleteExternalMediaSilently(context, it) }
-            return@withContext DeletionOutcome.Completed(screenshots.map { it.id })
-        }
-
-        // Play-Safe Android 11+ batch confirmation
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val uris = externalItems.mapNotNull { item ->
                 runCatching { Uri.parse(item.uriString) }.getOrNull()?.takeIf { it.scheme == "content" }
@@ -222,12 +201,11 @@ object DeletionStrategy {
             }
         }
 
-        // Legacy API < 30 fallback
-        externalItems.forEach { deleteExternalMediaSilently(context, it) }
+        externalItems.forEach { deleteExternalMediaDirectly(context, it) }
         DeletionOutcome.Completed(screenshots.map { it.id })
     }
 
-    fun deleteExternalMediaSilently(context: Context, screenshot: ScreenshotEntity): Boolean {
+    fun deleteExternalMediaDirectly(context: Context, screenshot: ScreenshotEntity): Boolean {
         var deleted = false
         if (screenshot.filePath.isNotBlank()) {
             val file = File(screenshot.filePath)

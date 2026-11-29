@@ -1,5 +1,6 @@
 package com.anyshot.app.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -63,6 +64,7 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -77,21 +79,13 @@ import kotlin.math.sin
 
 /**
  * Material 3 Expressive (Zenith-inspired) spring physics tokens.
- * Spatial springs carry playful expressive overshoot; effect springs settle crisply.
  */
 object ZenithSprings {
-    val ExpressiveFastSpatial = spring<Float>(dampingRatio = 0.58f, stiffness = 760f)
-    val ExpressiveDefaultSpatial = spring<Float>(dampingRatio = 0.70f, stiffness = 420f)
-    val ExpressiveSlowSpatial = spring<Float>(dampingRatio = 0.78f, stiffness = 240f)
-    val ExpressiveIntOffset = spring<IntOffset>(dampingRatio = 0.76f, stiffness = 440f)
+    val ExpressiveFastSpatial = spring<Float>(dampingRatio = 0.62f, stiffness = 760f)
+    val ExpressiveDefaultSpatial = spring<Float>(dampingRatio = 0.72f, stiffness = 430f)
+    val ExpressiveSlowSpatial = spring<Float>(dampingRatio = 0.80f, stiffness = 250f)
+    val ExpressiveIntOffset = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 450f)
     val ExpressiveColor = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 620f)
-
-    // Backwards-compatible aliases
-    val SpatialBouncy = ExpressiveIntOffset
-    val FloatBouncy = ExpressiveFastSpatial
-    val FloatPillGlide = ExpressiveDefaultSpatial
-    val FloatGentle = ExpressiveSlowSpatial
-    val ColorSmooth = ExpressiveColor
 }
 
 private val SegmentedOuterShape = RoundedCornerShape(22.dp)
@@ -104,10 +98,10 @@ enum class GroupedCardPosition {
     SINGLE
 }
 
-private val GroupedTopShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+private val GroupedTopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
 private val GroupedMiddleShape = RoundedCornerShape(8.dp)
-private val GroupedBottomShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
-private val GroupedSingleShape = RoundedCornerShape(26.dp)
+private val GroupedBottomShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+private val GroupedSingleShape = RoundedCornerShape(24.dp)
 
 fun groupedCardShape(position: GroupedCardPosition): RoundedCornerShape = when (position) {
     GroupedCardPosition.TOP -> GroupedTopShape
@@ -117,9 +111,9 @@ fun groupedCardShape(position: GroupedCardPosition): RoundedCornerShape = when (
 }
 
 /**
- * Material 3 Expressive connected grouped card item (Zenith Settings / Rules style).
- * Outer corners are generous 26dp pills while adjacent connected corners tighten to 8dp
- * separated by a 3dp tonal gap.
+ * Zenith-style connected grouped card item.
+ * Outer corners are 24dp while adjacent connected corners tighten to 8dp
+ * separated by a subtle 3dp gap.
  */
 @Composable
 fun ExpressiveGroupedCard(
@@ -141,9 +135,31 @@ fun ExpressiveGroupedCard(
     )
 }
 
-/**
- * Material 3 Expressive soft tonal icon badge used beside grouped rows & hero titles.
- */
+@Composable
+fun ExpressiveIconBadge(
+    @DrawableRes iconRes: Int,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(IconBadgeShape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
 @Composable
 fun ExpressiveIconBadge(
     icon: ImageVector,
@@ -170,7 +186,7 @@ fun ExpressiveIconBadge(
 }
 
 /**
- * Material 3 Expressive scalloped "Cookie / Starburst" emblem drawn natively on Canvas.
+ * Material 3 Expressive scalloped emblem drawn natively on Canvas.
  * Optional gentle rotation runs strictly in the GPU draw phase (`drawBehind`) with zero recompositions.
  */
 @Composable
@@ -232,9 +248,7 @@ fun ExpressiveScallopBadge(
 }
 
 /**
- * Material 3 Expressive shape-morphing filter pill:
- * Smoothly morphs corner radius from a soft 13dp squircle (unselected) to a full 50% capsule (selected)
- * and transitions tonal colors purely in `drawBehind` with spring bounce.
+ * Material 3 Expressive shape-morphing filter pill supporting optional `@DrawableRes` or `ImageVector`.
  */
 @Composable
 fun ExpressiveMorphChip(
@@ -242,12 +256,12 @@ fun ExpressiveMorphChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    @DrawableRes leadingIconRes: Int? = null,
     leadingIcon: ImageVector? = null,
     selectedContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     selectedContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
     unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    hapticsEnabled: Boolean = true
+    unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     val morphState = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
@@ -265,8 +279,7 @@ fun ExpressiveMorphChip(
         modifier = modifier
             .defaultMinSize(minHeight = 40.dp)
             .zenithBounceClickable(
-                pressedScale = 0.93f,
-                hapticEnabled = hapticsEnabled,
+                pressedScale = 0.94f,
                 onClick = onClick
             )
             .drawBehind {
@@ -283,7 +296,14 @@ fun ExpressiveMorphChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (leadingIcon != null) {
+        if (leadingIconRes != null) {
+            Icon(
+                painter = painterResource(leadingIconRes),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+        } else if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
@@ -302,8 +322,7 @@ fun ExpressiveMorphChip(
 }
 
 /**
- * Zenith-style Material 3 Expressive segmented progress pill bar.
- * Animates segment proportions via spring physics strictly inside `drawBehind`.
+ * Zenith-style segmented progress pill bar drawn purely in `drawBehind`.
  */
 @Composable
 fun ExpressiveSegmentedProgressBar(
@@ -328,7 +347,7 @@ fun ExpressiveSegmentedProgressBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(10.dp)
+            .height(9.dp)
             .drawBehind {
                 val r = size.height * 0.5f
                 val gap = 4.dp.toPx()
@@ -458,12 +477,11 @@ private data class ZenithSpringPressElement(
 @Composable
 fun Modifier.zenithBounceClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.94f,
-    hapticEnabled: Boolean = true,
+    pressedScale: Float = 0.95f,
     hapticType: HapticFeedbackType = HapticFeedbackType.TextHandleMove,
     onClick: () -> Unit
 ): Modifier {
-    val haptic = if (hapticEnabled) LocalHapticFeedback.current else null
+    val haptic = LocalHapticFeedback.current
     return this
         .then(ZenithSpringPressElement(enabled = enabled, pressedScale = pressedScale))
         .clickable(
@@ -471,15 +489,14 @@ fun Modifier.zenithBounceClickable(
             indication = null,
             enabled = enabled,
             onClick = {
-                haptic?.performHapticFeedback(hapticType)
+                haptic.performHapticFeedback(hapticType)
                 onClick()
             }
         )
 }
 
 /**
- * Zero-recomposition Material 3 Expressive sliding segmented control:
- * Draws the expressive spring-gliding tonal pill directly in `drawBehind`.
+ * Zero-recomposition sliding segmented control supporting optional `@DrawableRes` icons.
  */
 @Composable
 fun <T> ZenithSlidingSegmentedControl(
@@ -488,15 +505,14 @@ fun <T> ZenithSlidingSegmentedControl(
     onSelect: (T) -> Unit,
     labelProvider: (T) -> String,
     modifier: Modifier = Modifier,
-    iconProvider: ((T) -> ImageVector?)? = null,
+    iconResProvider: ((T) -> Int?)? = null,
     testTagProvider: ((T) -> String)? = null,
     activeAccentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
-    height: Dp = 48.dp,
-    hapticsEnabled: Boolean = true
+    height: Dp = 46.dp
 ) {
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
     val count = items.size.coerceAtLeast(1)
-    val haptic = if (hapticsEnabled) LocalHapticFeedback.current else null
+    val haptic = LocalHapticFeedback.current
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val pillColor = MaterialTheme.colorScheme.primaryContainer
     val inactiveTextColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -529,7 +545,7 @@ fun <T> ZenithSlidingSegmentedControl(
         items.forEach { item ->
             val isSelected = item == selectedItem
             val textColor = if (isSelected) activeAccentColor else inactiveTextColor
-            val icon = iconProvider?.invoke(item)
+            val iconRes = iconResProvider?.invoke(item)
             val tag = testTagProvider?.invoke(item)
 
             Box(
@@ -542,7 +558,7 @@ fun <T> ZenithSlidingSegmentedControl(
                         indication = null,
                         onClick = {
                             if (!isSelected) {
-                                haptic?.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelect(item)
                             }
                         }
@@ -554,9 +570,9 @@ fun <T> ZenithSlidingSegmentedControl(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    if (icon != null) {
+                    if (iconRes != null) {
                         Icon(
-                            imageVector = icon,
+                            painter = painterResource(iconRes),
                             contentDescription = null,
                             tint = textColor,
                             modifier = Modifier.size(16.dp)
@@ -584,10 +600,9 @@ fun ZenithExpressiveSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    hapticsEnabled: Boolean = true,
     activeColor: Color = MaterialTheme.colorScheme.primary
 ) {
-    val haptic = if (hapticsEnabled) LocalHapticFeedback.current else null
+    val haptic = LocalHapticFeedback.current
     val inactiveTrack = MaterialTheme.colorScheme.surfaceContainerHighest
     val inactiveBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val activeThumb = MaterialTheme.colorScheme.onPrimary
@@ -608,7 +623,7 @@ fun ZenithExpressiveSwitch(
                 indication = null,
                 role = Role.Switch,
                 onClick = {
-                    haptic?.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onCheckedChange(!checked)
                 }
             )
@@ -673,15 +688,14 @@ fun ZenithExpressiveSwitch(
 
 @Composable
 fun ZenithIconActionPod(
-    icon: ImageVector,
+    @DrawableRes iconRes: Int,
     contentDescription: String,
     containerColor: Color,
     iconTint: Color,
     borderColor: Color = Color.Transparent,
-    size: Dp = 46.dp,
+    size: Dp = 48.dp,
     iconSize: Dp = 20.dp,
     cornerRadius: Dp = 16.dp,
-    hapticEnabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -692,8 +706,7 @@ fun ZenithIconActionPod(
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .size(size)
             .zenithBounceClickable(
-                pressedScale = 0.86f,
-                hapticEnabled = hapticEnabled,
+                pressedScale = 0.88f,
                 onClick = onClick
             )
             .clip(shape)
@@ -705,7 +718,7 @@ fun ZenithIconActionPod(
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = icon,
+            painter = painterResource(iconRes),
             contentDescription = contentDescription,
             tint = iconTint,
             modifier = Modifier.size(iconSize)

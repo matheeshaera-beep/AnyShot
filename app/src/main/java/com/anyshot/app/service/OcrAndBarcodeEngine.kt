@@ -37,14 +37,14 @@ data class OcrScanResult(
 
     val bestClipboardLabel: String
         get() = when {
-            !detectedOtp.isNullOrBlank() -> "OTP $detectedOtp"
-            qrPayloads.isNotEmpty() -> "QR / Link"
-            else -> "Copied text"
+            !detectedOtp.isNullOrBlank() -> "Code $detectedOtp"
+            qrPayloads.isNotEmpty() -> "QR link"
+            else -> "Text"
         }
 }
 
 /**
- * 100% offline on-device ML Kit Text Recognition v2 + Barcode/QR scanning via unbundled Play Services.
+ * On-device ML Kit Text Recognition & Barcode/QR scanning.
  */
 object OcrAndBarcodeEngine {
 
@@ -74,7 +74,7 @@ object OcrAndBarcodeEngine {
             textBoxes = emptyList(),
             qrPayloads = emptyList(),
             detectedOtp = null,
-            errorMessage = "Could not load screenshot image"
+            errorMessage = "This screenshot is no longer available on your device."
         )
 
         try {
@@ -96,9 +96,9 @@ object OcrAndBarcodeEngine {
             if (visionText.isFailure) {
                 val msg = visionText.exceptionOrNull()?.localizedMessage.orEmpty()
                 val friendly = if (msg.contains("download", true) || msg.contains("waiting", true) || msg.contains("module", true)) {
-                    "Offline OCR model is downloading via Google Play Services — try again in a moment."
+                    "On-device text recognition is still getting ready. Try again in a moment."
                 } else {
-                    "Offline OCR unavailable right now (${msg.take(60)})."
+                    "Couldn't read text from this screenshot right now."
                 }
                 val qrOnly = barcodes.mapNotNull { it.rawValue?.takeIf { v -> v.isNotBlank() } }.distinct()
                 return@withContext OcrScanResult(

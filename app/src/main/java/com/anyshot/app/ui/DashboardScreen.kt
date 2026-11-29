@@ -33,8 +33,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +60,7 @@ import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
 import com.anyshot.app.ui.components.ZenithSprings
 import com.anyshot.app.ui.screens.ControlCenterScreen
+import com.anyshot.app.ui.screens.OnboardingSheet
 import com.anyshot.app.ui.screens.PermissionHealthStatus
 import com.anyshot.app.ui.screens.RulesScreen
 import com.anyshot.app.ui.screens.ScreenshotDetailModal
@@ -86,10 +89,10 @@ fun DashboardScreen(
     var focusSearchTrigger by remember { mutableIntStateOf(0) }
     var openNewCollectionTrigger by remember { mutableIntStateOf(0) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
+    var showSetupSheet by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Back gesture from secondary tabs returns to Vault
     BackHandler(enabled = selectedTab != AppTab.VAULT) {
         selectedTab = AppTab.VAULT
     }
@@ -113,11 +116,16 @@ fun DashboardScreen(
     }
 
     LaunchedEffect(statusBanner) {
-        val msg = statusBanner
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearStatusBanner()
+        val msg = statusBanner ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = msg.text,
+            actionLabel = msg.actionLabel,
+            duration = if (msg.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            msg.onAction?.invoke()
         }
+        viewModel.clearStatusBanner()
     }
 
     // Play-Safe Android 11+ MediaStore Trash/Delete confirmation launcher
@@ -136,7 +144,6 @@ fun DashboardScreen(
         }
     }
 
-    // Runtime Permissions Launchers
     val mediaPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -150,7 +157,6 @@ fun DashboardScreen(
         permissionRefreshTick++
     }
 
-    // Offline ZIP Backup / Restore & SAF Local Folder Sync Launchers
     val exportZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
@@ -161,12 +167,6 @@ fun DashboardScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.restoreZipBackup(uri)
-    }
-
-    val safFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) viewModel.setSafSyncFolder(uri)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -180,8 +180,15 @@ fun DashboardScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val permissions = remember(permissionRefreshTick, uiState.isSuppressorEnabled, uiState.hasSilentStorageAccess) {
-        checkPermissionHealth(context, uiState.hasSilentStorageAccess, uiState.isSuppressorEnabled)
+    val permissions = remember(permissionRefreshTick, uiState.isSuppressorEnabled) {
+        checkPermissionHealth(context, uiState.isSuppressorEnabled)
+    }
+
+    // First-launch guided setup when essential permissions aren't granted yet
+    LaunchedEffect(uiState.settings.onboardingCompleted) {
+        if (!uiState.settings.onboardingCompleted && !permissions.allCoreReady) {
+            showSetupSheet = true
+        }
     }
 
     fun requestMediaPermissions() {
@@ -208,22 +215,14 @@ fun DashboardScreen(
         }
     }
 
-    fun openAllFilesAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            )
-            runCatching { context.startActivity(intent) }.onFailure {
-                runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-            }
-        } else {
-            requestMediaPermissions()
-        }
-    }
-
     fun openAccessibilitySettings() {
         runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+
+    fun requestNotificationsPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     fun authenticatePrivateVault(onUnlocked: () -> Unit) {
@@ -237,7 +236,7 @@ fun DashboardScreen(
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
         if (bm.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            Toast.makeText(activity, "Device biometric/PIN not configured — unlocked locally", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "Device lock not configured — unlocked locally", Toast.LENGTH_SHORT).show()
             isPrivateUnlocked = true
             onUnlocked()
             return
@@ -260,7 +259,7 @@ fun DashboardScreen(
         )
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock Private Vault")
-            .setSubtitle("Authenticate to access hidden screenshots")
+            .setSubtitle("Authenticate to view hidden screenshots")
             .setAllowedAuthenticators(authenticators)
             .build()
         prompt.authenticate(info)
@@ -301,10 +300,10 @@ fun DashboardScreen(
                             val forward = targetState.ordinal > initialState.ordinal
                             val dir = if (forward) 1 else -1
                             (slideInHorizontally(animationSpec = ZenithSprings.ExpressiveIntOffset) { dir * (it / 8) } +
-                                fadeIn(animationSpec = tween(210)) +
-                                scaleIn(initialScale = 0.97f, animationSpec = ZenithSprings.ExpressiveDefaultSpatial)) togetherWith
+                                fadeIn(animationSpec = tween(200)) +
+                                scaleIn(initialScale = 0.98f, animationSpec = ZenithSprings.ExpressiveDefaultSpatial)) togetherWith
                                 (slideOutHorizontally(animationSpec = ZenithSprings.ExpressiveIntOffset) { -dir * (it / 10) } +
-                                    fadeOut(animationSpec = tween(150)))
+                                    fadeOut(animationSpec = tween(140)))
                         },
                         label = "main_tab_motion"
                     ) { tab ->
@@ -327,14 +326,12 @@ fun DashboardScreen(
                                 onKeepMultiple = viewModel::keepMultiple,
                                 onAssignCollectionMultiple = viewModel::assignCollection,
                                 onCreateCollection = { name -> viewModel.createCollection(name) },
-                                onExportMergedPdf = viewModel::exportMergedPdfAndShare,
                                 onShareMultiple = { viewModel.shareScreenshots(it, burnAfterShare = false) },
                                 onTrashMultiple = viewModel::trashMultiple,
                                 onRestoreFromTrash = viewModel::restoreFromTrash,
                                 onEmptyTrash = viewModel::emptyTrash,
-                                onCleanDuplicates = viewModel::cleanDuplicateBursts,
-                                onRequestOverlayPermission = { selectedTab = AppTab.SETTINGS },
-                                hasRequiredPermissions = permissions.hasMediaAccess && permissions.hasOverlayAccess
+                                onOpenSetup = { showSetupSheet = true },
+                                hasRequiredPermissions = permissions.allCoreReady
                             )
 
                             AppTab.RULES -> RulesScreen(
@@ -344,13 +341,11 @@ fun DashboardScreen(
                                 collections = uiState.collections,
                                 onSetDefaultTimerMinutes = viewModel::setDefaultTimerMinutes,
                                 onSetTrashRetentionDays = viewModel::setTrashRetentionDays,
-                                onSetCopyAndBurn = viewModel::setCopyAndBurnEnabled,
-                                onSetShareAndBurnDefault = viewModel::setShareAndBurnDefault,
+                                onSetBurnAfterUse = viewModel::setBurnAfterUseEnabled,
                                 onSaveAppRule = viewModel::saveAppRule,
                                 onDeleteAppRule = viewModel::removeAppRule,
                                 onSetStripExif = viewModel::setStripExifOnShare,
                                 onSetAutoDetectPii = viewModel::setAutoDetectPiiBeforeShare,
-                                onSetDuplicateBurst = viewModel::setDuplicateBurstDetection,
                                 onOpenAccessibilitySettings = ::openAccessibilitySettings
                             )
 
@@ -358,34 +353,20 @@ fun DashboardScreen(
                                 settings = uiState.settings,
                                 permissions = permissions,
                                 onSetMonitoringArmed = viewModel::setMonitoringArmed,
-                                onSetEngineMode = viewModel::setEngineMode,
                                 onSetSuppressPopup = viewModel::setSuppressSystemPopup,
                                 onOpenAccessibilitySettings = ::openAccessibilitySettings,
                                 onSetOverlayEnabled = viewModel::setOverlayEnabled,
                                 onSetHudPosition = viewModel::setHudPosition,
-                                onMoveHudAction = viewModel::moveHudAction,
-                                onResetHudOrder = viewModel::resetHudActionOrder,
                                 onSetHudTimeout = viewModel::setHudTimeoutSeconds,
-                                onSetHapticsEnabled = viewModel::setHapticsEnabled,
                                 onPreviewHud = viewModel::previewFloatingHud,
                                 onSetBiometricVault = { enabled ->
                                     viewModel.setBiometricVaultEnabled(enabled)
                                     if (enabled) isPrivateUnlocked = false
                                 },
-                                onOpenAllFilesAccess = ::openAllFilesAccess,
-                                onRequestMediaPermission = ::requestMediaPermissions,
-                                onOpenOverlayPermission = ::openOverlayPermission,
-                                onRequestNotificationsPermission = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                },
                                 onExportZipBackup = { exportZipLauncher.launch("AnyShot_Backup.zip") },
                                 onRestoreZipBackup = { restoreZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
-                                onPickSafSyncFolder = { safFolderLauncher.launch(null) },
-                                onSyncSafFolderNow = viewModel::syncToSafFolderNow,
                                 onSetThemeMode = viewModel::setThemeMode,
-                                onSetMaxRefreshRate = viewModel::setMaxRefreshRateEnabled,
+                                onOpenSetup = { showSetupSheet = true },
                                 onClearHistory = viewModel::clearHistory
                             )
                         }
@@ -395,7 +376,6 @@ fun DashboardScreen(
                         FloatingNavDock(
                             selectedTab = selectedTab,
                             onSelectTab = { selectedTab = it },
-                            hapticsEnabled = uiState.settings.hapticsEnabled,
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
@@ -420,11 +400,25 @@ fun DashboardScreen(
             onSetReminder = { ts, label -> viewModel.setReminder(activeDetailEntity.id, ts, label) }
         )
     }
+
+    if (showSetupSheet) {
+        OnboardingSheet(
+            permissions = permissions,
+            onRequestMediaPermission = ::requestMediaPermissions,
+            onOpenOverlayPermission = ::openOverlayPermission,
+            onRequestNotificationsPermission = ::requestNotificationsPermission,
+            onOpenAccessibilitySettings = ::openAccessibilitySettings,
+            onPreviewBar = viewModel::previewFloatingHud,
+            onFinish = {
+                showSetupSheet = false
+                viewModel.setOnboardingCompleted(true)
+            }
+        )
+    }
 }
 
 private fun checkPermissionHealth(
     context: Context,
-    hasSilentStorage: Boolean,
     hasAccessibility: Boolean
 ): PermissionHealthStatus {
     val hasMedia = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -437,10 +431,9 @@ private fun checkPermissionHealth(
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     return PermissionHealthStatus(
-        hasMediaAccess = hasMedia || hasSilentStorage,
+        hasMediaAccess = hasMedia,
         hasOverlayAccess = hasOverlay,
         hasNotificationsAccess = hasNotifs,
-        hasSilentStorageAccess = hasSilentStorage,
         hasAccessibilityAccess = hasAccessibility
     )
 }

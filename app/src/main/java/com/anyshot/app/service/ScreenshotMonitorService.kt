@@ -1,22 +1,13 @@
 package com.anyshot.app.service
 
-import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo
-import android.database.ContentObserver
-import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.os.FileObserver
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -30,43 +21,28 @@ import com.anyshot.app.data.UserPreferences
 import com.anyshot.app.ui.editor.EditorActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
- * Lean transient HUD + Pin-to-Screen host service, plus optional Turbo Instant kernel inotify watcher.
- * Self-terminates immediately when both the HUD and Pinned window close in Zero-Battery mode.
+ * Lightweight transient service that hosts the floating triage bar and Pin-to-Screen window.
+ * Self-terminates immediately once overlays close (0% idle battery/RAM).
  */
 class ScreenshotMonitorService : Service() {
 
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
-    private var schedulerJob: Job? = null
-    private var observerDebounceJob: Job? = null
 
     private lateinit var repository: ScreenshotRepository
     private lateinit var userPreferences: UserPreferences
-    private var contentObserver: ContentObserver? = null
-    private val fileObservers = mutableListOf<FileObserver>()
     private var overlayManager: OverlayManager? = null
     private var pinnedOverlay: PinnedScreenshotOverlay? = null
     private var receiverRegistered = false
-    private var isForegroundTurboActive = false
 
     companion object {
-        const val NOTIFICATION_ID_SERVICE = 1001
         const val NOTIFICATION_ID_ALERT_PREFIX = 2000
 
-        const val ACTION_START = "com.anyshot.app.action.START"
         const val ACTION_STOP = "com.anyshot.app.action.STOP"
         const val ACTION_PREVIEW_OVERLAY = "com.anyshot.app.action.PREVIEW_OVERLAY"
         const val ACTION_SHOW_HUD = "com.anyshot.app.action.SHOW_HUD"
@@ -79,12 +55,6 @@ class ScreenshotMonitorService : Service() {
         const val EXTRA_SCREENSHOT_ID = "extra_screenshot_id"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val BURN_AFTER_SHARE_DELAY_MS = 25_000L
-
-        private val _serviceRunningFlow = MutableStateFlow(false)
-        val serviceRunningFlow: StateFlow<Boolean> = _serviceRunningFlow.asStateFlow()
-
-        val isServiceRunning: Boolean
-            get() = _serviceRunningFlow.value
     }
 
     override fun onCreate() {
@@ -95,6 +65,7 @@ class ScreenshotMonitorService : Service() {
 
         pinnedOverlay = PinnedScreenshotOverlay(
             context = this,
+            userPreferences = userPreferences,
             onCloseAndDelete = { shot ->
                 if (shot.id > 0L) {
                     serviceScope.launch {
@@ -103,7 +74,7 @@ class ScreenshotMonitorService : Service() {
                         repository.moveToTrash(this@ScreenshotMonitorService, shot, retentionDays)
                         Toast.makeText(
                             this@ScreenshotMonitorService,
-                            if (retentionDays > 0) "Pinned shot moved to Trash" else "Pinned shot deleted",
+                            if (retentionDays > 0) "Moved to Trash" else "Deleted",
                             Toast.LENGTH_SHORT
                         ).show()
                         maybeStopTransientService()
@@ -139,16 +110,17 @@ class ScreenshotMonitorService : Service() {
     }
 
     private fun maybeStopTransientService() {
-        if (!isForegroundTurboActive && pinnedOverlay?.isShowing() != true) {
+        if (pinnedOverlay?.isShowing() != true) {
             stopSelf()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action ?: ACTION_START) {
+        when (intent?.action) {
             ACTION_STOP -> {
-                stopServiceGracefully()
-                return START_NOT_STICKY
+                overlayManager?.dismissOverlay()
+                pinnedOverlay?.dismiss(notify = false)
+                stopSelf()
             }
 
             ACTION_PREVIEW_OVERLAY -> {
@@ -163,18 +135,14 @@ class ScreenshotMonitorService : Service() {
                     fileSizeBytes = 0L
                 )
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
-                    serviceScope.launch {
-                        val cols = repository.getAllCollectionsList()
-                        overlayManager?.showOverlay(previewItem, cols)
-                    }
+                    overlayManager?.showOverlay(previewItem)
                 } else {
                     maybeStopTransientService()
                 }
-                return if (isForegroundTurboActive) START_STICKY else START_NOT_STICKY
             }
 
             ACTION_PIN_SCREENSHOT -> {
-                val screenshotId = intent?.getLongExtra(EXTRA_SCREENSHOT_ID, -1L) ?: -1L
+                val screenshotId = intent.getLongExtra(EXTRA_SCREENSHOT_ID, -1L)
                 if (screenshotId > 0L && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))) {
                     serviceScope.launch {
                         val entity = repository.getScreenshotById(screenshotId)
@@ -187,11 +155,10 @@ class ScreenshotMonitorService : Service() {
                 } else {
                     maybeStopTransientService()
                 }
-                return if (isForegroundTurboActive) START_STICKY else START_NOT_STICKY
             }
 
             ACTION_SHOW_HUD -> {
-                val screenshotId = intent?.getLongExtra(EXTRA_SCREENSHOT_ID, -1L) ?: -1L
+                val screenshotId = intent.getLongExtra(EXTRA_SCREENSHOT_ID, -1L)
                 if (screenshotId > 0L) {
                     serviceScope.launch {
                         val entity = repository.getScreenshotById(screenshotId)
@@ -204,115 +171,11 @@ class ScreenshotMonitorService : Service() {
                 } else {
                     maybeStopTransientService()
                 }
-                return if (isForegroundTurboActive) START_STICKY else START_NOT_STICKY
             }
 
-            else -> {
-                isForegroundTurboActive = true
-                startForegroundServiceNotification()
-                registerKernelFileObservers()
-                registerScreenshotObserver()
-                startEventDrivenDeletionScheduler()
-                _serviceRunningFlow.value = true
-                return START_STICKY
-            }
+            else -> maybeStopTransientService()
         }
-    }
-
-    private fun startForegroundServiceNotification() {
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notification: Notification = NotificationCompat.Builder(this, ScreenshotApplication.CHANNEL_SERVICE)
-            .setContentTitle("AnyShot")
-            .setContentText("Turbo instant detection active")
-            .setSmallIcon(R.drawable.ic_hud_ocr)
-            .setContentIntent(pendingIntent)
-            .setOngoing(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID_SERVICE, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID_SERVICE, notification)
-        }
-    }
-
-    private fun registerKernelFileObservers() {
-        if (fileObservers.isNotEmpty()) return
-
-        val candidateDirs = listOf(
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Screenshots"),
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Screenshots")
-        ).filter { it.exists() && it.isDirectory }
-
-        val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO
-        candidateDirs.forEach { dir ->
-            val observer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                object : FileObserver(dir, mask) {
-                    override fun onEvent(event: Int, path: String?) {
-                        if (!path.isNullOrBlank() && !path.startsWith(".pending")) {
-                            triggerDebouncedScan(null, delayMs = 30L)
-                        }
-                    }
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                object : FileObserver(dir.absolutePath, mask) {
-                    override fun onEvent(event: Int, path: String?) {
-                        if (!path.isNullOrBlank() && !path.startsWith(".pending")) {
-                            triggerDebouncedScan(null, delayMs = 30L)
-                        }
-                    }
-                }
-            }
-            runCatching {
-                observer.startWatching()
-                fileObservers.add(observer)
-            }
-        }
-    }
-
-    private fun registerScreenshotObserver() {
-        if (contentObserver != null) return
-
-        contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean, uri: Uri?) {
-                super.onChange(selfChange, uri)
-                triggerDebouncedScan(uri, delayMs = 50L)
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            true,
-            contentObserver!!
-        )
-    }
-
-    private fun triggerDebouncedScan(hintUri: Uri?, delayMs: Long) {
-        val settings = userPreferences.settings.value
-        if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
-            ScreenshotPopupSuppressorService.requestImmediateSweep()
-        }
-        observerDebounceJob?.cancel()
-        observerDebounceJob = serviceScope.launch {
-            delay(delayMs)
-            val detected = ScreenshotDetector.detectAndRecordNewestScreenshot(
-                context = this@ScreenshotMonitorService,
-                repository = repository,
-                userPreferences = userPreferences,
-                hintUri = hintUri
-            )
-            if (detected != null && detected.shouldShowHud) {
-                showCaptureHudAndAlert(detected.entity)
-            }
-        }
+        return START_NOT_STICKY
     }
 
     private suspend fun showCaptureHudAndAlert(screenshot: ScreenshotEntity) {
@@ -320,13 +183,12 @@ class ScreenshotMonitorService : Service() {
         if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
             ScreenshotPopupSuppressorService.requestImmediateSweep()
         }
-        val collections = withContext(Dispatchers.IO) { repository.getAllCollectionsList() }
         withContext(Dispatchers.Main) {
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
                 Settings.canDrawOverlays(this@ScreenshotMonitorService)
 
             if (settings.overlayEnabled && canOverlay) {
-                overlayManager?.showOverlay(screenshot, collections)
+                overlayManager?.showOverlay(screenshot)
             } else {
                 postHeadsUpNotification(screenshot)
                 maybeStopTransientService()
@@ -357,7 +219,7 @@ class ScreenshotMonitorService : Service() {
         )
 
         val notification = NotificationCompat.Builder(this, ScreenshotApplication.CHANNEL_ALERT)
-            .setContentTitle("Screenshot Captured")
+            .setContentTitle("Screenshot captured")
             .setContentText(screenshot.fileName)
             .setSmallIcon(R.drawable.ic_hud_ocr)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -377,10 +239,8 @@ class ScreenshotMonitorService : Service() {
         when (action) {
             is OverlayManager.OverlayAction.RunOcrAndQr -> {
                 if (screenshot.id < 0L) {
-                    ScreenshotActions.copyTextToClipboard(this, "AnyShot Preview", "Sample OTP: 482910")
-                    action.onResult(
-                        OverlayManager.OcrOverlayFeedback(true, "Copied OTP · Preview")
-                    )
+                    ScreenshotActions.copyTextToClipboard(this, "AnyShot Preview", "482910")
+                    action.onResult(OverlayManager.OcrOverlayFeedback(true, "Copied sample code"))
                     return
                 }
                 serviceScope.launch {
@@ -390,12 +250,12 @@ class ScreenshotMonitorService : Service() {
                     }
                     val toCopy = scan.bestClipboardText
                     if (toCopy.isNotBlank()) {
-                        ScreenshotActions.copyTextToClipboard(this@ScreenshotMonitorService, "AnyShot OCR", toCopy)
-                        if (settings.copyAndBurnEnabled) {
+                        ScreenshotActions.copyTextToClipboard(this@ScreenshotMonitorService, "AnyShot", toCopy)
+                        if (settings.burnAfterUseEnabled) {
                             repository.moveToTrash(this@ScreenshotMonitorService, screenshot, settings.trashRetentionDays)
                             Toast.makeText(
                                 this@ScreenshotMonitorService,
-                                "${scan.bestClipboardLabel} copied & burned",
+                                "${scan.bestClipboardLabel} copied & trashed",
                                 Toast.LENGTH_SHORT
                             ).show()
                             action.onResult(
@@ -415,6 +275,7 @@ class ScreenshotMonitorService : Service() {
             }
 
             is OverlayManager.OverlayAction.Share -> {
+                val burnAfter = settings.burnAfterUseEnabled
                 if (screenshot.id > 0L && settings.autoDetectPiiBeforeShare) {
                     serviceScope.launch {
                         val scan = OcrAndBarcodeEngine.scanScreenshot(this@ScreenshotMonitorService, screenshot)
@@ -425,7 +286,7 @@ class ScreenshotMonitorService : Service() {
                         if (pii.isNotEmpty()) {
                             Toast.makeText(
                                 this@ScreenshotMonitorService,
-                                "${pii.size} sensitive item(s) found — opening Smart Redact",
+                                "Sensitive info detected — opening Redact",
                                 Toast.LENGTH_LONG
                             ).show()
                             ScreenshotActions.openEditor(
@@ -434,68 +295,15 @@ class ScreenshotMonitorService : Service() {
                                 EditorActivity.MODE_SMART_REDACT
                             )
                         } else {
-                            ScreenshotActions.shareScreenshot(
-                                this@ScreenshotMonitorService,
-                                screenshot,
-                                stripExif = settings.stripExifOnShare
-                            )
+                            shareAndMaybeBurn(screenshot, settings.stripExifOnShare, burnAfter)
                         }
                     }
                 } else {
-                    ScreenshotActions.shareScreenshot(this, screenshot, stripExif = settings.stripExifOnShare)
+                    shareAndMaybeBurn(screenshot, settings.stripExifOnShare, burnAfter)
                 }
                 return
             }
 
-            is OverlayManager.OverlayAction.ShareAndBurn -> {
-                val shared = ScreenshotActions.shareScreenshot(this, screenshot, stripExif = settings.stripExifOnShare)
-                if (shared || screenshot.id < 0L) {
-                    Toast.makeText(this, "Share & Burn: auto-deleting shortly", Toast.LENGTH_SHORT).show()
-                }
-                if (screenshot.id > 0L) {
-                    serviceScope.launch {
-                        NotificationManagerCompat.from(this@ScreenshotMonitorService)
-                            .cancel(NOTIFICATION_ID_ALERT_PREFIX + screenshot.id.toInt())
-                        val burnAt = System.currentTimeMillis() + BURN_AFTER_SHARE_DELAY_MS
-                        repository.updateStatus(screenshot.id, "PENDING", burnAt)
-                        ZeroBatteryEngine.scheduleDeletionAlarm(this@ScreenshotMonitorService, screenshot.id, burnAt)
-                    }
-                }
-                return
-            }
-
-            is OverlayManager.OverlayAction.PinToScreen -> {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
-                    pinnedOverlay?.show(screenshot)
-                }
-                return
-            }
-
-            is OverlayManager.OverlayAction.SmartPrivacyBlur -> {
-                if (screenshot.id > 0L) {
-                    ScreenshotActions.openEditor(this, screenshot.id, EditorActivity.MODE_SMART_REDACT)
-                }
-                return
-            }
-
-            is OverlayManager.OverlayAction.QuickCropMarkup -> {
-                if (screenshot.id > 0L) {
-                    ScreenshotActions.openEditor(this, screenshot.id, EditorActivity.MODE_CROP_MARKUP)
-                }
-                return
-            }
-
-            is OverlayManager.OverlayAction.CreateNewCollection -> {
-                val intent = Intent(this, MainActivity::class.java).apply {
-                    putExtra(MainActivity.EXTRA_OPEN_NEW_COLLECTION, true)
-                    if (screenshot.id > 0L) putExtra(MainActivity.EXTRA_OPEN_SCREENSHOT_ID, screenshot.id)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                runCatching { startActivity(intent) }
-                return
-            }
-
-            is OverlayManager.OverlayAction.OpenCustomReminder,
             is OverlayManager.OverlayAction.OpenViewer -> {
                 if (screenshot.id > 0L) {
                     val intent = Intent(this, MainActivity::class.java).apply {
@@ -521,18 +329,6 @@ class ScreenshotMonitorService : Service() {
                     ZeroBatteryEngine.cancelDeletionAlarm(this@ScreenshotMonitorService, screenshot.id)
                     repository.updateStatus(screenshot.id, "KEPT", -1L)
                     indexOcrLazily(screenshot)
-                }
-                is OverlayManager.OverlayAction.KeepInCollection -> {
-                    ZeroBatteryEngine.cancelDeletionAlarm(this@ScreenshotMonitorService, screenshot.id)
-                    repository.updateStatus(screenshot.id, "KEPT", -1L)
-                    repository.updateCollection(screenshot.id, action.collectionId)
-                    Toast.makeText(this@ScreenshotMonitorService, "Saved to ${action.collectionName}", Toast.LENGTH_SHORT).show()
-                    indexOcrLazily(screenshot)
-                }
-                is OverlayManager.OverlayAction.SetReminder -> {
-                    repository.updateReminder(screenshot.id, action.triggerAtMillis)
-                    ZeroBatteryEngine.scheduleReminderAlarm(this@ScreenshotMonitorService, screenshot.id, action.triggerAtMillis)
-                    Toast.makeText(this@ScreenshotMonitorService, "Reminder set: ${action.label}", Toast.LENGTH_SHORT).show()
                 }
                 is OverlayManager.OverlayAction.MoveToTrash -> {
                     val retentionDays = settings.trashRetentionDays
@@ -562,6 +358,20 @@ class ScreenshotMonitorService : Service() {
         }
     }
 
+    private fun shareAndMaybeBurn(screenshot: ScreenshotEntity, stripExif: Boolean, burnAfter: Boolean) {
+        val shared = ScreenshotActions.shareScreenshot(this, screenshot, stripExif = stripExif)
+        if (burnAfter && screenshot.id > 0L && shared) {
+            Toast.makeText(this, "Auto-deleting shortly after share", Toast.LENGTH_SHORT).show()
+            serviceScope.launch {
+                NotificationManagerCompat.from(this@ScreenshotMonitorService)
+                    .cancel(NOTIFICATION_ID_ALERT_PREFIX + screenshot.id.toInt())
+                val burnAt = System.currentTimeMillis() + BURN_AFTER_SHARE_DELAY_MS
+                repository.updateStatus(screenshot.id, "PENDING", burnAt)
+                ZeroBatteryEngine.scheduleDeletionAlarm(this@ScreenshotMonitorService, screenshot.id, burnAt)
+            }
+        }
+    }
+
     private fun indexOcrLazily(screenshot: ScreenshotEntity) {
         if (!screenshot.ocrText.isNullOrBlank()) return
         serviceScope.launch(Dispatchers.IO) {
@@ -572,73 +382,9 @@ class ScreenshotMonitorService : Service() {
         }
     }
 
-    private fun startEventDrivenDeletionScheduler() {
-        if (schedulerJob != null) return
-
-        schedulerJob = serviceScope.launch {
-            repository.scheduledDeletions.collectLatest { scheduledList ->
-                val timedItems = scheduledList
-                    .filter { it.deletionTime > 0L }
-                    .sortedBy { it.deletionTime }
-
-                if (timedItems.isEmpty()) return@collectLatest
-
-                while (isActive) {
-                    val now = System.currentTimeMillis()
-                    val expired = timedItems.filter { it.deletionTime <= now }
-                    if (expired.isNotEmpty()) {
-                        for (item in expired) {
-                            ZeroBatteryEngine.cancelDeletionAlarm(this@ScreenshotMonitorService, item.id)
-                            repository.deleteScreenshotPhysically(this@ScreenshotMonitorService, item)
-                        }
-                        break
-                    }
-                    delay((timedItems.first().deletionTime - now).coerceIn(250L, 60_000L))
-                }
-            }
-        }
-    }
-
-    private fun stopServiceGracefully() {
-        isForegroundTurboActive = false
-        _serviceRunningFlow.value = false
-        overlayManager?.dismissOverlay()
-        pinnedOverlay?.dismiss(notify = false)
-        observerDebounceJob?.cancel()
-        observerDebounceJob = null
-        fileObservers.forEach { runCatching { it.stopWatching() } }
-        fileObservers.clear()
-        contentObserver?.let {
-            runCatching { contentResolver.unregisterContentObserver(it) }
-            contentObserver = null
-        }
-        schedulerJob?.cancel()
-        schedulerJob = null
-        serviceJob.cancel()
-        if (receiverRegistered) {
-            runCatching { unregisterReceiver(actionReceiver) }
-            receiverRegistered = false
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
-        stopSelf()
-    }
-
     override fun onDestroy() {
-        isForegroundTurboActive = false
-        _serviceRunningFlow.value = false
         overlayManager?.dismissOverlay()
         pinnedOverlay?.dismiss(notify = false)
-        fileObservers.forEach { runCatching { it.stopWatching() } }
-        fileObservers.clear()
-        contentObserver?.let {
-            runCatching { contentResolver.unregisterContentObserver(it) }
-            contentObserver = null
-        }
         if (receiverRegistered) {
             runCatching { unregisterReceiver(actionReceiver) }
             receiverRegistered = false

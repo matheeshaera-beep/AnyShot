@@ -14,13 +14,11 @@ import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
-import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -35,7 +33,6 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -43,9 +40,7 @@ import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import com.anyshot.app.R
 import com.anyshot.app.data.AppThemeMode
-import com.anyshot.app.data.CollectionEntity
 import com.anyshot.app.data.HudPosition
-import com.anyshot.app.data.HudPrimaryAction
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.data.UserPreferences
@@ -56,18 +51,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Pure native Android View floating screenshot action HUD (zero Compose in WindowManager).
- * Strictly 5 primary icons in the collapsed bar with progressive disclosure:
- *  - Keep (tap = Keep, long-press = inline Collection chips)
- *  - Timer (tap = default timer or picker, long-press = 1m/5m/15m/1h/24h picker)
- *  - OCR & QR (tap = offline ML Kit scan -> clipboard + inline "Copied · Delete shot?" chip)
- *  - Share (tap = EXIF-stripped share, long-press = Share & Burn)
- *  - More Tools (smooth spring-expanded 2nd row: Pin, Smart Blur, Crop & Markup, Reminder, Delete)
+ * Pure native Android View floating triage bar (zero Compose in WindowManager).
+ * Calm Zenith design:
+ *  - Tap thumbnail -> open screenshot detail / editor
+ *  - 5 obvious 1-tap actions (zero hidden long-presses, zero secondary drawer):
+ *      Keep · Timer (explicit inline presets) · Copy Text/QR · Share · Delete (with Undo)
+ *  - Unified Material You tonal palette: neutral glass + single primary accent,
+ *    amber reserved for timers, crimson reserved for delete.
  */
 class OverlayManager(
     private val context: Context,
@@ -77,17 +71,9 @@ class OverlayManager(
 ) {
     sealed class OverlayAction {
         data object KeepForever : OverlayAction()
-        data class KeepInCollection(val collectionId: Long, val collectionName: String) : OverlayAction()
-        data object CreateNewCollection : OverlayAction()
         data class DeleteAfter(val minutes: Long) : OverlayAction()
         data class RunOcrAndQr(val onResult: (OcrOverlayFeedback) -> Unit) : OverlayAction()
         data object Share : OverlayAction()
-        data object ShareAndBurn : OverlayAction()
-        data object PinToScreen : OverlayAction()
-        data object SmartPrivacyBlur : OverlayAction()
-        data object QuickCropMarkup : OverlayAction()
-        data class SetReminder(val triggerAtMillis: Long, val label: String) : OverlayAction()
-        data object OpenCustomReminder : OverlayAction()
         data object MoveToTrash : OverlayAction()
         data object UndoTrash : OverlayAction()
         data object OpenViewer : OverlayAction()
@@ -101,28 +87,19 @@ class OverlayManager(
     )
 
     private data class HudPalette(
-        val isDark: Boolean,
         val glassBg: Int,
         val glassBorder: Int,
-        val primary: Int,
-        val primaryBg: Int,
-        val onPrimaryContainer: Int,
-        val neutralBg: Int,
+        val accent: Int,
+        val accentContainer: Int,
+        val onAccentContainer: Int,
+        val neutralContainer: Int,
         val onSurface: Int,
         val onSurfaceMuted: Int,
         val trackBg: Int,
-        val mint: Int,
-        val mintBg: Int,
         val amber: Int,
         val amberBg: Int,
         val crimson: Int,
-        val crimsonBg: Int,
-        val cyan: Int,
-        val cyanBg: Int,
-        val coral: Int,
-        val coralBg: Int,
-        val violet: Int,
-        val violetBg: Int
+        val crimsonBg: Int
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -134,10 +111,7 @@ class OverlayManager(
     private var progressAnimator: ObjectAnimator? = null
     private var isClosing = false
 
-    fun showOverlay(
-        screenshot: ScreenshotEntity,
-        collections: List<CollectionEntity> = emptyList()
-    ) {
+    fun showOverlay(screenshot: ScreenshotEntity) {
         dismissOverlay(notifyClosed = false)
         isClosing = false
 
@@ -145,12 +119,10 @@ class OverlayManager(
         val hudPosition = settings.hudPosition
         val isVertical = hudPosition.isVertical
         val isBottom = hudPosition == HudPosition.BOTTOM_DOCK
-        val hapticsEnabled = settings.hapticsEnabled
 
         val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val density = context.resources.displayMetrics.density
         val (screenWidthPx, navBottomInsetPx, statusTopInsetPx) = resolveWindowMetrics(windowManager, density)
-        val maxRefresh = if (settings.maxRefreshRateEnabled) resolveMaxRefreshRate() else 60f
         val isDark = resolveDarkMode(settings.themeMode)
         val hasRealImage = screenshot.uriString.isNotBlank() || screenshot.filePath.isNotBlank()
         val crossBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -177,7 +149,7 @@ class OverlayManager(
         }
 
         val horizontalBarWidthPx = (screenWidthPx - dp(24f, density))
-            .coerceIn(dp(304f, density), dp(464f, density))
+            .coerceIn(dp(304f, density), dp(460f, density))
         val targetWindowWidth = if (isVertical) {
             WindowManager.LayoutParams.WRAP_CONTENT
         } else {
@@ -186,12 +158,12 @@ class OverlayManager(
 
         val glassDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 28f * density
+            cornerRadius = 26f * density
             setColor(palette.glassBg)
             setStroke(dp(1f, density).coerceAtLeast(1), palette.glassBorder)
         }
 
-        val enterSlidePx = if (isVertical) 82f * density else 94f * density
+        val enterSlidePx = if (isVertical) 80f * density else 92f * density
 
         fun updateWindowTransform(dxPx: Float, dyPx: Float, windowAlpha: Float) {
             if (!dialog.isShowing) return
@@ -213,10 +185,10 @@ class OverlayManager(
             if (action != null) {
                 onActionSelected(screenshot, action)
             }
-            val endPx = if (isVertical) 108f * density else 118f * density
+            val endPx = if (isVertical) 104f * density else 114f * density
             val startAlpha = win.attributes.alpha.coerceIn(0.05f, 1f)
             windowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 145L
+                duration = 140L
                 interpolator = DecelerateInterpolator(1.6f)
                 addUpdateListener { anim ->
                     val f = anim.animatedValue as Float
@@ -253,8 +225,8 @@ class OverlayManager(
                     windowAnimator?.cancel()
                     val startAlpha = win.attributes.alpha.coerceIn(0.35f, 1f)
                     windowAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
-                        duration = 210L
-                        interpolator = OvershootInterpolator(1.25f)
+                        duration = 200L
+                        interpolator = OvershootInterpolator(1.2f)
                         addUpdateListener { anim ->
                             val f = anim.animatedValue as Float
                             val a = 1f - (1f - startAlpha) * f
@@ -276,9 +248,9 @@ class OverlayManager(
             }
         }
 
-        // Auto-dismiss progress bar (100% GPU ScaleX property animator)
+        // Auto-dismiss progress pill (GPU ScaleX)
         val progressFill = View(themedContext).apply {
-            background = pillDrawable(palette.primary, 99f * density)
+            background = pillDrawable(palette.accent, 99f * density)
             pivotX = 0f
         }
         val progressTrack = FrameLayout(themedContext).apply {
@@ -289,13 +261,13 @@ class OverlayManager(
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
         }
-        val trackW = if (isVertical) dp(26f, density) else dp(42f, density)
+        val trackW = if (isVertical) dp(26f, density) else dp(40f, density)
         val trackH = dp(3.5f, density).coerceAtLeast(3)
         root.addView(
             progressTrack,
             LinearLayout.LayoutParams(trackW, trackH).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = if (isVertical) dp(7f, density) else dp(9f, density)
+                bottomMargin = if (isVertical) dp(7f, density) else dp(8f, density)
             }
         )
 
@@ -329,9 +301,9 @@ class OverlayManager(
             progressAnimator?.start()
         }
 
-        // Rounded live screenshot thumbnail
+        // Screenshot thumbnail -> tap to open detail / editor
         val thumbW = dp(44f, density)
-        val thumbH = if (isVertical) dp(52f, density) else dp(54f, density)
+        val thumbH = if (isVertical) dp(52f, density) else dp(52f, density)
         val thumbImage = ImageView(themedContext).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageResource(R.drawable.ic_hud_image)
@@ -341,25 +313,23 @@ class OverlayManager(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 14f * density
-                setColor(palette.neutralBg)
+                setColor(palette.neutralContainer)
                 setStroke(dp(1f, density).coerceAtLeast(1), palette.glassBorder)
             }
             outlineProvider = RoundedRectOutlineProvider(14f * density)
             clipToOutline = true
-            contentDescription = "Open Screenshot Details"
+            contentDescription = "Open screenshot"
             addView(
                 thumbImage,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
-            attachSpringClick(hapticsEnabled) {
-                closeWithAnimation(OverlayAction.OpenViewer)
-            }
+            attachSpringClick { closeWithAnimation(OverlayAction.OpenViewer) }
         }
 
         val backdropView = DownsampledBlurBackdropView(
             context = themedContext,
             density = density,
-            targetBlurDp = 68f
+            targetBlurDp = 64f
         )
         activeBackdropView = backdropView
 
@@ -389,7 +359,7 @@ class OverlayManager(
                                     backdropView.setDownsampledBitmap(downsampledBackdrop)
                                     root.background = GradientDrawable().apply {
                                         shape = GradientDrawable.RECTANGLE
-                                        cornerRadius = 28f * density
+                                        cornerRadius = 26f * density
                                         setColor(palette.glassBg)
                                         setStroke(dp(1f, density).coerceAtLeast(1), palette.glassBorder)
                                     }
@@ -410,30 +380,20 @@ class OverlayManager(
             }
         }
 
-        val primaryOrder = settings.hudPrimaryOrder.take(5)
         val thumbGap = dp(8f, density)
         val horizontalInnerWidth = horizontalBarWidthPx - dp(20f, density)
         val horizontalPodSize = (
             (horizontalInnerWidth - thumbW - thumbGap - dp(16f, density)) / 5
-        ).coerceIn(dp(38f, density), dp(46f, density))
+        ).coerceIn(dp(40f, density), dp(48f, density))
         val podSize = if (isVertical) dp(44f, density) else horizontalPodSize
-        val podCorner = if (isVertical) 15f * density else 14f * density
+        val podCorner = 15f * density
         val iconSize = dp(20f, density)
         val vGap = dp(7f, density)
 
         val actionSlot = FrameLayout(themedContext)
-        val secondaryDrawer = LinearLayout(themedContext).apply {
-            orientation = if (isVertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            alpha = 0f
-        }
-        var isMoreExpanded = false
 
         lateinit var mainActionsView: LinearLayout
         lateinit var timerActionsView: LinearLayout
-        lateinit var collectionActionsView: View
-        lateinit var reminderActionsView: LinearLayout
         lateinit var ocrResultActionsView: LinearLayout
         lateinit var undoActionsView: LinearLayout
         lateinit var ocrResultTextView: TextView
@@ -443,45 +403,12 @@ class OverlayManager(
             listOf(
                 mainActionsView,
                 timerActionsView,
-                collectionActionsView,
-                reminderActionsView,
                 ocrResultActionsView,
                 undoActionsView
             ).forEach { v ->
                 v.visibility = if (v === target) View.VISIBLE else View.GONE
             }
-            if (target !== mainActionsView && isMoreExpanded) {
-                isMoreExpanded = false
-                secondaryDrawer.visibility = View.GONE
-                secondaryDrawer.alpha = 0f
-            }
             if (pauseTimer) progressAnimator?.pause() else progressAnimator?.resume()
-        }
-
-        fun toggleMoreDrawer() {
-            isMoreExpanded = !isMoreExpanded
-            if (isMoreExpanded) {
-                progressAnimator?.pause()
-                secondaryDrawer.visibility = View.VISIBLE
-                secondaryDrawer.alpha = 0f
-                secondaryDrawer.scaleY = 0.82f
-                secondaryDrawer.animate()
-                    .alpha(1f)
-                    .scaleY(1f)
-                    .setDuration(190L)
-                    .setInterpolator(OvershootInterpolator(1.2f))
-                    .start()
-            } else {
-                secondaryDrawer.animate()
-                    .alpha(0f)
-                    .scaleY(0.85f)
-                    .setDuration(120L)
-                    .withEndAction {
-                        if (!isMoreExpanded) secondaryDrawer.visibility = View.GONE
-                    }
-                    .start()
-                progressAnimator?.resume()
-            }
         }
 
         fun enterUndoTrashMode(active: Boolean) {
@@ -501,7 +428,6 @@ class OverlayManager(
             desc: String,
             bgColor: Int,
             tintColor: Int,
-            onLongClick: (() -> Unit)? = null,
             onClick: (FrameLayout, ImageView) -> Unit
         ): FrameLayout {
             val iv = ImageView(themedContext).apply {
@@ -517,7 +443,7 @@ class OverlayManager(
                     FrameLayout.LayoutParams(iconSize, iconSize).apply { gravity = Gravity.CENTER }
                 )
             }
-            pod.attachSpringClick(hapticsEnabled, onLongClick = onLongClick) { onClick(pod, iv) }
+            pod.attachSpringClick { onClick(pod, iv) }
             return pod
         }
 
@@ -530,51 +456,46 @@ class OverlayManager(
             return TextView(themedContext).apply {
                 text = label
                 setTextColor(textColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 maxLines = 1
                 isSingleLine = true
                 gravity = Gravity.CENTER
-                setPadding(dp(11f, density), dp(7f, density), dp(11f, density), dp(7f, density))
-                background = pillDrawable(bgColor, 13f * density)
-                attachSpringClick(hapticsEnabled, onClick = onClick)
+                setPadding(dp(12f, density), dp(8f, density), dp(12f, density), dp(8f, density))
+                background = pillDrawable(bgColor, 14f * density)
+                attachSpringClick(onClick)
             }
         }
 
-        fun createPrimaryPod(item: HudPrimaryAction): FrameLayout = when (item) {
-            HudPrimaryAction.KEEP -> buildPod(
+        // Five obvious, single-tap actions — calm palette, zero mystery long-presses
+        fun createActionPods(): List<FrameLayout> = listOf(
+            // 1. Keep (primary accent)
+            buildPod(
                 iconRes = R.drawable.ic_hud_keep,
-                desc = "Keep (Long-press for Collections)",
-                bgColor = palette.mintBg,
-                tintColor = palette.mint,
-                onLongClick = { showOnlySlot(collectionActionsView, pauseTimer = true) }
+                desc = "Keep screenshot",
+                bgColor = palette.accentContainer,
+                tintColor = palette.onAccentContainer
             ) { _, _ ->
                 closeWithAnimation(OverlayAction.KeepForever)
-            }
-
-            HudPrimaryAction.TIMER -> buildPod(
+            },
+            // 2. Timer (amber — always opens clear preset row on 1 tap)
+            buildPod(
                 iconRes = R.drawable.ic_hud_timer,
-                desc = "Auto-Delete Timer (Long-press for presets)",
+                desc = "Set auto-delete timer",
                 bgColor = palette.amberBg,
-                tintColor = palette.amber,
-                onLongClick = { showOnlySlot(timerActionsView, pauseTimer = true) }
+                tintColor = palette.amber
             ) { _, _ ->
-                val defaultMins = settings.defaultAutoDeleteMinutes
-                if (defaultMins > 0L) {
-                    closeWithAnimation(OverlayAction.DeleteAfter(defaultMins))
-                } else {
-                    showOnlySlot(timerActionsView, pauseTimer = true)
-                }
-            }
-
-            HudPrimaryAction.OCR -> buildPod(
+                showOnlySlot(timerActionsView, pauseTimer = true)
+            },
+            // 3. Copy text / QR (neutral surface)
+            buildPod(
                 iconRes = R.drawable.ic_hud_ocr,
-                desc = "OCR Copy Text & QR",
-                bgColor = palette.primaryBg,
-                tintColor = palette.onPrimaryContainer
+                desc = "Copy text or QR code",
+                bgColor = palette.neutralContainer,
+                tintColor = palette.onSurface
             ) { pod, iv ->
                 progressAnimator?.pause()
-                pod.alpha = 0.65f
+                pod.alpha = 0.6f
                 onActionSelected(
                     screenshot,
                     OverlayAction.RunOcrAndQr { feedback ->
@@ -585,7 +506,7 @@ class OverlayManager(
                                 closeWithAnimation(null)
                             } else if (feedback.success) {
                                 iv.setImageResource(R.drawable.ic_hud_check)
-                                iv.imageTintList = ColorStateList.valueOf(palette.mint)
+                                iv.imageTintList = ColorStateList.valueOf(palette.accent)
                                 ocrResultTextView.text = feedback.summaryLabel
                                 ocrDeleteChip.visibility = View.VISIBLE
                                 showOnlySlot(ocrResultActionsView, pauseTimer = false)
@@ -599,166 +520,28 @@ class OverlayManager(
                         }
                     }
                 )
-            }
-
-            HudPrimaryAction.SHARE -> buildPod(
+            },
+            // 4. Share (neutral surface)
+            buildPod(
                 iconRes = R.drawable.ic_hud_share,
-                desc = "Share (Long-press for Share & Burn)",
-                bgColor = palette.cyanBg,
-                tintColor = palette.cyan,
-                onLongClick = { closeWithAnimation(OverlayAction.ShareAndBurn) }
-            ) { _, _ ->
-                if (settings.shareAndBurnDefault) {
-                    closeWithAnimation(OverlayAction.ShareAndBurn)
-                } else {
-                    closeWithAnimation(OverlayAction.Share)
-                }
-            }
-
-            HudPrimaryAction.MORE -> buildPod(
-                iconRes = R.drawable.ic_hud_more,
-                desc = "More Tools",
-                bgColor = palette.neutralBg,
+                desc = "Share screenshot",
+                bgColor = palette.neutralContainer,
                 tintColor = palette.onSurface
             ) { _, _ ->
-                toggleMoreDrawer()
-            }
-        }
-
-        // Build 5 secondary tools in expandable More Tools drawer
-        val secondaryPods = listOf(
-            buildPod(R.drawable.ic_hud_pin, "Pin to Screen", palette.primaryBg, palette.onPrimaryContainer) { _, _ ->
-                closeWithAnimation(OverlayAction.PinToScreen)
+                closeWithAnimation(OverlayAction.Share)
             },
-            buildPod(R.drawable.ic_hud_blur, "Smart Privacy Blur", palette.violetBg, palette.violet) { _, _ ->
-                closeWithAnimation(OverlayAction.SmartPrivacyBlur)
-            },
-            buildPod(R.drawable.ic_hud_crop, "Quick Crop & Markup", palette.cyanBg, palette.cyan) { _, _ ->
-                closeWithAnimation(OverlayAction.QuickCropMarkup)
-            },
-            buildPod(R.drawable.ic_hud_reminder, "Set Reminder", palette.amberBg, palette.amber) { _, _ ->
-                showOnlySlot(reminderActionsView, pauseTimer = true)
-            },
-            buildPod(R.drawable.ic_hud_delete, "Delete Now", palette.crimsonBg, palette.crimson) { _, _ ->
+            // 5. Delete (crimson — with immediate inline Undo)
+            buildPod(
+                iconRes = R.drawable.ic_hud_delete,
+                desc = "Delete screenshot",
+                bgColor = palette.crimsonBg,
+                tintColor = palette.crimson
+            ) { _, _ ->
                 enterUndoTrashMode(true)
             }
         )
 
-        if (isVertical) {
-            secondaryPods.forEachIndexed { idx, pod ->
-                secondaryDrawer.addView(
-                    pod,
-                    LinearLayout.LayoutParams(podSize, podSize).apply {
-                        if (idx < secondaryPods.lastIndex) bottomMargin = vGap
-                    }
-                )
-            }
-        } else {
-            secondaryPods.forEachIndexed { idx, pod ->
-                val cell = FrameLayout(themedContext).apply {
-                    addView(pod, FrameLayout.LayoutParams(podSize, podSize).apply { gravity = Gravity.CENTER })
-                }
-                secondaryDrawer.addView(
-                    cell,
-                    LinearLayout.LayoutParams(0, podSize, 1f).apply {
-                        if (idx < secondaryPods.lastIndex) marginEnd = dp(3f, density)
-                    }
-                )
-            }
-        }
-
-        // Inline Collection chips (shown on Keep long-press)
-        val collectionChipsRow = LinearLayout(themedContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val colBackPod = buildPod(R.drawable.ic_hud_back, "Back", palette.neutralBg, palette.onSurface) { _, _ ->
-            showOnlySlot(mainActionsView, pauseTimer = false)
-        }
-        collectionChipsRow.addView(
-            colBackPod,
-            LinearLayout.LayoutParams(dp(36f, density), dp(36f, density)).apply { marginEnd = dp(6f, density) }
-        )
-        val displayCollections = collections.ifEmpty {
-            listOf(
-                CollectionEntity(1, "Receipts", "receipt", "mint"),
-                CollectionEntity(2, "Tickets", "ticket", "amber"),
-                CollectionEntity(3, "Study", "school", "cyan"),
-                CollectionEntity(4, "Memes", "mood", "coral")
-            )
-        }
-        displayCollections.forEach { col ->
-            val chip = buildInlineChip(col.name, palette.mintBg, palette.mint) {
-                closeWithAnimation(OverlayAction.KeepInCollection(col.id, col.name))
-            }
-            collectionChipsRow.addView(
-                chip,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f, density)).apply {
-                    marginEnd = dp(5f, density)
-                }
-            )
-        }
-        val newColChip = buildInlineChip("+ New", palette.primaryBg, palette.onPrimaryContainer) {
-            closeWithAnimation(OverlayAction.CreateNewCollection)
-        }
-        collectionChipsRow.addView(
-            newColChip,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f, density))
-        )
-        collectionActionsView = HorizontalScrollView(themedContext).apply {
-            isHorizontalScrollBarEnabled = false
-            visibility = View.GONE
-            addView(collectionChipsRow)
-        }
-
-        // Inline Reminder picker (1h, Tonight, Tomorrow, Custom)
-        reminderActionsView = LinearLayout(themedContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            val back = buildPod(R.drawable.ic_hud_back, "Back", palette.neutralBg, palette.onSurface) { _, _ ->
-                showOnlySlot(mainActionsView, pauseTimer = false)
-            }
-            addView(back, LinearLayout.LayoutParams(dp(36f, density), dp(36f, density)).apply { marginEnd = dp(5f, density) })
-
-            val now = System.currentTimeMillis()
-            val tonight = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 20)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                if (timeInMillis <= now + 15 * 60_000L) add(Calendar.DAY_OF_YEAR, 1)
-            }.timeInMillis
-            val tomorrow = Calendar.getInstance().apply {
-                add(Calendar.DAY_OF_YEAR, 1)
-                set(Calendar.HOUR_OF_DAY, 9)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-            }.timeInMillis
-
-            val options = listOf(
-                Triple("1h", now + 3_600_000L, false),
-                Triple("Tonight", tonight, false),
-                Triple("Tmrw", tomorrow, false),
-                Triple("Custom", -1L, true)
-            )
-            options.forEachIndexed { idx, (label, ts, isCustom) ->
-                val chip = buildInlineChip(label, palette.amberBg, palette.amber) {
-                    if (isCustom) {
-                        closeWithAnimation(OverlayAction.OpenCustomReminder)
-                    } else {
-                        closeWithAnimation(OverlayAction.SetReminder(ts, label))
-                    }
-                }
-                addView(
-                    chip,
-                    LinearLayout.LayoutParams(0, dp(36f, density), 1f).apply {
-                        if (idx < options.lastIndex) marginEnd = dp(4f, density)
-                    }
-                )
-            }
-        }
-
-        // Inline OCR feedback strip ("Copied · Delete shot?")
+        // Inline OCR feedback strip ("Copied · Delete?")
         ocrResultActionsView = LinearLayout(themedContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -777,7 +560,7 @@ class OverlayManager(
                     marginEnd = dp(6f, density)
                 }
             )
-            ocrDeleteChip = buildInlineChip("Delete shot?", palette.crimsonBg, palette.crimson) {
+            ocrDeleteChip = buildInlineChip("Delete", palette.crimsonBg, palette.crimson) {
                 enterUndoTrashMode(true)
             }
             addView(
@@ -785,6 +568,8 @@ class OverlayManager(
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f, density))
             )
         }
+
+        val defaultTimerMins = settings.defaultAutoDeleteMinutes
 
         if (isVertical) {
             root.addView(
@@ -798,12 +583,12 @@ class OverlayManager(
             mainActionsView = LinearLayout(themedContext).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                val verticalOrder = primaryOrder.asReversed().map { createPrimaryPod(it) }
-                verticalOrder.forEachIndexed { idx, pod ->
+                val pods = createActionPods()
+                pods.forEachIndexed { idx, pod ->
                     addView(
                         pod,
                         LinearLayout.LayoutParams(podSize, podSize).apply {
-                            if (idx < verticalOrder.lastIndex) bottomMargin = vGap
+                            if (idx < pods.lastIndex) bottomMargin = vGap
                         }
                     )
                 }
@@ -815,12 +600,12 @@ class OverlayManager(
                 visibility = View.GONE
                 val presets = listOf(1440L to "24h", 60L to "1h", 15L to "15m", 5L to "5m", 1L to "1m")
                 presets.forEach { (mins, label) ->
-                    val chip = buildTimerChip(themedContext, label, palette, podCorner, hapticsEnabled) {
+                    val chip = buildTimerChip(themedContext, label, palette, podCorner, highlighted = mins == defaultTimerMins) {
                         closeWithAnimation(OverlayAction.DeleteAfter(mins))
                     }
                     addView(chip, LinearLayout.LayoutParams(podSize, podSize).apply { bottomMargin = vGap })
                 }
-                val backPod = buildPod(R.drawable.ic_hud_back, "Back", palette.neutralBg, palette.onSurface) { _, _ ->
+                val backPod = buildPod(R.drawable.ic_hud_back, "Back", palette.neutralContainer, palette.onSurface) { _, _ ->
                     showOnlySlot(mainActionsView, pauseTimer = false)
                 }
                 addView(backPod, LinearLayout.LayoutParams(podSize, podSize))
@@ -844,7 +629,7 @@ class OverlayManager(
                         bottomMargin = dp(6f, density)
                     }
                 )
-                val undoPod = buildPod(R.drawable.ic_hud_undo, "Undo Delete", palette.primaryBg, palette.onPrimaryContainer) { _, _ ->
+                val undoPod = buildPod(R.drawable.ic_hud_undo, "Undo Delete", palette.accentContainer, palette.onAccentContainer) { _, _ ->
                     enterUndoTrashMode(false)
                 }
                 addView(undoPod, LinearLayout.LayoutParams(podSize, podSize))
@@ -852,17 +637,9 @@ class OverlayManager(
 
             actionSlot.addView(mainActionsView)
             actionSlot.addView(timerActionsView)
-            actionSlot.addView(collectionActionsView)
-            actionSlot.addView(reminderActionsView)
             actionSlot.addView(ocrResultActionsView)
             actionSlot.addView(undoActionsView)
             root.addView(actionSlot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            root.addView(
-                secondaryDrawer,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = vGap
-                }
-            )
         } else {
             val contentRow = LinearLayout(themedContext).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -876,15 +653,15 @@ class OverlayManager(
             mainActionsView = LinearLayout(themedContext).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                val horizontalOrder = primaryOrder.map { createPrimaryPod(it) }
-                horizontalOrder.forEachIndexed { idx, pod ->
+                val pods = createActionPods()
+                pods.forEachIndexed { idx, pod ->
                     val cell = FrameLayout(themedContext).apply {
                         addView(pod, FrameLayout.LayoutParams(podSize, podSize).apply { gravity = Gravity.CENTER })
                     }
                     addView(
                         cell,
                         LinearLayout.LayoutParams(0, podSize, 1f).apply {
-                            if (idx < horizontalOrder.lastIndex) marginEnd = dp(3f, density)
+                            if (idx < pods.lastIndex) marginEnd = dp(3f, density)
                         }
                     )
                 }
@@ -894,13 +671,13 @@ class OverlayManager(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 visibility = View.GONE
-                val backPod = buildPod(R.drawable.ic_hud_back, "Back", palette.neutralBg, palette.onSurface) { _, _ ->
+                val backPod = buildPod(R.drawable.ic_hud_back, "Back", palette.neutralContainer, palette.onSurface) { _, _ ->
                     showOnlySlot(mainActionsView, pauseTimer = false)
                 }
                 addView(backPod, LinearLayout.LayoutParams(podSize, podSize).apply { marginEnd = dp(5f, density) })
                 val presets = listOf(1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h")
                 presets.forEachIndexed { idx, (mins, label) ->
-                    val chip = buildTimerChip(themedContext, label, palette, 13f * density, hapticsEnabled) {
+                    val chip = buildTimerChip(themedContext, label, palette, 13f * density, highlighted = mins == defaultTimerMins) {
                         closeWithAnimation(OverlayAction.DeleteAfter(mins))
                     }
                     addView(
@@ -933,12 +710,12 @@ class OverlayManager(
                 val undoButton = LinearLayout(themedContext).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
-                    background = pillDrawable(palette.primaryBg, 14f * density)
+                    background = pillDrawable(palette.accentContainer, 14f * density)
                     contentDescription = "Undo Delete"
                     setPadding(dp(14f, density), dp(10f, density), dp(14f, density), dp(10f, density))
                     val undoIcon = ImageView(themedContext).apply {
                         setImageResource(R.drawable.ic_hud_undo)
-                        imageTintList = ColorStateList.valueOf(palette.onPrimaryContainer)
+                        imageTintList = ColorStateList.valueOf(palette.onAccentContainer)
                         scaleType = ImageView.ScaleType.FIT_CENTER
                     }
                     addView(
@@ -949,13 +726,13 @@ class OverlayManager(
                     )
                     val undoText = TextView(themedContext).apply {
                         text = "Undo"
-                        setTextColor(palette.onPrimaryContainer)
+                        setTextColor(palette.onAccentContainer)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                         maxLines = 1
                     }
                     addView(undoText)
-                    attachSpringClick(hapticsEnabled) { enterUndoTrashMode(false) }
+                    attachSpringClick { enterUndoTrashMode(false) }
                 }
                 addView(undoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, podSize))
             }
@@ -963,8 +740,6 @@ class OverlayManager(
             listOf(
                 mainActionsView,
                 timerActionsView,
-                collectionActionsView,
-                reminderActionsView,
                 ocrResultActionsView,
                 undoActionsView
             ).forEach { v ->
@@ -976,16 +751,10 @@ class OverlayManager(
 
             contentRow.addView(actionSlot, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             root.addView(contentRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            root.addView(
-                secondaryDrawer,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(8f, density)
-                }
-            )
         }
 
         val glassHost = FrameLayout(themedContext).apply {
-            outlineProvider = RoundedRectOutlineProvider(28f * density)
+            outlineProvider = RoundedRectOutlineProvider(26f * density)
             clipToOutline = true
             if (!isVertical) {
                 minimumWidth = horizontalBarWidthPx
@@ -1003,7 +772,6 @@ class OverlayManager(
             backdropView.updateTargetSize(right - left, bottom - top)
         }
 
-        // CRITICAL: Attach content view FIRST before configuring window layout/attributes
         dialog.setContentView(
             glassHost,
             ViewGroup.LayoutParams(targetWindowWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1036,13 +804,10 @@ class OverlayManager(
             y = if (isVertical) baseY else (baseY - enterSlidePx).roundToInt()
             alpha = 0f
             windowAnimations = 0
-            if (maxRefresh > 60f) {
-                preferredRefreshRate = maxRefresh
-            }
         }
         win.attributes = attrs
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && crossBlurSupported) {
-            val fallbackBlurPx = dp(28f, density).coerceIn(40, 88)
+            val fallbackBlurPx = dp(26f, density).coerceIn(36, 84)
             runCatching { win.setBackgroundBlurRadius(fallbackBlurPx) }
         }
         overlayDialog = dialog
@@ -1053,7 +818,7 @@ class OverlayManager(
                 win.setLayout(horizontalBarWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             windowAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
-                duration = 230L
+                duration = 220L
                 interpolator = OvershootInterpolator(1.05f)
                 addUpdateListener { anim ->
                     val f = anim.animatedValue as Float
@@ -1075,37 +840,33 @@ class OverlayManager(
         label: String,
         palette: HudPalette,
         cornerPx: Float,
-        hapticsEnabled: Boolean,
+        highlighted: Boolean,
         onClick: () -> Unit
     ): TextView {
         return TextView(ctx).apply {
             text = label
-            setTextColor(palette.amber)
+            setTextColor(if (highlighted) palette.onAccentContainer else palette.amber)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             maxLines = 1
             isSingleLine = true
             setPadding(0, 0, 0, 0)
             gravity = Gravity.CENTER
-            background = pillDrawable(palette.amberBg, cornerPx)
-            attachSpringClick(hapticsEnabled, onClick = onClick)
+            background = pillDrawable(if (highlighted) palette.accentContainer else palette.amberBg, cornerPx)
+            attachSpringClick(onClick)
         }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun View.attachSpringClick(
-        hapticsEnabled: Boolean,
-        onLongClick: (() -> Unit)? = null,
-        onClick: () -> Unit
-    ) {
+    private fun View.attachSpringClick(onClick: () -> Unit) {
         isClickable = true
         setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.animate()
-                        .scaleX(0.86f)
-                        .scaleY(0.86f)
-                        .setDuration(85L)
+                        .scaleX(0.88f)
+                        .scaleY(0.88f)
+                        .setDuration(80L)
                         .setInterpolator(DecelerateInterpolator())
                         .start()
                 }
@@ -1113,28 +874,16 @@ class OverlayManager(
                     v.animate()
                         .scaleX(1f)
                         .scaleY(1f)
-                        .setDuration(190L)
-                        .setInterpolator(OvershootInterpolator(2.1f))
+                        .setDuration(180L)
+                        .setInterpolator(OvershootInterpolator(2.0f))
                         .start()
                 }
             }
             false
         }
         setOnClickListener { v ->
-            if (hapticsEnabled) {
-                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            }
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             onClick()
-        }
-        if (onLongClick != null) {
-            isLongClickable = true
-            setOnLongClickListener { v ->
-                if (hapticsEnabled) {
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                }
-                onLongClick()
-                true
-            }
         }
     }
 
@@ -1156,77 +905,51 @@ class OverlayManager(
     }
 
     private fun resolvePalette(isDark: Boolean, blurEnabled: Boolean): HudPalette {
-        val dynamicPrimary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching {
-                ContextCompat.getColor(
-                    context,
-                    if (isDark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
-                )
-            }.getOrNull()
+        fun dynColor(resId: Int): Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { ContextCompat.getColor(context, resId) }.getOrNull()
         } else null
 
-        val dynamicPrimaryBg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching {
-                ContextCompat.getColor(
-                    context,
-                    if (isDark) android.R.color.system_accent1_800 else android.R.color.system_accent1_100
-                )
-            }.getOrNull()
-        } else null
+        fun withAlpha(rgb: Int, alphaByte: Int): Int = (rgb and 0x00FFFFFF) or ((alphaByte and 0xFF) shl 24)
 
         return if (isDark) {
-            val primary = dynamicPrimary ?: 0xFFA8C7FA.toInt()
-            val basePrimaryBg = dynamicPrimaryBg ?: 0xFF1F3760.toInt()
+            val accent = dynColor(android.R.color.system_accent1_200) ?: 0xFFA8C7FA.toInt()
+            val accentContainerBase = dynColor(android.R.color.system_accent1_800) ?: 0xFF1A3A6E.toInt()
+            val surfaceBase = dynColor(android.R.color.system_neutral1_900) ?: 0xFF151922.toInt()
+            val containerBase = dynColor(android.R.color.system_neutral1_800) ?: 0xFF242A37.toInt()
             HudPalette(
-                isDark = true,
-                glassBg = if (blurEnabled) 0x6E141822.toInt() else 0xF0181C24.toInt(),
-                glassBorder = if (blurEnabled) 0x52FFFFFF else 0x38FFFFFF,
-                primary = primary,
-                primaryBg = if (blurEnabled) ((basePrimaryBg and 0x00FFFFFF) or 0xB8000000.toInt()) else basePrimaryBg,
-                onPrimaryContainer = primary,
-                neutralBg = if (blurEnabled) 0x99262C38.toInt() else 0xCC282D38.toInt(),
-                onSurface = 0xFFE6E8EE.toInt(),
-                onSurfaceMuted = 0xFF9AA0AD.toInt(),
-                trackBg = 0x38FFFFFF,
-                mint = 0xFF34D399.toInt(),
-                mintBg = 0x3D34D399,
+                glassBg = withAlpha(surfaceBase, if (blurEnabled) 0xB8 else 0xF2),
+                glassBorder = if (blurEnabled) 0x44FFFFFF else 0x2EFFFFFF,
+                accent = accent,
+                accentContainer = withAlpha(accentContainerBase, if (blurEnabled) 0xD8 else 0xFF),
+                onAccentContainer = accent,
+                neutralContainer = withAlpha(containerBase, if (blurEnabled) 0xB0 else 0xE6),
+                onSurface = 0xFFF0F2F8.toInt(),
+                onSurfaceMuted = 0xFFA2ABBD.toInt(),
+                trackBg = 0x33FFFFFF,
                 amber = 0xFFFBBF24.toInt(),
-                amberBg = 0x3DFBBF24,
+                amberBg = 0x33FBBF24,
                 crimson = 0xFFF87171.toInt(),
-                crimsonBg = 0x3DF87171,
-                cyan = 0xFF38BDF8.toInt(),
-                cyanBg = 0x3D38BDF8,
-                coral = 0xFFFB923C.toInt(),
-                coralBg = 0x3DFB923C,
-                violet = 0xFFC084FC.toInt(),
-                violetBg = 0x3DC084FC
+                crimsonBg = 0x33F87171
             )
         } else {
-            val primary = dynamicPrimary ?: 0xFF1A73E8.toInt()
-            val basePrimaryBg = dynamicPrimaryBg ?: 0xFFDCE8FF.toInt()
+            val accent = dynColor(android.R.color.system_accent1_600) ?: 0xFF2563EB.toInt()
+            val accentContainerBase = dynColor(android.R.color.system_accent1_100) ?: 0xFFD8E6FF.toInt()
+            val surfaceBase = dynColor(android.R.color.system_neutral1_50) ?: 0xFFF6F7FC.toInt()
+            val containerBase = dynColor(android.R.color.system_neutral1_100) ?: 0xFFE4E9F4.toInt()
             HudPalette(
-                isDark = false,
-                glassBg = if (blurEnabled) 0x7AFFFFFF.toInt() else 0xF4FFFFFF.toInt(),
-                glassBorder = if (blurEnabled) 0xB8FFFFFF.toInt() else 0x80CBD5E1.toInt(),
-                primary = primary,
-                primaryBg = if (blurEnabled) ((basePrimaryBg and 0x00FFFFFF) or 0xC4000000.toInt()) else basePrimaryBg,
-                onPrimaryContainer = primary,
-                neutralBg = if (blurEnabled) 0x9EF1F5F9.toInt() else 0xCCF1F5F9.toInt(),
-                onSurface = 0xFF1E2430.toInt(),
-                onSurfaceMuted = 0xFF64748B.toInt(),
-                trackBg = 0x26000000,
-                mint = 0xFF059669.toInt(),
-                mintBg = 0x24059669,
-                amber = 0xFFD97706.toInt(),
-                amberBg = 0x24D97706,
+                glassBg = withAlpha(surfaceBase, if (blurEnabled) 0xC8 else 0xF6),
+                glassBorder = if (blurEnabled) 0xA8FFFFFF.toInt() else 0x66CBD5E1,
+                accent = accent,
+                accentContainer = withAlpha(accentContainerBase, if (blurEnabled) 0xD8 else 0xFF),
+                onAccentContainer = accent,
+                neutralContainer = withAlpha(containerBase, if (blurEnabled) 0xB8 else 0xEB),
+                onSurface = 0xFF141821.toInt(),
+                onSurfaceMuted = 0xFF525B6E.toInt(),
+                trackBg = 0x22000000,
+                amber = 0xFFB46900.toInt(),
+                amberBg = 0x22B46900,
                 crimson = 0xFFDC2626.toInt(),
-                crimsonBg = 0x24DC2626,
-                cyan = 0xFF0284C7.toInt(),
-                cyanBg = 0x240284C7,
-                coral = 0xFFEA580C.toInt(),
-                coralBg = 0x24EA580C,
-                violet = 0xFF7C3AED.toInt(),
-                violetBg = 0x247C3AED
+                crimsonBg = 0x22DC2626
             )
         }
     }
@@ -1251,14 +974,6 @@ class OverlayManager(
         } else {
             Triple(context.resources.displayMetrics.widthPixels, dp(24f, density), dp(32f, density))
         }
-    }
-
-    private fun resolveMaxRefreshRate(): Float {
-        return runCatching {
-            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return 60f
-            display.supportedModes.maxOfOrNull { it.refreshRate } ?: 60f
-        }.getOrDefault(60f)
     }
 
     fun dismissOverlay(notifyClosed: Boolean = false) {

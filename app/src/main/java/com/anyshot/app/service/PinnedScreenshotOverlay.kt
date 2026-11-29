@@ -3,8 +3,8 @@ package com.anyshot.app.service
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -21,9 +21,12 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.anyshot.app.R
+import com.anyshot.app.data.AppThemeMode
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
+import com.anyshot.app.data.UserPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,12 +36,12 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * Pure native Android View draggable, resizable, semi-transparent floating reference window
- * for "Pin to Screen" (e.g. reading OTPs, addresses, or recipes over another app) with
- * an opacity slider and 1-tap Close & Delete.
+ * Native Android View draggable, resizable floating reference window ("Pin to Screen").
+ * Shares dynamic Material You / app light-dark surface colors with the rest of AnyShot.
  */
 class PinnedScreenshotOverlay(
     private val context: Context,
+    private val userPreferences: UserPreferences,
     private val onCloseAndDelete: (ScreenshotEntity) -> Unit,
     private val onClosed: () -> Unit = {}
 ) {
@@ -55,6 +58,46 @@ class PinnedScreenshotOverlay(
         val dm = context.resources.displayMetrics
         val initW = (dm.widthPixels * 0.56f).roundToInt().coerceIn((180 * density).roundToInt(), (320 * density).roundToInt())
         val initH = (initW * 1.35f).roundToInt().coerceAtMost((dm.heightPixels * 0.62f).roundToInt())
+
+        val isDark = when (userPreferences.settings.value.themeMode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM ->
+                (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+        }
+
+        val accent: Int = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                ContextCompat.getColor(
+                    context,
+                    if (isDark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
+                )
+            }.getOrNull()
+        } else null) ?: if (isDark) 0xFFA8C7FA.toInt() else 0xFF2563EB.toInt()
+
+        val surfaceColor: Int = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                ContextCompat.getColor(
+                    context,
+                    if (isDark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50
+                )
+            }.getOrNull()
+        } else null) ?: if (isDark) 0xFF151922.toInt() else 0xFFF6F7FC.toInt()
+
+        val barColor: Int = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                ContextCompat.getColor(
+                    context,
+                    if (isDark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_100
+                )
+            }.getOrNull()
+        } else null) ?: if (isDark) 0xFF1F2430.toInt() else 0xFFEAEFF8.toInt()
+
+        val onSurface = if (isDark) 0xFFF0F2F8.toInt() else 0xFF141821.toInt()
+        val onSurfaceMuted = if (isDark) 0xFFA2ABBD.toInt() else 0xFF525B6E.toInt()
+        val borderStroke = if (isDark) 0x44FFFFFF else 0x33000000
+        val dangerColor = if (isDark) 0xFFF87171.toInt() else 0xFFDC2626.toInt()
 
         val lp = WindowManager.LayoutParams(
             initW,
@@ -73,20 +116,20 @@ class PinnedScreenshotOverlay(
             gravity = Gravity.TOP or Gravity.START
             x = (dm.widthPixels - initW) / 2
             y = (96 * density).roundToInt()
-            alpha = 0.92f
+            alpha = 0.94f
         }
         layoutParams = lp
 
         val container = FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 20f * density
-                setColor(0xEE141822.toInt())
-                setStroke((1.2f * density).roundToInt().coerceAtLeast(1), 0x667CACF8)
+                cornerRadius = 22f * density
+                setColor(surfaceColor)
+                setStroke((1f * density).roundToInt().coerceAtLeast(1), borderStroke)
             }
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, 20f * density)
+                    outline.setRoundRect(0, 0, view.width, view.height, 22f * density)
                 }
             }
             clipToOutline = true
@@ -94,54 +137,53 @@ class PinnedScreenshotOverlay(
 
         val imageView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(0xFF0B0E14.toInt())
+            setBackgroundColor(surfaceColor)
         }
         container.addView(
             imageView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                topMargin = (40 * density).roundToInt()
-                bottomMargin = (38 * density).roundToInt()
+                topMargin = (42 * density).roundToInt()
+                bottomMargin = (40 * density).roundToInt()
             }
         )
 
-        // Top drag bar + Close & Delete / Close buttons
         val topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xCC181E2B.toInt())
-            setPadding((10 * density).roundToInt(), 0, (6 * density).roundToInt(), 0)
+            setBackgroundColor(barColor)
+            setPadding((12 * density).roundToInt(), 0, (6 * density).roundToInt(), 0)
         }
 
         val title = TextView(context).apply {
-            text = "Pinned Shot"
-            setTextColor(0xFFE6EDF8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            text = "Pinned"
+            setTextColor(onSurface)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             maxLines = 1
         }
         topBar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         val deleteCloseBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_hud_delete)
-            imageTintList = ColorStateList.valueOf(0xFFF87171.toInt())
+            imageTintList = ColorStateList.valueOf(dangerColor)
             contentDescription = "Close and Delete"
-            val p = (6 * density).roundToInt()
+            val p = (7 * density).roundToInt()
             setPadding(p, p, p, p)
             setOnClickListener {
                 dismiss(notify = true)
                 onCloseAndDelete(screenshot)
             }
         }
-        topBar.addView(deleteCloseBtn, LinearLayout.LayoutParams((32 * density).roundToInt(), (32 * density).roundToInt()))
+        topBar.addView(deleteCloseBtn, LinearLayout.LayoutParams((34 * density).roundToInt(), (34 * density).roundToInt()))
 
         val closeBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_hud_close)
-            imageTintList = ColorStateList.valueOf(0xFFCBD5E1.toInt())
+            imageTintList = ColorStateList.valueOf(onSurfaceMuted)
             contentDescription = "Close Pinned Window"
-            val p = (6 * density).roundToInt()
+            val p = (7 * density).roundToInt()
             setPadding(p, p, p, p)
             setOnClickListener { dismiss(notify = true) }
         }
-        topBar.addView(closeBtn, LinearLayout.LayoutParams((32 * density).roundToInt(), (32 * density).roundToInt()))
+        topBar.addView(closeBtn, LinearLayout.LayoutParams((34 * density).roundToInt(), (34 * density).roundToInt()))
 
         var dragStartX = 0f
         var dragStartY = 0f
@@ -170,25 +212,24 @@ class PinnedScreenshotOverlay(
 
         container.addView(
             topBar,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (40 * density).roundToInt()).apply {
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (42 * density).roundToInt()).apply {
                 gravity = Gravity.TOP
             }
         )
 
-        // Bottom opacity slider + resize grip
         val bottomBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xCC181E2B.toInt())
+            setBackgroundColor(barColor)
             setPadding((10 * density).roundToInt(), 0, (4 * density).roundToInt(), 0)
         }
 
         val opacitySlider = SeekBar(context).apply {
             max = 75
-            progress = 67 // 25% + 67% = 92%
+            progress = 69
             contentDescription = "Opacity"
-            progressTintList = ColorStateList.valueOf(0xFF7CACF8.toInt())
-            thumbTintList = ColorStateList.valueOf(0xFF7CACF8.toInt())
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     lp.alpha = ((progress + 25) / 100f).coerceIn(0.25f, 1f)
@@ -202,7 +243,7 @@ class PinnedScreenshotOverlay(
 
         val resizeGrip = TextView(context).apply {
             text = "⤢"
-            setTextColor(0xFF94A3B8.toInt())
+            setTextColor(onSurfaceMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             gravity = Gravity.CENTER
             contentDescription = "Resize Pinned Window"
@@ -233,11 +274,11 @@ class PinnedScreenshotOverlay(
                 else -> false
             }
         }
-        bottomBar.addView(resizeGrip, LinearLayout.LayoutParams((36 * density).roundToInt(), (36 * density).roundToInt()))
+        bottomBar.addView(resizeGrip, LinearLayout.LayoutParams((38 * density).roundToInt(), (38 * density).roundToInt()))
 
         container.addView(
             bottomBar,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (38 * density).roundToInt()).apply {
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (40 * density).roundToInt()).apply {
                 gravity = Gravity.BOTTOM
             }
         )

@@ -1,7 +1,7 @@
 package com.anyshot.app.ui.screens
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,7 +11,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -39,28 +38,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.StickyNote2
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,10 +71,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.anyshot.app.R
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.ui.DashboardUiState
 import com.anyshot.app.ui.components.ExpressiveMorphChip
@@ -102,24 +90,23 @@ import com.anyshot.app.ui.components.formatCountdown
 import com.anyshot.app.ui.components.formatTimestamp
 import com.anyshot.app.ui.components.zenithBounceClickable
 import com.anyshot.app.ui.theme.AppTheme
-import com.anyshot.app.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.delay
 
-enum class VaultFilter(val label: String, val icon: ImageVector) {
-    ALL("All", Icons.Rounded.AutoAwesome),
-    PENDING("Pending", Icons.Rounded.Timer),
-    KEPT("Kept", Icons.Rounded.CheckCircle),
-    COLLECTIONS("Collections", Icons.Rounded.Folder),
-    BY_APP("By App", Icons.Rounded.Apps),
-    TRASH("Trash", Icons.Rounded.DeleteOutline),
-    PRIVATE("Private", Icons.Rounded.Lock)
+enum class VaultFilter(val label: String, @DrawableRes val iconRes: Int) {
+    ALL("All", R.drawable.ic_ui_sparkle),
+    PENDING("Timers", R.drawable.ic_hud_timer),
+    KEPT("Kept", R.drawable.ic_hud_keep),
+    COLLECTIONS("Collections", R.drawable.ic_ui_folder),
+    BY_APP("By App", R.drawable.ic_ui_apps),
+    TRASH("Trash", R.drawable.ic_hud_delete),
+    PRIVATE("Private", R.drawable.ic_ui_shield)
 }
 
-private val BentoHeroShape = RoundedCornerShape(28.dp)
-private val BentoMiniShape = RoundedCornerShape(24.dp)
-private val SpotlightShape = RoundedCornerShape(28.dp)
-private val VaultCardShape = RoundedCornerShape(24.dp)
-private val BannerShape = RoundedCornerShape(24.dp)
+private val BentoHeroShape = RoundedCornerShape(26.dp)
+private val BentoMiniShape = RoundedCornerShape(22.dp)
+private val SpotlightShape = RoundedCornerShape(26.dp)
+private val VaultCardShape = RoundedCornerShape(22.dp)
+private val BannerShape = RoundedCornerShape(22.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -141,18 +128,15 @@ fun VaultScreen(
     onKeepMultiple: (List<ScreenshotEntity>) -> Unit,
     onAssignCollectionMultiple: (List<Long>, Long?) -> Unit,
     onCreateCollection: (String) -> Unit,
-    onExportMergedPdf: (List<ScreenshotEntity>) -> Unit,
     onShareMultiple: (List<ScreenshotEntity>) -> Unit,
     onTrashMultiple: (List<ScreenshotEntity>) -> Unit,
     onRestoreFromTrash: (ScreenshotEntity) -> Unit,
     onEmptyTrash: () -> Unit,
-    onCleanDuplicates: () -> Unit,
-    onRequestOverlayPermission: () -> Unit,
+    onOpenSetup: () -> Unit,
     hasRequiredPermissions: Boolean,
     modifier: Modifier = Modifier
 ) {
     val semantic = AppTheme.semantic
-    val haptics = uiState.settings.hapticsEnabled
     val focusRequester = remember { FocusRequester() }
 
     var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
@@ -162,7 +146,6 @@ fun VaultScreen(
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var showMoveCollectionDialog by remember { mutableStateOf(false) }
-    var showDuplicateCleanDialog by remember { mutableStateOf(false) }
     var newCollectionName by remember { mutableStateOf("") }
 
     LaunchedEffect(focusSearchTrigger) {
@@ -235,7 +218,6 @@ fun VaultScreen(
         }
     }
 
-    // Feature the newest capture in an editorial Spotlight card when browsing All / Pending
     val showSpotlight = searchQuery.isBlank() &&
         selectedIds.isEmpty() &&
         (activeFilter == VaultFilter.ALL || activeFilter == VaultFilter.PENDING) &&
@@ -259,11 +241,11 @@ fun VaultScreen(
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Top Expressive Header OR Animated Contextual Multi-Select Bar
+        // Top Header OR Multi-Select Bar
         AnimatedContent(
             targetState = selectedIds.isNotEmpty(),
             transitionSpec = {
-                (fadeIn() + scaleIn(initialScale = 0.95f, animationSpec = ZenithSprings.ExpressiveFastSpatial)) togetherWith
+                (fadeIn() + scaleIn(initialScale = 0.96f, animationSpec = ZenithSprings.ExpressiveFastSpatial)) togetherWith
                     (fadeOut() + scaleOut(targetScale = 0.96f))
             },
             label = "vault_header_mode"
@@ -279,7 +261,7 @@ fun VaultScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { selectedIds.clear() }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel selection", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Text(
                         text = "${selectedIds.size} selected",
@@ -294,22 +276,13 @@ fun VaultScreen(
                         },
                         modifier = Modifier.testTag("multi_keep_btn")
                     ) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = "Keep selected", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = stringResource(R.string.action_keep), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     IconButton(
                         onClick = { showMoveCollectionDialog = true },
                         modifier = Modifier.testTag("multi_collection_btn")
                     ) {
-                        Icon(Icons.Rounded.Folder, contentDescription = "Move to collection", tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                    IconButton(
-                        onClick = {
-                            onExportMergedPdf(selectedEntities)
-                            selectedIds.clear()
-                        },
-                        modifier = Modifier.testTag("multi_pdf_btn")
-                    ) {
-                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Export Merged PDF", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(painterResource(R.drawable.ic_ui_folder), contentDescription = "Move to collection", tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     IconButton(
                         onClick = {
@@ -318,7 +291,7 @@ fun VaultScreen(
                         },
                         modifier = Modifier.testTag("multi_share_btn")
                     ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share selected", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     IconButton(
                         onClick = {
@@ -327,7 +300,7 @@ fun VaultScreen(
                         },
                         modifier = Modifier.testTag("multi_delete_btn")
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.action_delete), tint = semantic.crimson)
                     }
                 }
             } else {
@@ -338,33 +311,31 @@ fun VaultScreen(
                 ) {
                     Column {
                         Text(
-                            text = "AnyShot",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = if (uiState.isMonitoringActive) {
-                                "${uiState.settings.engineMode.label} · Shield active"
-                            } else {
-                                "Shield paused · Tap badge to arm"
-                            },
+                            text = stringResource(
+                                if (uiState.isMonitoringActive) R.string.vault_status_active
+                                else R.string.vault_status_paused
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    // Zenith-style interactive scalloped M3 Expressive Shield Badge (tap to toggle Arm/Pause!)
+                    // Calm Zenith scalloped status toggle pill
                     val isArmed = uiState.isMonitoringActive
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(
-                                if (isArmed) MaterialTheme.colorScheme.secondaryContainer
+                                if (isArmed) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surfaceContainerHigh
                             )
                             .zenithBounceClickable(
-                                pressedScale = 0.92f,
-                                hapticEnabled = haptics,
+                                pressedScale = 0.93f,
                                 onClick = { onToggleMonitoringArmed(!uiState.settings.monitorArmed) }
                             )
                             .padding(start = 6.dp, end = 14.dp, top = 5.dp, bottom = 5.dp)
@@ -373,21 +344,23 @@ fun VaultScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ExpressiveScallopBadge(
-                            containerColor = if (isArmed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
+                            containerColor = if (isArmed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                             animateSpin = isArmed,
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
-                                imageVector = if (isArmed) Icons.Rounded.Shield else Icons.Rounded.Pause,
-                                contentDescription = if (isArmed) "Monitoring active" else "Monitoring paused",
-                                tint = if (isArmed) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                painter = painterResource(if (isArmed) R.drawable.ic_ui_shield else R.drawable.ic_ui_pause),
+                                contentDescription = stringResource(
+                                    if (isArmed) R.string.vault_status_active else R.string.vault_status_paused
+                                ),
+                                tint = if (isArmed) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                         Text(
-                            text = if (isArmed) "Armed" else "Paused",
+                            text = stringResource(if (isArmed) R.string.vault_badge_active else R.string.vault_badge_paused),
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (isArmed) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isArmed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -396,11 +369,11 @@ fun VaultScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Borderless Material 3 Expressive Pill Search Bar
+        // Borderless Pill Search Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(50.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(horizontal = 8.dp),
@@ -409,7 +382,7 @@ fun VaultScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
@@ -427,7 +400,7 @@ fun VaultScreen(
             ) {
                 if (searchQuery.isEmpty()) {
                     Text(
-                        text = "Search OCR text, notes, apps…",
+                        text = stringResource(R.string.vault_search_hint),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -465,7 +438,7 @@ fun VaultScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Expressive Shape-Morphing Filter Rail
+        // Calm Shape-Morphing Filter Rail (unified primary accent; amber for Timers, crimson for Trash)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -481,18 +454,16 @@ fun VaultScreen(
                     else -> ""
                 }
                 val (selBg, selFg) = when (filter) {
-                    VaultFilter.PENDING -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-                    VaultFilter.KEPT -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                    VaultFilter.PENDING -> semantic.amberBg to semantic.amber
                     VaultFilter.TRASH -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
                     else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
                 }
                 ExpressiveMorphChip(
                     label = "${filter.label}$countSuffix",
                     selected = isSelected,
-                    leadingIcon = filter.icon,
+                    leadingIconRes = filter.iconRes,
                     selectedContainerColor = selBg,
                     selectedContentColor = selFg,
-                    hapticsEnabled = haptics,
                     onClick = {
                         if (filter == VaultFilter.PRIVATE && uiState.settings.biometricVaultEnabled && !isPrivateUnlocked) {
                             onRequestBiometricUnlock {
@@ -519,16 +490,14 @@ fun VaultScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ExpressiveMorphChip(
-                    label = "All Collections",
+                    label = "All",
                     selected = selectedCollectionId == null,
-                    hapticsEnabled = haptics,
                     onClick = { selectedCollectionId = null }
                 )
                 uiState.collections.forEach { col ->
                     ExpressiveMorphChip(
                         label = col.name,
                         selected = selectedCollectionId == col.id,
-                        hapticsEnabled = haptics,
                         onClick = { selectedCollectionId = col.id }
                     )
                 }
@@ -536,9 +505,8 @@ fun VaultScreen(
                     label = "New",
                     selected = false,
                     leadingIcon = Icons.Rounded.Add,
-                    unselectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    hapticsEnabled = haptics,
+                    unselectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     onClick = { showNewCollectionDialog = true },
                     modifier = Modifier.testTag("vault_new_collection_chip")
                 )
@@ -554,15 +522,13 @@ fun VaultScreen(
                 ExpressiveMorphChip(
                     label = "All Apps",
                     selected = selectedAppLabel == null,
-                    hapticsEnabled = haptics,
                     onClick = { selectedAppLabel = null }
                 )
                 appGroups.forEach { (label, count) ->
                     ExpressiveMorphChip(
                         label = "$label ($count)",
                         selected = selectedAppLabel == label,
-                        leadingIcon = Icons.Rounded.Apps,
-                        hapticsEnabled = haptics,
+                        leadingIconRes = R.drawable.ic_ui_apps,
                         onClick = { selectedAppLabel = label }
                     )
                 }
@@ -573,13 +539,13 @@ fun VaultScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f))
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Auto-purges after ${uiState.settings.trashRetentionDays.coerceAtLeast(1)} days",
+                    text = "Expires automatically after ${uiState.settings.trashRetentionDays.coerceAtLeast(1)} days",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
@@ -587,68 +553,68 @@ fun VaultScreen(
                     onClick = onEmptyTrash,
                     modifier = Modifier.testTag("empty_trash_btn")
                 ) {
-                    Icon(Icons.Rounded.DeleteForever, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Empty", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.action_empty_trash), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Main Scrollable Expressive Vault Canvas
+        // Main Scrollable Vault Canvas
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 158.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 118.dp),
+            contentPadding = PaddingValues(bottom = 116.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Permission Onboarding Expressive Card
+            // Clean guided setup prompt if essential permissions aren't granted yet
             if (!hasRequiredPermissions) {
                 item(key = "perm_banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(BannerShape)
-                            .background(MaterialTheme.colorScheme.tertiaryContainer)
-                            .zenithBounceClickable(
-                                pressedScale = 0.97f,
-                                hapticEnabled = haptics,
-                                onClick = onRequestOverlayPermission
-                            )
-                            .padding(16.dp),
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .zenithBounceClickable(pressedScale = 0.98f, onClick = onOpenSetup)
+                            .padding(14.dp)
+                            .testTag("vault_setup_banner"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ExpressiveScallopBadge(
-                            containerColor = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(44.dp)
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(42.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.AutoAwesome,
+                                painter = painterResource(R.drawable.ic_ui_sparkle),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(20.dp)
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Activate instant floating HUD",
+                                text = stringResource(R.string.vault_setup_prompt_title),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "Enable Media & Overlay permissions in Settings to triage every screenshot in 1 tap.",
+                                text = stringResource(R.string.vault_setup_prompt_body),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        StatusPill(
+                            label = stringResource(R.string.vault_setup_prompt_action),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            bgColor = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
 
-            // Zenith-Style Asymmetric Expressive Hero Bento Dashboard (shown when browsing All / Pending / Kept)
+            // Calm Single-Accent Hero Bento
             if (searchQuery.isBlank() && activeFilter != VaultFilter.TRASH && activeFilter != VaultFilter.PRIVATE) {
                 item(key = "hero_bento", span = { GridItemSpan(maxLineSpan) }, contentType = "bento") {
                     VaultHeroBento(
@@ -656,7 +622,6 @@ fun VaultScreen(
                         totalDeletedCount = uiState.stats.totalDeletedCount,
                         totalKeptCount = uiState.stats.totalKeptCount,
                         activeTimerCount = uiState.stats.activeTimerCount,
-                        hapticsEnabled = haptics,
                         onTapPending = {
                             activeFilter = VaultFilter.PENDING
                             selectedIds.clear()
@@ -669,57 +634,7 @@ fun VaultScreen(
                 }
             }
 
-            // Conditional Duplicates Expressive Banner
-            if (uiState.duplicateCount > 0 && activeFilter != VaultFilter.TRASH && activeFilter != VaultFilter.PRIVATE) {
-                item(key = "dup_banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(BannerShape)
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                            .zenithBounceClickable(
-                                pressedScale = 0.97f,
-                                hapticEnabled = haptics,
-                                onClick = { showDuplicateCleanDialog = true }
-                            )
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("duplicates_found_banner"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        ExpressiveScallopBadge(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${uiState.duplicateCount} burst duplicate(s) found",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                text = "Keep the sharpest shot & clean extras",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                            )
-                        }
-                        StatusPill(
-                            label = "Clean",
-                            color = MaterialTheme.colorScheme.onSecondary,
-                            bgColor = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            }
-
-            // Private Locked Vault OR Expressive Empty State OR Spotlight + Grid
+            // Private Locked Vault OR Empty State OR Spotlight + Grid
             if (activeFilter == VaultFilter.PRIVATE && uiState.settings.biometricVaultEnabled && !isPrivateUnlocked) {
                 item(key = "private_locked", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                     Column(
@@ -729,22 +644,25 @@ fun VaultScreen(
                             .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             .padding(horizontal = 24.dp, vertical = 34.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ExpressiveScallopBadge(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(84.dp)
+                            modifier = Modifier.size(80.dp)
                         ) {
                             Icon(
                                 Icons.Rounded.Lock,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                         }
-                        Text("Private Vault Locked", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            "Hidden offline inside an encrypted-access .nomedia directory.",
+                            text = stringResource(R.string.vault_private_locked_title),
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.vault_private_locked_body),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -755,7 +673,7 @@ fun VaultScreen(
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
                             modifier = Modifier.testTag("unlock_private_vault_btn")
                         ) {
-                            Text("Unlock with Biometrics")
+                            Text(stringResource(R.string.vault_unlock_action))
                         }
                     }
                 }
@@ -764,7 +682,6 @@ fun VaultScreen(
                     ExpressiveEmptyVaultState(
                         activeFilter = activeFilter,
                         searchQuery = searchQuery,
-                        hapticsEnabled = haptics,
                         onPreviewHud = onPreviewHud,
                         onResetFilter = {
                             if (searchQuery.isNotBlank()) onSearchQueryChange("", false)
@@ -773,14 +690,12 @@ fun VaultScreen(
                     )
                 }
             } else {
-                // Featured Latest Capture Editorial Spotlight Card
                 if (spotlightItem != null) {
                     item(key = "spotlight_${spotlightItem.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "spotlight") {
                         val colName = spotlightItem.collectionId?.let { collectionsById[it]?.name }
                         LatestCaptureSpotlightCard(
                             screenshot = spotlightItem,
                             collectionName = colName,
-                            hapticsEnabled = haptics,
                             onOpen = { onOpenDetail(spotlightItem) },
                             onLongClick = { selectedIds.add(spotlightItem.id) },
                             onKeep = { onKeepSingle(spotlightItem) },
@@ -790,7 +705,6 @@ fun VaultScreen(
                     }
                 }
 
-                // Remaining Expressive Magazine Grid Cards
                 items(gridItems, key = { it.id }, contentType = { "shot" }) { shot ->
                     val isSelected = shot.id in selectedIds
                     val colName = shot.collectionId?.let { collectionsById[it]?.name }
@@ -820,12 +734,12 @@ fun VaultScreen(
     if (showNewCollectionDialog) {
         AlertDialog(
             onDismissRequest = { showNewCollectionDialog = false },
-            title = { Text("New Collection") },
+            title = { Text("New collection") },
             text = {
                 OutlinedTextField(
                     value = newCollectionName,
                     onValueChange = { newCollectionName = it },
-                    placeholder = { Text("e.g., Recipes, Invoices, Travel") },
+                    placeholder = { Text("Recipes, Tickets, Travel…") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -848,7 +762,7 @@ fun VaultScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showNewCollectionDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showNewCollectionDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -856,7 +770,7 @@ fun VaultScreen(
     if (showMoveCollectionDialog) {
         AlertDialog(
             onDismissRequest = { showMoveCollectionDialog = false },
-            title = { Text("Move ${selectedIds.size} shot(s) to Collection") },
+            title = { Text("Move ${selectedIds.size} to collection") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     uiState.collections.forEach { col ->
@@ -876,44 +790,16 @@ fun VaultScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMoveCollectionDialog = false }) { Text("Close") }
-            }
-        )
-    }
-
-    if (showDuplicateCleanDialog) {
-        AlertDialog(
-            onDismissRequest = { showDuplicateCleanDialog = false },
-            title = { Text("Clean Near-Duplicates?") },
-            text = {
-                Text(
-                    "AnyShot found ${uiState.duplicateCount} similar burst screenshot(s) using offline perceptual hashing (dHash). " +
-                        "The newest shot in each group will be kept, and extras will move to Trash."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onCleanDuplicates()
-                        showDuplicateCleanDialog = false
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = semantic.crimson)
-                ) {
-                    Text("Clean ${uiState.duplicateCount}")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDuplicateCleanDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showMoveCollectionDialog = false }) { Text(stringResource(R.string.action_close)) }
             }
         )
     }
 }
 
 /**
- * Zenith-style Asymmetric Material 3 Expressive Hero Bento Dashboard.
- * Left card: Large storage reclaimed display numeral + animated multi-segment progress bar.
- * Right column: Two tactile jump-to-filter counter tiles (Timers & Kept).
+ * Calm Zenith Hero Bento:
+ * - Left hero card in tonal primaryContainer ("Space saved")
+ * - Right mini tiles in neutral surfaceContainerLow (amber icon for Timers, primary icon for Kept)
  */
 @Composable
 private fun VaultHeroBento(
@@ -921,10 +807,10 @@ private fun VaultHeroBento(
     totalDeletedCount: Int,
     totalKeptCount: Int,
     activeTimerCount: Int,
-    hapticsEnabled: Boolean,
     onTapPending: () -> Unit,
     onTapKept: () -> Unit
 ) {
+    val semantic = AppTheme.semantic
     val totalHandled = (totalKeptCount + activeTimerCount + totalDeletedCount).coerceAtLeast(1)
     val keptFrac = totalKeptCount.toFloat() / totalHandled
     val pendingFrac = activeTimerCount.toFloat() / totalHandled
@@ -932,11 +818,11 @@ private fun VaultHeroBento(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(166.dp)
+            .height(158.dp)
             .testTag("vault_stats_bar"),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Primary Hero Bento Tile (60% width)
+        // Primary Hero Bento Tile
         Box(
             modifier = Modifier
                 .weight(1.45f)
@@ -945,12 +831,11 @@ private fun VaultHeroBento(
                 .background(MaterialTheme.colorScheme.primaryContainer)
                 .padding(16.dp)
         ) {
-            // Subtle organic decorative scallop watermark
             ExpressiveScallopBadge(
-                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                 lobes = 10,
                 modifier = Modifier
-                    .size(96.dp)
+                    .size(90.dp)
                     .align(Alignment.TopEnd)
             )
 
@@ -958,22 +843,11 @@ private fun VaultHeroBento(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Storage Reclaimed",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.vault_storage_reclaimed),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                )
 
                 Column {
                     AnimatedContent(
@@ -989,7 +863,7 @@ private fun VaultHeroBento(
                         )
                     }
                     Text(
-                        text = "$totalDeletedCount temporary shots cleaned",
+                        text = "$totalDeletedCount cleaned automatically",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                         maxLines = 1,
@@ -1001,31 +875,26 @@ private fun VaultHeroBento(
                     firstFraction = keptFrac,
                     secondFraction = pendingFrac,
                     firstColor = MaterialTheme.colorScheme.primary,
-                    secondColor = MaterialTheme.colorScheme.tertiary,
+                    secondColor = semantic.amber,
                     trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
                 )
             }
         }
 
-        // Right Stacked Mini Bento Tiles (40% width)
+        // Right Neutral Stacked Mini Tiles (Zenith tonal restraint)
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Timers Bento Card
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(BentoMiniShape)
-                    .background(MaterialTheme.colorScheme.tertiaryContainer)
-                    .zenithBounceClickable(
-                        pressedScale = 0.94f,
-                        hapticEnabled = hapticsEnabled,
-                        onClick = onTapPending
-                    )
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .zenithBounceClickable(pressedScale = 0.95f, onClick = onTapPending)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1037,34 +906,29 @@ private fun VaultHeroBento(
                     Text(
                         text = "Timers",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Icon(
-                        Icons.Rounded.Timer,
+                        painter = painterResource(R.drawable.ic_hud_timer),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        tint = semantic.amber,
                         modifier = Modifier.size(16.dp)
                     )
                 }
                 Text(
                     text = "$activeTimerCount",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            // Kept Vault Bento Card
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(BentoMiniShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .zenithBounceClickable(
-                        pressedScale = 0.94f,
-                        hapticEnabled = hapticsEnabled,
-                        onClick = onTapKept
-                    )
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .zenithBounceClickable(pressedScale = 0.95f, onClick = onTapKept)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1076,40 +940,38 @@ private fun VaultHeroBento(
                     Text(
                         text = "Kept",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Icon(
-                        Icons.Rounded.CheckCircle,
+                        imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
                 Text(
                     text = "$totalKeptCount",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
         }
     }
 }
 
-/**
- * Editorial "Latest Capture" Spotlight Card with 1-tap tactile Keep / Share / Trash actions.
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LatestCaptureSpotlightCard(
     screenshot: ScreenshotEntity,
     collectionName: String?,
-    hapticsEnabled: Boolean,
     onOpen: () -> Unit,
     onLongClick: () -> Unit,
     onKeep: () -> Unit,
     onShare: () -> Unit,
     onTrash: () -> Unit
 ) {
+    val semantic = AppTheme.semantic
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1123,9 +985,9 @@ private fun LatestCaptureSpotlightCard(
     ) {
         Box(
             modifier = Modifier
-                .width(108.dp)
-                .height(142.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .width(104.dp)
+                .height(138.dp)
+                .clip(RoundedCornerShape(18.dp))
         ) {
             ScreenshotThumbnail(
                 uriString = screenshot.uriString,
@@ -1139,8 +1001,8 @@ private fun LatestCaptureSpotlightCard(
             if (screenshot.status == "PENDING" && screenshot.deletionTime > 0L) {
                 LiveCountdownPill(
                     targetTimeMillis = screenshot.deletionTime,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    bgColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.94f),
+                    color = semantic.amber,
+                    bgColor = semantic.amberBg.copy(alpha = 0.94f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
@@ -1164,8 +1026,8 @@ private fun LatestCaptureSpotlightCard(
                 if (collectionName != null) {
                     StatusPill(
                         label = collectionName,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        bgColor = MaterialTheme.colorScheme.secondaryContainer
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        bgColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     )
                 }
             }
@@ -1192,43 +1054,36 @@ private fun LatestCaptureSpotlightCard(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // 1-Tap Tactile Quick Actions right on the Spotlight Card
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (screenshot.status != "KEPT") {
                     SpotlightQuickPill(
                         icon = Icons.Rounded.CheckCircle,
-                        label = "Keep",
-                        bgColor = MaterialTheme.colorScheme.secondaryContainer,
-                        fgColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        hapticsEnabled = hapticsEnabled,
+                        label = stringResource(R.string.action_keep),
+                        bgColor = MaterialTheme.colorScheme.primaryContainer,
+                        fgColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         onClick = onKeep
                     )
                 }
                 SpotlightQuickPill(
                     icon = Icons.Rounded.Share,
-                    label = "Share",
+                    label = stringResource(R.string.action_share),
                     bgColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     fgColor = MaterialTheme.colorScheme.onSurface,
-                    hapticsEnabled = hapticsEnabled,
                     onClick = onShare
                 )
                 Box(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f))
-                        .zenithBounceClickable(
-                            pressedScale = 0.88f,
-                            hapticEnabled = hapticsEnabled,
-                            onClick = onTrash
-                        ),
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f))
+                        .zenithBounceClickable(pressedScale = 0.90f, onClick = onTrash),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Rounded.DeleteOutline,
-                        contentDescription = "Trash latest screenshot",
+                        Icons.Rounded.Delete,
+                        contentDescription = stringResource(R.string.action_delete),
                         tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -1242,7 +1097,6 @@ private fun SpotlightQuickPill(
     label: String,
     bgColor: Color,
     fgColor: Color,
-    hapticsEnabled: Boolean,
     onClick: () -> Unit
 ) {
     Row(
@@ -1250,11 +1104,7 @@ private fun SpotlightQuickPill(
             .height(36.dp)
             .clip(CircleShape)
             .background(bgColor)
-            .zenithBounceClickable(
-                pressedScale = 0.92f,
-                hapticEnabled = hapticsEnabled,
-                onClick = onClick
-            )
+            .zenithBounceClickable(pressedScale = 0.93f, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1268,7 +1118,6 @@ private fun SpotlightQuickPill(
 private fun ExpressiveEmptyVaultState(
     activeFilter: VaultFilter,
     searchQuery: String,
-    hapticsEnabled: Boolean,
     onPreviewHud: () -> Unit,
     onResetFilter: () -> Unit
 ) {
@@ -1277,7 +1126,7 @@ private fun ExpressiveEmptyVaultState(
             .fillMaxWidth()
             .clip(BentoHeroShape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 24.dp, vertical = 36.dp),
+            .padding(horizontal = 24.dp, vertical = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1285,22 +1134,31 @@ private fun ExpressiveEmptyVaultState(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             lobes = 8,
             animateSpin = true,
-            modifier = Modifier.size(92.dp)
+            modifier = Modifier.size(84.dp)
         ) {
-            Icon(
-                imageVector = if (searchQuery.isNotBlank()) Icons.Rounded.Search else activeFilter.icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(36.dp)
-            )
+            if (searchQuery.isNotBlank()) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(32.dp)
+                )
+            } else {
+                Icon(
+                    painter = painterResource(activeFilter.iconRes),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
         }
 
         Text(
             text = when {
                 searchQuery.isNotBlank() -> "No matches for \"$searchQuery\""
-                activeFilter == VaultFilter.ALL -> "Your Vault is spotless"
-                activeFilter == VaultFilter.PENDING -> "Zero pending timers"
-                activeFilter == VaultFilter.TRASH -> "Trash is empty"
+                activeFilter == VaultFilter.ALL -> stringResource(R.string.vault_empty_all_title)
+                activeFilter == VaultFilter.PENDING -> stringResource(R.string.vault_empty_pending_title)
+                activeFilter == VaultFilter.TRASH -> stringResource(R.string.vault_empty_trash_title)
                 else -> "Nothing in ${activeFilter.label} yet"
             },
             style = MaterialTheme.typography.headlineSmall,
@@ -1309,10 +1167,11 @@ private fun ExpressiveEmptyVaultState(
         )
 
         Text(
-            text = if (searchQuery.isNotBlank()) {
-                "Try searching text inside screenshots, personal notes, source apps, or collection names."
-            } else {
-                "Take a screenshot anywhere on your phone to trigger the 5-icon floating HUD, or test it right now."
+            text = when {
+                searchQuery.isNotBlank() -> stringResource(R.string.vault_empty_search_body)
+                activeFilter == VaultFilter.PENDING -> stringResource(R.string.vault_empty_pending_body)
+                activeFilter == VaultFilter.TRASH -> stringResource(R.string.vault_empty_trash_body)
+                else -> stringResource(R.string.vault_empty_all_body)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1327,18 +1186,14 @@ private fun ExpressiveEmptyVaultState(
                 shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)
             ) {
-                Text(if (searchQuery.isNotBlank()) "Clear Search" else "Show All Shots")
+                Text(if (searchQuery.isNotBlank()) "Clear search" else "Show all")
             }
         } else {
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary)
-                    .zenithBounceClickable(
-                        pressedScale = 0.94f,
-                        hapticEnabled = hapticsEnabled,
-                        onClick = onPreviewHud
-                    )
+                    .zenithBounceClickable(pressedScale = 0.94f, onClick = onPreviewHud)
                     .padding(horizontal = 22.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1350,7 +1205,7 @@ private fun ExpressiveEmptyVaultState(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Preview Floating HUD",
+                    text = stringResource(R.string.vault_preview_bar_action),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onPrimary
                 )
@@ -1395,6 +1250,7 @@ private fun VaultScreenshotCard(
     onLongClick: () -> Unit,
     onRestore: () -> Unit
 ) {
+    val semantic = AppTheme.semantic
     val hasOcr = !screenshot.ocrText.isNullOrBlank()
     val hasNote = !screenshot.note.isNullOrBlank()
 
@@ -1423,41 +1279,38 @@ private fun VaultScreenshotCard(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Subtle bottom gradient scrim for effortless readability of floating badges
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(58.dp)
+                    .height(54.dp)
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.52f))
                         )
                     )
             )
 
-            // Status / Countdown floating badge
             if (screenshot.status == "PENDING" && screenshot.deletionTime > 0L) {
                 LiveCountdownPill(
                     targetTimeMillis = screenshot.deletionTime,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    bgColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.94f),
+                    color = semantic.amber,
+                    bgColor = semantic.amberBg.copy(alpha = 0.94f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 )
             } else if (screenshot.status == "KEPT") {
                 StatusPill(
-                    label = collectionName ?: "Kept",
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    bgColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
+                    label = collectionName ?: stringResource(R.string.action_kept),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 )
             }
 
-            // Bottom micro indicators (OCR / Note)
             if (hasOcr || hasNote) {
                 Row(
                     modifier = Modifier
@@ -1473,7 +1326,7 @@ private fun VaultScreenshotCard(
                                 .background(Color.Black.copy(alpha = 0.55f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Description, contentDescription = "OCR indexed", tint = Color.White, modifier = Modifier.size(13.dp))
+                            Icon(painterResource(R.drawable.ic_hud_ocr), contentDescription = "Text indexed", tint = Color.White, modifier = Modifier.size(13.dp))
                         }
                     }
                     if (hasNote) {
@@ -1484,16 +1337,15 @@ private fun VaultScreenshotCard(
                                 .background(Color.Black.copy(alpha = 0.55f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.StickyNote2, contentDescription = "Has note", tint = Color.White, modifier = Modifier.size(13.dp))
+                            Icon(painterResource(R.drawable.ic_ui_note), contentDescription = "Has note", tint = Color.White, modifier = Modifier.size(13.dp))
                         }
                     }
                 }
             }
 
-            // Bouncy Scallop Selection Badge
             androidx.compose.animation.AnimatedVisibility(
                 visible = isSelected,
-                enter = scaleIn(animationSpec = spring(dampingRatio = 0.52f, stiffness = 700f)) + fadeIn(),
+                enter = scaleIn(animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f)) + fadeIn(),
                 exit = scaleOut() + fadeOut(),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1544,9 +1396,9 @@ private fun VaultScreenshotCard(
                         .defaultMinSize(minHeight = 36.dp)
                         .testTag("restore_shot_${screenshot.id}")
                 ) {
-                    Icon(Icons.Rounded.RestoreFromTrash, null, modifier = Modifier.size(16.dp))
+                    Icon(painterResource(R.drawable.ic_hud_undo), null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Restore")
+                    Text(stringResource(R.string.action_restore))
                 }
             }
         }

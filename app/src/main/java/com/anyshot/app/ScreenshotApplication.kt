@@ -7,7 +7,6 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Build
 import com.anyshot.app.data.AppDatabase
-import com.anyshot.app.data.MonitorEngineMode
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.data.UserPreferences
@@ -45,8 +44,7 @@ class ScreenshotApplication : Application() {
             repository.ensureDefaultCollections()
         }
 
-        val settings = userPreferences.settings.value
-        if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
+        if (userPreferences.settings.value.monitorArmed) {
             ZeroBatteryEngine.armZeroBatteryWatcher(this)
         }
     }
@@ -69,14 +67,6 @@ class ScreenshotApplication : Application() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-            val serviceChannel = NotificationChannel(
-                CHANNEL_SERVICE,
-                "Turbo Monitor",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                setShowBadge(false)
-            }
-
             val alertChannel = NotificationChannel(
                 CHANNEL_ALERT,
                 "Screenshot Actions",
@@ -94,14 +84,12 @@ class ScreenshotApplication : Application() {
                 setShowBadge(true)
             }
 
-            nm.createNotificationChannel(serviceChannel)
             nm.createNotificationChannel(alertChannel)
             nm.createNotificationChannel(reminderChannel)
         }
     }
 
     companion object {
-        const val CHANNEL_SERVICE = "anyshot_monitor_service_channel"
         const val CHANNEL_ALERT = "anyshot_alert_channel"
         const val CHANNEL_REMINDER = "anyshot_reminder_channel"
     }

@@ -1,5 +1,7 @@
 <resources>
-    <string name="app_name">Screenshot Manager</string>
+    <string name="app_name">AnyShot</string>
+    <string name="nav_vault">Vault</string>
+    <string name="nav_rules">Rules</string>
     <string name="nav_settings">Settings</string>
     <string name="engine_live">Protection active</string>
     <string name="engine_standby">Monitoring paused</string>
@@ -7,7 +9,12 @@
     <string name="engine_stop">Pause</string>
     <string name="permissions_required_title">Permissions needed</string>
     <string name="action_keep_all">Keep all</string>
-    <string name="action_preview_overlay">Preview menu</string>
+    <string name="action_empty_trash">Empty trash</string>
+    <string name="action_preview_overlay">Preview HUD</string>
     <string name="action_reset_db">Clear history</string>
-    <string name="accessibility_suppressor_desc">Automatically hides Android\'s default screenshot popup so Screenshot Manager\'s floating icon menu replaces it cleanly.</string>
+    <string name="accessibility_suppressor_desc">Hides Android\'s default screenshot popup so AnyShot\'s floating HUD replaces it cleanly and tags each shot with its source app for per-app rules.</string>
+    <string name="qs_tile_label">AnyShot</string>
+    <string name="widget_search_description">Search your offline AnyShot screenshot OCR text, notes, and collections.</string>
+    <string name="widget_search_hint">Search AnyShot OCR &amp; notes…</string>
+    <string name="editor_title">Quick Crop &amp; Markup</string>
 </resources>

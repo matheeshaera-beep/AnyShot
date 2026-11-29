@@ -1,15 +1,31 @@
-# Full R8 release optimization rules for Screenshot Manager
+# Full R8 release optimization rules for AnyShot
 
-# Keep Room database implementation and entities intact under aggressive R8 optimization
+# Keep Room database, migrations, DAOs, and FTS4 entities intact under R8
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
--keep class com.example.data.AppDatabase_Impl { *; }
--keep class com.example.data.ScreenshotDao_Impl { *; }
+-keep @androidx.room.Fts4 class *
+-keep class com.anyshot.app.data.AppDatabase_Impl { *; }
+-keep class com.anyshot.app.data.ScreenshotDao_Impl { *; }
+-keep class com.anyshot.app.data.CollectionDao_Impl { *; }
+-keep class com.anyshot.app.data.AppRuleDao_Impl { *; }
 
-# Keep Application class referenced by manifest
--keep class com.example.ScreenshotApplication { *; }
+# Keep Application, Services, Receivers, Widget, and Activities referenced by Manifest
+-keep class com.anyshot.app.ScreenshotApplication { *; }
+-keep class com.anyshot.app.MainActivity { *; }
+-keep class com.anyshot.app.ui.editor.EditorActivity { *; }
+-keep class com.anyshot.app.service.** { *; }
+-keep class com.anyshot.app.widget.** { *; }
 
-# Strip verbose debug logging calls in release builds for zero runtime overhead
+# ML Kit unbundled Play Services text & barcode recognizers
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-keep class com.google.mlkit.** { *; }
+
+# Biometric & ExifInterface
+-keep class androidx.biometric.** { *; }
+-dontwarn androidx.biometric.**
+
+# Strip verbose debug logging calls in release builds
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);

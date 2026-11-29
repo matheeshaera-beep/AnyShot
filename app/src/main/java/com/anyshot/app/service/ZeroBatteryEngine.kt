@@ -1,0 +1,391 @@
+package com.anyshot.app.service
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.anyshot.app.MainActivity
+import com.anyshot.app.R
+import com.anyshot.app.ScreenshotApplication
+import com.anyshot.app.data.MonitorEngineMode
+import com.anyshot.app.data.ScreenshotRepository
+import com.anyshot.app.data.ThumbnailCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Zero-Battery Engine:
+ * - JobScheduler TriggerContentUri for 0% idle battery/RAM screenshot detection
+ * - AlarmManager for scheduled auto-deletions and Trash expiration purges
+ * - AlarmManager for rich Screenshot Reminders with Keep/Delete quick actions
+ */
+object ZeroBatteryEngine {
+
+    const val JOB_ID_SCREENSHOT_TRIGGER = 4107
+    const val ACTION_EXECUTE_SCHEDULED_DELETE = "com.anyshot.app.action.EXECUTE_SCHEDULED_DELETE"
+    const val ACTION_SCREENSHOT_REMINDER = "com.anyshot.app.action.SCREENSHOT_REMINDER"
+    const val ACTION_REMINDER_KEEP = "com.anyshot.app.action.REMINDER_KEEP"
+    const val ACTION_REMINDER_DELETE = "com.anyshot.app.action.REMINDER_DELETE"
+
+    const val EXTRA_ALARM_SCREENSHOT_ID = "extra_alarm_screenshot_id"
+    const val EXTRA_REMINDER_NOTIF_ID = "extra_reminder_notif_id"
+
+    private val _isZeroBatteryArmed = MutableStateFlow(false)
+    val isZeroBatteryArmed: StateFlow<Boolean> = _isZeroBatteryArmed.asStateFlow()
+
+    fun refreshArmedState(context: Context): Boolean {
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        val armed = scheduler.allPendingJobs.any { it.id == JOB_ID_SCREENSHOT_TRIGGER }
+        _isZeroBatteryArmed.value = armed
+        return armed
+    }
+
+    fun armZeroBatteryWatcher(context: Context) {
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        val component = ComponentName(context, ScreenshotTriggerJobService::class.java)
+
+        val job = JobInfo.Builder(JOB_ID_SCREENSHOT_TRIGGER, component)
+            .addTriggerContentUri(
+                JobInfo.TriggerContentUri(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS
+                )
+            )
+            .setTriggerContentUpdateDelay(0L)
+            .setTriggerContentMaxDelay(45L)
+            .build()
+
+        _isZeroBatteryArmed.value = (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS)
+    }
+
+    fun disarmZeroBatteryWatcher(context: Context) {
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        scheduler.cancel(JOB_ID_SCREENSHOT_TRIGGER)
+        _isZeroBatteryArmed.value = false
+    }
+
+    fun scheduleDeletionAlarm(context: Context, screenshotId: Long, triggerAtMillis: Long) {
+        val intent = Intent(context, DeletionAlarmReceiver::class.java).apply {
+            action = ACTION_EXECUTE_SCHEDULED_DELETE
+            putExtra(EXTRA_ALARM_SCREENSHOT_ID, screenshotId)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            screenshotId.toInt() + 50000,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        scheduleExactOrAllowIdle(context, triggerAtMillis, pendingIntent)
+    }
+
+    fun cancelDeletionAlarm(context: Context, screenshotId: Long) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, DeletionAlarmReceiver::class.java).apply {
+            action = ACTION_EXECUTE_SCHEDULED_DELETE
+            putExtra(EXTRA_ALARM_SCREENSHOT_ID, screenshotId)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            screenshotId.toInt() + 50000,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE
+        )
+        if (pendingIntent != null) {
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
+        }
+    }
+
+    fun scheduleReminderAlarm(context: Context, screenshotId: Long, triggerAtMillis: Long) {
+        val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
+            action = ACTION_SCREENSHOT_REMINDER
+            putExtra(EXTRA_ALARM_SCREENSHOT_ID, screenshotId)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            screenshotId.toInt() + 90000,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        scheduleExactOrAllowIdle(context, triggerAtMillis, pendingIntent)
+    }
+
+    fun cancelReminderAlarm(context: Context, screenshotId: Long) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
+            action = ACTION_SCREENSHOT_REMINDER
+            putExtra(EXTRA_ALARM_SCREENSHOT_ID, screenshotId)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            screenshotId.toInt() + 90000,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE
+        )
+        if (pendingIntent != null) {
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
+        }
+    }
+
+    private fun scheduleExactOrAllowIdle(
+        context: Context,
+        triggerAtMillis: Long,
+        pendingIntent: PendingIntent
+    ) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val safeTrigger = triggerAtMillis.coerceAtLeast(System.currentTimeMillis() + 1000L)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pendingIntent)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pendingIntent)
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pendingIntent)
+        } else {
+            alarmManager.setExact(AlarmManager.RTC_WAKEUP, safeTrigger, pendingIntent)
+        }
+    }
+
+    suspend fun rescheduleAllPendingAlarms(context: Context, repository: ScreenshotRepository) {
+        val now = System.currentTimeMillis()
+        val scheduled = repository.getScheduledDeletionsList()
+        for (item in scheduled) {
+            if (item.deletionTime > 0L) {
+                if (item.deletionTime <= now) {
+                    repository.deleteScreenshotPhysically(context, item)
+                } else {
+                    scheduleDeletionAlarm(context, item.id, item.deletionTime)
+                }
+            }
+        }
+
+        val reminders = repository.getPendingRemindersList()
+        for (item in reminders) {
+            val at = item.reminderAtMillis ?: continue
+            if (at > now) {
+                scheduleReminderAlarm(context, item.id, at)
+            } else if (now - at < 24L * 60L * 60L * 1000L) {
+                scheduleReminderAlarm(context, item.id, now + 5_000L)
+            }
+        }
+    }
+}
+
+class ScreenshotTriggerJobService : JobService() {
+
+    private val jobScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+
+    override fun onStartJob(params: JobParameters?): Boolean {
+        val app = application as ScreenshotApplication
+        val triggeredUris: Array<Uri>? = params?.triggeredContentUris
+
+        jobScope.launch {
+            try {
+                val hintUri = triggeredUris?.lastOrNull()
+                val detected = ScreenshotDetector.detectAndRecordNewestScreenshot(
+                    context = applicationContext,
+                    repository = app.repository,
+                    userPreferences = app.userPreferences,
+                    hintUri = hintUri
+                )
+
+                if (detected != null && detected.shouldShowHud) {
+                    val settings = app.userPreferences.settings.value
+                    if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
+                        ScreenshotPopupSuppressorService.requestImmediateSweep()
+                    }
+                    val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                        Settings.canDrawOverlays(applicationContext)
+
+                    if (settings.overlayEnabled && canOverlay) {
+                        val hudIntent = Intent(applicationContext, ScreenshotMonitorService::class.java).apply {
+                            action = ScreenshotMonitorService.ACTION_SHOW_HUD
+                            putExtra(ScreenshotMonitorService.EXTRA_SCREENSHOT_ID, detected.entity.id)
+                        }
+                        runCatching { startService(hudIntent) }
+                    }
+                }
+            } finally {
+                val settings = app.userPreferences.settings.value
+                if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
+                    ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
+                }
+                jobFinished(params, false)
+            }
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters?): Boolean {
+        jobScope.cancel()
+        val app = application as ScreenshotApplication
+        val settings = app.userPreferences.settings.value
+        if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
+            ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
+        }
+        return false
+    }
+}
+
+class DeletionAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ZeroBatteryEngine.ACTION_EXECUTE_SCHEDULED_DELETE) return
+        val screenshotId = intent.getLongExtra(ZeroBatteryEngine.EXTRA_ALARM_SCREENSHOT_ID, -1L)
+        if (screenshotId <= 0L) return
+
+        val pendingResult = goAsync()
+        val app = context.applicationContext as ScreenshotApplication
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val screenshot = app.repository.getScreenshotById(screenshotId)
+                if (screenshot != null &&
+                    (screenshot.status == "PENDING" || screenshot.status == "TRASHED") &&
+                    screenshot.deletionTime > 0L
+                ) {
+                    app.repository.deleteScreenshotPhysically(context.applicationContext, screenshot)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
+
+class ReminderAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        val screenshotId = intent.getLongExtra(ZeroBatteryEngine.EXTRA_ALARM_SCREENSHOT_ID, -1L)
+        if (screenshotId <= 0L) return
+
+        val pendingResult = goAsync()
+        val app = context.applicationContext as ScreenshotApplication
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val screenshot = app.repository.getScreenshotById(screenshotId) ?: return@launch
+                val notifId = intent.getIntExtra(
+                    ZeroBatteryEngine.EXTRA_REMINDER_NOTIF_ID,
+                    6000 + screenshotId.toInt()
+                )
+
+                when (action) {
+                    ZeroBatteryEngine.ACTION_REMINDER_KEEP -> {
+                        ZeroBatteryEngine.cancelDeletionAlarm(context, screenshotId)
+                        app.repository.updateStatus(screenshotId, "KEPT", -1L)
+                        app.repository.updateReminder(screenshotId, null)
+                        NotificationManagerCompat.from(context).cancel(notifId)
+                    }
+                    ZeroBatteryEngine.ACTION_REMINDER_DELETE -> {
+                        ZeroBatteryEngine.cancelDeletionAlarm(context, screenshotId)
+                        app.repository.updateReminder(screenshotId, null)
+                        app.repository.deleteScreenshotPhysically(context.applicationContext, screenshot)
+                        NotificationManagerCompat.from(context).cancel(notifId)
+                    }
+                    ZeroBatteryEngine.ACTION_SCREENSHOT_REMINDER -> {
+                        if (screenshot.status == "DELETED") return@launch
+                        app.repository.updateReminder(screenshotId, null)
+
+                        val thumb = ThumbnailCache.loadBitmapFast(
+                            context = context.applicationContext,
+                            uriString = screenshot.uriString,
+                            filePath = screenshot.filePath,
+                            reqWidth = 720,
+                            reqHeight = 480
+                        )
+
+                        val openIntent = PendingIntent.getActivity(
+                            context,
+                            notifId,
+                            Intent(context, MainActivity::class.java).apply {
+                                putExtra(MainActivity.EXTRA_OPEN_SCREENSHOT_ID, screenshotId)
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            },
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                        )
+
+                        fun actionPi(act: String, offset: Int) = PendingIntent.getBroadcast(
+                            context,
+                            notifId * 10 + offset,
+                            Intent(context, ReminderAlarmReceiver::class.java).apply {
+                                this.action = act
+                                putExtra(ZeroBatteryEngine.EXTRA_ALARM_SCREENSHOT_ID, screenshotId)
+                                putExtra(ZeroBatteryEngine.EXTRA_REMINDER_NOTIF_ID, notifId)
+                            },
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                        )
+
+                        val subtitle = screenshot.note?.takeIf { it.isNotBlank() }
+                            ?: screenshot.sourceAppLabel?.let { "From $it · ${screenshot.fileName}" }
+                            ?: screenshot.fileName
+
+                        val builder = NotificationCompat.Builder(context, ScreenshotApplication.CHANNEL_REMINDER)
+                            .setSmallIcon(R.drawable.ic_hud_reminder)
+                            .setContentTitle("Screenshot Reminder")
+                            .setContentText(subtitle)
+                            .setPriority(NotificationCompat.PRIORITY_HIGH)
+                            .setAutoCancel(true)
+                            .setContentIntent(openIntent)
+                            .addAction(R.drawable.ic_hud_keep, "Keep", actionPi(ZeroBatteryEngine.ACTION_REMINDER_KEEP, 1))
+                            .addAction(R.drawable.ic_hud_delete, "Delete", actionPi(ZeroBatteryEngine.ACTION_REMINDER_DELETE, 2))
+
+                        if (thumb != null) {
+                            builder.setLargeIcon(thumb)
+                            builder.setStyle(
+                                NotificationCompat.BigPictureStyle()
+                                    .bigPicture(thumb)
+                                    .setSummaryText(subtitle)
+                            )
+                        }
+
+                        runCatching { NotificationManagerCompat.from(context).notify(notifId, builder.build()) }
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
+
+class BootCompletedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+
+        val pendingResult = goAsync()
+        val app = context.applicationContext as ScreenshotApplication
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val settings = app.userPreferences.settings.value
+                if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
+                    ZeroBatteryEngine.armZeroBatteryWatcher(context.applicationContext)
+                }
+                ZeroBatteryEngine.rescheduleAllPendingAlarms(context.applicationContext, app.repository)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}

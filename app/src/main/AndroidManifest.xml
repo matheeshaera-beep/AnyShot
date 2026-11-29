@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- 100% OFFLINE: Zero INTERNET permission -->
+
     <!-- Foreground service (used only in optional Turbo Instant mode) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -11,17 +13,28 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
-    <!-- Required on Android 11+ for silent background deletion without confirmation dialogs -->
+    <!-- Optional on Android 11+ for silent background deletion & trash staging without system prompts -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ProtectedPermissions" />
 
-    <!-- Required to show the instant floating screenshot action HUD -->
+    <!-- Required for instant floating HUD and Pin to Screen reference window -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Required on Android 13+ for heads-up fallback alerts -->
+    <!-- Required on Android 13+ for heads-up alerts and reminder notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Re-arm Zero-Battery JobScheduler & pending deletion alarms after device reboot -->
+    <!-- Re-arm Zero-Battery JobScheduler, pending deletions, and reminders after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Allow listing installed launcher apps for Per-App Rules picker without QUERY_ALL_PACKAGES -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
 
     <application
         android:name=".ScreenshotApplication"
@@ -33,20 +46,28 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MyApplication">
+        android:theme="@style/Theme.AnyShot">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication">
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.AnyShot">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- FileProvider for Share, Edit, and Clipboard image URI sharing -->
+        <!-- Lightweight Quick Crop, Markup, Smart PII Redact & Social Mockup Editor -->
+        <activity
+            android:name=".ui.editor.EditorActivity"
+            android:exported="false"
+            android:label="@string/editor_title"
+            android:theme="@style/Theme.AnyShot" />
+
+        <!-- FileProvider for EXIF-stripped share, PDF export, and private vault internal URIs -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -63,14 +84,14 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
-        <!-- Optional Turbo Instant Monitoring & Floating HUD Host Service -->
+        <!-- Transient HUD / Pinned Window host + optional Turbo Instant watcher -->
         <service
             android:name=".service.ScreenshotMonitorService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Package-filtered Accessibility Service to auto-dismiss default system screenshot popup -->
+        <!-- Multi-OEM Popup Suppressor + Zero-polling foreground app tracker -->
         <service
             android:name=".service.ScreenshotPopupSuppressorService"
             android:exported="false"
@@ -84,12 +105,29 @@
                 android:resource="@xml/screenshot_suppressor_config" />
         </service>
 
-        <!-- Zero-Battery AlarmManager Receiver for Scheduled Auto-Deletions -->
+        <!-- Quick Settings Tile for 1-tap Pause / Resume monitoring -->
+        <service
+            android:name=".service.AnyShotTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_hud_ocr"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Zero-Battery AlarmManager Receiver for Scheduled Auto-Deletions & Trash Purge -->
         <receiver
             android:name=".service.DeletionAlarmReceiver"
             android:exported="false" />
 
-        <!-- Re-arm watcher and pending alarms on boot -->
+        <!-- AlarmManager Receiver for Rich Screenshot Reminders -->
+        <receiver
+            android:name=".service.ReminderAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Re-arm watcher, deletion alarms, and reminders after device reboot -->
         <receiver
             android:name=".service.BootCompletedReceiver"
             android:exported="false">
@@ -97,6 +135,19 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
+        </receiver>
+
+        <!-- Home Screen Offline OCR Search Widget -->
+        <receiver
+            android:name=".widget.AnyShotSearchWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/anyshot_search_widget_info" />
         </receiver>
 
     </application>

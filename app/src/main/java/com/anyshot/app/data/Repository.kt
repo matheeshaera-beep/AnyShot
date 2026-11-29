@@ -1,0 +1,237 @@
+package com.anyshot.app.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+class ScreenshotRepository(
+    private val screenshotDao: ScreenshotDao,
+    private val collectionDao: CollectionDao,
+    private val appRuleDao: AppRuleDao
+) {
+    val allActiveScreenshots: Flow<List<ScreenshotEntity>> = screenshotDao.getAllActiveScreenshots()
+    val publicScreenshots: Flow<List<ScreenshotEntity>> = screenshotDao.getPublicScreenshots()
+    val privateVaultScreenshots: Flow<List<ScreenshotEntity>> = screenshotDao.getPrivateVaultScreenshots()
+    val pendingScreenshots: Flow<List<ScreenshotEntity>> = screenshotDao.getPendingScreenshots()
+    val keptScreenshots: Flow<List<ScreenshotEntity>> = screenshotDao.getKeptScreenshots()
+    val trashedScreenshots: Flow<List<ScreenshotEntity>> = screenshotDao.getTrashedScreenshots()
+    val scheduledDeletions: Flow<List<ScreenshotEntity>> = screenshotDao.getScheduledDeletions()
+    val deletedHistory: Flow<List<ScreenshotEntity>> = screenshotDao.getDeletedHistory()
+
+    val totalBytesSaved: Flow<Long> = screenshotDao.getTotalBytesSaved()
+    val totalDeletedCount: Flow<Int> = screenshotDao.getTotalDeletedCount()
+    val totalKeptCount: Flow<Int> = screenshotDao.getTotalKeptCount()
+    val activeTimerCount: Flow<Int> = screenshotDao.getActiveTimerCount()
+    val trashedCount: Flow<Int> = screenshotDao.getTrashedCount()
+
+    val collections: Flow<List<CollectionEntity>> = collectionDao.getAllCollections()
+    val appRules: Flow<List<AppRuleEntity>> = appRuleDao.getAllRules()
+
+    suspend fun ensureDefaultCollections() = withContext(Dispatchers.IO) {
+        if (collectionDao.count() == 0) {
+            AppDatabase.DEFAULT_COLLECTIONS.forEach { collectionDao.insert(it) }
+        }
+    }
+
+    suspend fun getAllCollectionsList(): List<CollectionEntity> = collectionDao.getAllCollectionsList()
+    suspend fun insertCollection(collection: CollectionEntity): Long = collectionDao.insert(collection)
+    suspend fun deleteCollection(id: Long) = collectionDao.deleteById(id)
+
+    suspend fun getAllAppRulesList(): List<AppRuleEntity> = appRuleDao.getAllRulesList()
+    suspend fun getAppRule(packageName: String): AppRuleEntity? = appRuleDao.getRuleForPackage(packageName)
+    suspend fun upsertAppRule(rule: AppRuleEntity) = appRuleDao.upsert(rule)
+    suspend fun deleteAppRule(packageName: String) = appRuleDao.deleteRule(packageName)
+
+    suspend fun insertScreenshot(screenshot: ScreenshotEntity): Long = screenshotDao.insert(screenshot)
+    suspend fun getScreenshotByUri(uri: String): ScreenshotEntity? = screenshotDao.getByUri(uri)
+    suspend fun getScreenshotById(id: Long): ScreenshotEntity? = screenshotDao.getById(id)
+    suspend fun getScheduledDeletionsList(): List<ScreenshotEntity> = screenshotDao.getScheduledDeletionsList()
+    suspend fun getPendingRemindersList(): List<ScreenshotEntity> = screenshotDao.getPendingRemindersList()
+    suspend fun getKeptScreenshotsList(): List<ScreenshotEntity> = screenshotDao.getKeptScreenshotsList()
+    suspend fun getTrashedScreenshotsList(): List<ScreenshotEntity> = screenshotDao.getTrashedScreenshotsList()
+
+    suspend fun updateStatus(id: Long, status: String, deletionTime: Long) {
+        screenshotDao.updateStatus(id, status, deletionTime)
+    }
+
+    suspend fun updateOcrText(id: Long, ocrText: String?) {
+        screenshotDao.updateOcrText(id, ocrText)
+    }
+
+    suspend fun updateNote(id: Long, note: String?) {
+        screenshotDao.updateNote(id, note)
+    }
+
+    suspend fun updateCollection(id: Long, collectionId: Long?) {
+        screenshotDao.updateCollection(id, collectionId)
+    }
+
+    suspend fun updateReminder(id: Long, reminderAtMillis: Long?) {
+        screenshotDao.updateReminder(id, reminderAtMillis)
+    }
+
+    suspend fun updateDHash(id: Long, dHash: Long?) {
+        screenshotDao.updateDHash(id, dHash)
+    }
+
+    suspend fun updateFileLocation(id: Long, filePath: String, uriString: String, fileSizeBytes: Long) {
+        screenshotDao.updateFileLocation(id, filePath, uriString, fileSizeBytes)
+    }
+
+    suspend fun keepAllPending() {
+        screenshotDao.keepAllPending()
+    }
+
+    suspend fun markDeleted(id: Long) {
+        screenshotDao.markDeleted(id)
+    }
+
+    suspend fun clearHistory() {
+        screenshotDao.clearAll()
+    }
+
+    /**
+     * Full-text Room FTS4 search across OCR text, notes, and source app names,
+     * merged cleanly with collection name and filename matches.
+     */
+    suspend fun searchScreenshots(
+        rawQuery: String,
+        includePrivate: Boolean = false
+    ): List<ScreenshotEntity> = withContext(Dispatchers.IO) {
+        val cleaned = rawQuery.trim()
+        if (cleaned.isBlank()) return@withContext emptyList()
+
+        val ftsTokens = cleaned
+            .split(Regex("\\s+"))
+            .map { it.replace(Regex("[^\\p{L}\\p{N}_]"), "") }
+            .filter { it.isNotBlank() }
+
+        val ftsResults = if (ftsTokens.isNotEmpty()) {
+            val ftsQuery = ftsTokens.joinToString(" ") { "$it*" }
+            runCatching { screenshotDao.searchByFts(ftsQuery, includePrivate) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val likeResults = runCatching {
+            screenshotDao.searchByMetadataLike("%$cleaned%", includePrivate)
+        }.getOrDefault(emptyList())
+
+        val combined = LinkedHashMap<Long, ScreenshotEntity>()
+        ftsResults.forEach { combined[it.id] = it }
+        likeResults.forEach { combined.putIfAbsent(it.id, it) }
+        combined.values.toList()
+    }
+
+    suspend fun moveToTrash(
+        context: Context,
+        screenshot: ScreenshotEntity,
+        retentionDays: Int
+    ): DeletionOutcome = withContext(Dispatchers.IO) {
+        if (retentionDays <= 0) {
+            return@withContext deleteScreenshotsPermanently(context, listOf(screenshot))
+        }
+        val now = System.currentTimeMillis()
+        val purgeAt = now + retentionDays.toLong() * 24L * 60L * 60L * 1000L
+        val (outcome, updatedPath) = DeletionStrategy.stageToSoftTrash(context, screenshot)
+        if (outcome is DeletionOutcome.Completed) {
+            screenshotDao.moveToTrash(
+                id = screenshot.id,
+                purgeTime = purgeAt,
+                trashedAt = now,
+                updatedFilePath = updatedPath ?: screenshot.filePath
+            )
+            ThumbnailCache.evict(screenshot.uriString)
+        }
+        outcome
+    }
+
+    suspend fun markTrashedAfterConfirmation(
+        screenshotIds: List<Long>,
+        retentionDays: Int
+    ) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val purgeAt = now + retentionDays.coerceAtLeast(1).toLong() * 24L * 60L * 60L * 1000L
+        screenshotIds.forEach { id ->
+            val entity = screenshotDao.getById(id) ?: return@forEach
+            screenshotDao.moveToTrash(id, purgeAt, now, entity.filePath)
+        }
+    }
+
+    suspend fun restoreFromTrash(
+        context: Context,
+        screenshot: ScreenshotEntity,
+        targetStatus: String = "KEPT",
+        deletionTime: Long = -1L
+    ): DeletionOutcome = withContext(Dispatchers.IO) {
+        val (outcome, restoredUri, restoredPath) = DeletionStrategy.restoreFromSoftTrash(context, screenshot)
+        if (outcome is DeletionOutcome.Completed) {
+            screenshotDao.restoreFromTrash(
+                id = screenshot.id,
+                targetStatus = targetStatus,
+                deletionTime = deletionTime,
+                uriString = restoredUri,
+                filePath = restoredPath
+            )
+        }
+        outcome
+    }
+
+    suspend fun markRestoredAfterConfirmation(screenshotIds: List<Long>) = withContext(Dispatchers.IO) {
+        screenshotIds.forEach { id ->
+            val entity = screenshotDao.getById(id) ?: return@forEach
+            screenshotDao.restoreFromTrash(id, "KEPT", -1L, entity.uriString, entity.filePath)
+        }
+    }
+
+    suspend fun deleteScreenshotsPermanently(
+        context: Context,
+        screenshots: List<ScreenshotEntity>
+    ): DeletionOutcome = withContext(Dispatchers.IO) {
+        val outcome = DeletionStrategy.deletePermanently(context, screenshots)
+        if (outcome is DeletionOutcome.Completed) {
+            screenshots.forEach { shot ->
+                ThumbnailCache.evict(shot.uriString)
+                screenshotDao.markDeleted(shot.id)
+            }
+        }
+        outcome
+    }
+
+    suspend fun deleteScreenshotPhysically(context: Context, screenshot: ScreenshotEntity): Boolean =
+        withContext(Dispatchers.IO) {
+            val outcome = DeletionStrategy.deletePermanently(context, listOf(screenshot))
+            ThumbnailCache.evict(screenshot.uriString)
+            screenshotDao.markDeleted(screenshot.id)
+            outcome is DeletionOutcome.Completed
+        }
+
+    suspend fun moveToPrivateVault(context: Context, screenshot: ScreenshotEntity): Boolean =
+        withContext(Dispatchers.IO) {
+            val moved = BackupSyncManager.moveToPrivateVault(context, screenshot) ?: return@withContext false
+            screenshotDao.updatePrivateVaultState(
+                id = screenshot.id,
+                isPrivate = true,
+                filePath = moved.second,
+                uriString = moved.first,
+                status = "KEPT"
+            )
+            ThumbnailCache.evict(screenshot.uriString)
+            true
+        }
+
+    suspend fun removeFromPrivateVault(context: Context, screenshot: ScreenshotEntity): Boolean =
+        withContext(Dispatchers.IO) {
+            val restored = BackupSyncManager.removeFromPrivateVault(context, screenshot) ?: return@withContext false
+            screenshotDao.updatePrivateVaultState(
+                id = screenshot.id,
+                isPrivate = false,
+                filePath = restored.second,
+                uriString = restored.first,
+                status = "KEPT"
+            )
+            ThumbnailCache.evict(screenshot.uriString)
+            true
+        }
+}

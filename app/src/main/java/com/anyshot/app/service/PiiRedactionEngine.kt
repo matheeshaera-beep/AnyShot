@@ -1,0 +1,199 @@
+package com.anyshot.app.service
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import kotlin.math.max
+import kotlin.math.min
+
+enum class PiiKind(val label: String) {
+    EMAIL("Email"),
+    PHONE("Phone"),
+    PAYMENT_CARD("Card Number"),
+    OTP_CODE("OTP Code"),
+    HANDLE("@Handle")
+}
+
+data class PiiMatch(
+    val kind: PiiKind,
+    val value: String,
+    val startIndex: Int,
+    val endIndex: Int
+)
+
+data class SensitiveRegion(
+    val id: Int,
+    val kind: PiiKind,
+    val matchedText: String,
+    val bounds: Rect,
+    val enabled: Boolean = true
+)
+
+enum class RedactionStyle {
+    PIXELATE,
+    BLACKOUT
+}
+
+/**
+ * Pure Kotlin offline PII detection & permanent bitmap pixelation/blackout redactor.
+ * Detects emails, phone numbers, 13–19 digit payment cards, OTP codes, and @handles.
+ */
+object PiiRedactionEngine {
+
+    private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
+    private val CARD_REGEX = Regex("""(?<!\d)(?:\d[ \-]?){13,19}(?!\d)""")
+    private val PHONE_REGEX = Regex("""(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\(?\d{2,4}\)?[\s.\-]?)\d{3,4}[\s.\-]?\d{3,4}(?!\d)""")
+    private val CONTEXTUAL_OTP_REGEX = Regex(
+        """(?i)(?:otp|code|pin|verification|passcode|token|2fa|security)[\s:\-#is]*(\d{4,8})\b"""
+    )
+    private val STANDALONE_OTP_REGEX = Regex("""(?<!\d)\d{6}(?!\d)""")
+    private val HANDLE_REGEX = Regex("""(?<![A-Za-z0-9._%+\-])@[A-Za-z0-9_]{2,30}\b""")
+
+    fun detectPiiMatches(text: String): List<PiiMatch> {
+        if (text.isBlank()) return emptyList()
+        val matches = mutableListOf<PiiMatch>()
+        val occupiedRanges = mutableListOf<IntRange>()
+
+        fun overlaps(range: IntRange): Boolean =
+            occupiedRanges.any { existing -> range.first <= existing.last && existing.first <= range.last }
+
+        fun addMatch(kind: PiiKind, value: String, range: IntRange) {
+            if (!overlaps(range)) {
+                occupiedRanges.add(range)
+                matches.add(PiiMatch(kind, value, range.first, range.last + 1))
+            }
+        }
+
+        // 1. Emails first (so @domain doesn't double-match as @handle)
+        EMAIL_REGEX.findAll(text).forEach { m ->
+            addMatch(PiiKind.EMAIL, m.value, m.range)
+        }
+
+        // 2. Payment cards (13-19 digits, ignoring formatting spaces/hyphens)
+        CARD_REGEX.findAll(text).forEach { m ->
+            val digitsOnly = m.value.filter { it.isDigit() }
+            if (digitsOnly.length in 13..19) {
+                addMatch(PiiKind.PAYMENT_CARD, m.value.trim(), m.range)
+            }
+        }
+
+        // 3. Phone numbers (7-15 digits, excluding pure 4-digit years or card numbers already claimed)
+        PHONE_REGEX.findAll(text).forEach { m ->
+            val digits = m.value.filter { it.isDigit() }
+            val hasPhoneFormatting = m.value.contains('+') || m.value.contains('-') ||
+                m.value.contains('(') || m.value.contains(' ')
+            if (digits.length in 10..15 || (hasPhoneFormatting && digits.length in 7..15)) {
+                addMatch(PiiKind.PHONE, m.value.trim(), m.range)
+            }
+        }
+
+        // 4. Contextual OTP codes (4-8 digits preceded by OTP/code/verification keyword)
+        CONTEXTUAL_OTP_REGEX.findAll(text).forEach { m ->
+            val group = m.groups[1] ?: return@forEach
+            addMatch(PiiKind.OTP_CODE, group.value, group.range)
+        }
+
+        // 5. Standalone 6-digit OTPs
+        STANDALONE_OTP_REGEX.findAll(text).forEach { m ->
+            addMatch(PiiKind.OTP_CODE, m.value, m.range)
+        }
+
+        // 6. @handles
+        HANDLE_REGEX.findAll(text).forEach { m ->
+            addMatch(PiiKind.HANDLE, m.value, m.range)
+        }
+
+        return matches.sortedBy { it.startIndex }
+    }
+
+    /**
+     * Maps OCR text bounding boxes that contain sensitive PII tokens into padded redaction regions.
+     */
+    fun findSensitiveRegions(
+        textBoxes: List<OcrTextBox>,
+        imageWidth: Int,
+        imageHeight: Int
+    ): List<SensitiveRegion> {
+        val regions = mutableListOf<SensitiveRegion>()
+        var nextId = 1
+        val pad = max(4, (min(imageWidth, imageHeight) * 0.006f).toInt())
+
+        for (box in textBoxes) {
+            val found = detectPiiMatches(box.text)
+            if (found.isEmpty()) continue
+            val expanded = Rect(
+                (box.boundingBox.left - pad).coerceAtLeast(0),
+                (box.boundingBox.top - pad).coerceAtLeast(0),
+                (box.boundingBox.right + pad).coerceAtMost(imageWidth),
+                (box.boundingBox.bottom + pad).coerceAtMost(imageHeight)
+            )
+            if (expanded.width() < 4 || expanded.height() < 4) continue
+
+            // Avoid duplicating identical or heavily overlapping boxes from line + element overlap
+            val alreadyCovered = regions.any { existing ->
+                Rect.intersects(existing.bounds, expanded) &&
+                    existing.bounds.contains(expanded)
+            }
+            if (!alreadyCovered) {
+                regions.add(
+                    SensitiveRegion(
+                        id = nextId++,
+                        kind = found.first().kind,
+                        matchedText = found.first().value,
+                        bounds = expanded,
+                        enabled = true
+                    )
+                )
+            }
+        }
+        return regions
+    }
+
+    /**
+     * Applies permanent pixelation (mosaic) or blackout boxes to a mutable copy of [source].
+     */
+    fun applyPermanentRedaction(
+        source: Bitmap,
+        regions: List<Rect>,
+        style: RedactionStyle = RedactionStyle.PIXELATE
+    ): Bitmap {
+        val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            this.style = Paint.Style.FILL
+        }
+        val nearestPaint = Paint().apply {
+            isFilterBitmap = false
+            isAntiAlias = false
+        }
+
+        for (rawRect in regions) {
+            val rect = Rect(
+                rawRect.left.coerceIn(0, out.width),
+                rawRect.top.coerceIn(0, out.height),
+                rawRect.right.coerceIn(0, out.width),
+                rawRect.bottom.coerceIn(0, out.height)
+            )
+            if (rect.width() <= 1 || rect.height() <= 1) continue
+
+            if (style == RedactionStyle.BLACKOUT) {
+                canvas.drawRect(rect, blackPaint)
+            } else {
+                val crop = runCatching {
+                    Bitmap.createBitmap(out, rect.left, rect.top, rect.width(), rect.height())
+                }.getOrNull() ?: continue
+                val blockSize = max(10, min(rect.width(), rect.height()) / 4)
+                val smallW = (rect.width() / blockSize).coerceAtLeast(2)
+                val smallH = (rect.height() / blockSize).coerceAtLeast(2)
+                val down = Bitmap.createScaledBitmap(crop, smallW, smallH, false)
+                canvas.drawBitmap(down, null, rect, nearestPaint)
+                if (!down.isRecycled) down.recycle()
+                if (!crop.isRecycled) crop.recycle()
+            }
+        }
+        return out
+    }
+}

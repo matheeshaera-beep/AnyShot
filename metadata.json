@@ -1,6 +1,6 @@
 {
-  "name": "Screenshot Manager",
-  "description": "Monitor and automatically schedule deletions of screenshots to keep your gallery clean.",
+  "name": "AnyShot",
+  "description": "Offline-first Android screenshot vault with instant floating HUD, ML Kit OCR & QR search, smart PII redaction, collections, per-app rules, and zero-battery auto-delete.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -2,7 +2,7 @@ package com.anyshot.app.ui.screens
 
 import android.content.Intent
 import android.content.pm.PackageManager
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,16 +20,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,11 +63,14 @@ import com.anyshot.app.data.AppRuleActionMode
 import com.anyshot.app.data.AppRuleEntity
 import com.anyshot.app.data.AppSettings
 import com.anyshot.app.data.CollectionEntity
-import com.anyshot.app.ui.components.NativeSectionCard
+import com.anyshot.app.ui.components.ExpressiveGroupedCard
+import com.anyshot.app.ui.components.ExpressiveIconBadge
+import com.anyshot.app.ui.components.ExpressiveMorphChip
+import com.anyshot.app.ui.components.ExpressiveScallopBadge
+import com.anyshot.app.ui.components.GroupedCardPosition
 import com.anyshot.app.ui.components.NativeSectionLabel
 import com.anyshot.app.ui.components.ZenithExpressiveSwitch
 import com.anyshot.app.ui.components.formatTimerPresetLabel
-import com.anyshot.app.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -71,11 +83,7 @@ private data class InstalledAppOption(
 )
 
 /**
- * Tab 2: Dedicated Automation & Privacy Rules screen.
- * Clean 3-section hierarchy:
- * 1. Timers & Burn Defaults
- * 2. Per-App Rules (Custom Timer, Always Keep, Suppress HUD, Auto-Assign Collection)
- * 3. Smart Privacy & Hygiene
+ * Tab 2: Zenith Material 3 Expressive Automation & Privacy Rules screen.
  */
 @Composable
 fun RulesScreen(
@@ -96,7 +104,6 @@ fun RulesScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val semantic = AppTheme.semantic
     val collectionsById = remember(collections) { collections.associateBy { it.id } }
 
     var showAddRuleDialog by remember { mutableStateOf(false) }
@@ -124,160 +131,238 @@ fun RulesScreen(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(top = 8.dp, bottom = 118.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "rules_title", contentType = "header") {
-            Text(
-                text = "Rules",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-
-        // 1. Timers & Burn Defaults
-        item(key = "rules_timers", contentType = "section") {
-            NativeSectionLabel("Timers & Burn Defaults")
-            NativeSectionCard {
-                Text("Default auto-delete timer", style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TimerPresets.forEach { mins ->
-                        FilterChip(
-                            selected = settings.defaultAutoDeleteMinutes == mins,
-                            onClick = { onSetDefaultTimerMinutes(mins) },
-                            label = { Text(formatTimerPresetLabel(mins)) },
-                            modifier = Modifier.testTag("rule_timer_$mins")
-                        )
-                    }
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
-                Text("Soft-delete Trash retention", style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TrashRetentionPresets.forEach { (days, label) ->
-                        FilterChip(
-                            selected = settings.trashRetentionDays == days,
-                            onClick = { onSetTrashRetentionDays(days) },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag("rule_trash_$days")
-                        )
-                    }
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
-                RuleToggleRow(
-                    title = "Copy & Burn",
-                    subtitle = "Automatically trash screenshot right after copying OCR text or OTP.",
-                    checked = settings.copyAndBurnEnabled,
-                    hapticsEnabled = settings.hapticsEnabled,
-                    testTag = "toggle_copy_and_burn",
-                    onCheckedChange = onSetCopyAndBurn
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = semantic.border)
-
-                RuleToggleRow(
-                    title = "Share & Burn by default",
-                    subtitle = "Auto-delete screenshots after sharing from the floating HUD.",
-                    checked = settings.shareAndBurnDefault,
-                    hapticsEnabled = settings.hapticsEnabled,
-                    testTag = "toggle_share_and_burn",
-                    onCheckedChange = onSetShareAndBurnDefault
-                )
-            }
-        }
-
-        // 2. Per-App Rules
-        item(key = "rules_per_app", contentType = "section") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                NativeSectionLabel("Per-App Rules")
-                TextButton(
-                    onClick = { showAddRuleDialog = true },
-                    modifier = Modifier.testTag("add_app_rule_btn")
+                Column {
+                    Text(
+                        text = "Rules",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Mindful automation for every capture",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                ExpressiveScallopBadge(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(46.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add Rule")
+                    Icon(
+                        Icons.Rounded.AutoFixHigh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
+        }
 
-            NativeSectionCard {
-                if (!isSuppressorEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = semantic.amberBg,
+        // 1. Timers & Burn Defaults (Connected Grouped Cards)
+        item(key = "rules_timers", contentType = "section") {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                NativeSectionLabel("Timers & Burn Defaults")
+
+                ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ExpressiveIconBadge(
+                            icon = Icons.Rounded.Timer,
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            size = 36.dp,
+                            iconSize = 18.dp
+                        )
+                        Text("Default auto-delete timer", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = onOpenAccessibilitySettings)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TimerPresets.forEach { mins ->
+                            ExpressiveMorphChip(
+                                label = formatTimerPresetLabel(mins),
+                                selected = settings.defaultAutoDeleteMinutes == mins,
+                                selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                selectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                hapticsEnabled = settings.hapticsEnabled,
+                                onClick = { onSetDefaultTimerMinutes(mins) },
+                                modifier = Modifier.testTag("rule_timer_$mins")
+                            )
+                        }
+                    }
+                }
+
+                ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ExpressiveIconBadge(
+                            icon = Icons.Rounded.DeleteSweep,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            size = 36.dp,
+                            iconSize = 18.dp
+                        )
+                        Text("Soft-delete Trash retention", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TrashRetentionPresets.forEach { (days, label) ->
+                            ExpressiveMorphChip(
+                                label = label,
+                                selected = settings.trashRetentionDays == days,
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                hapticsEnabled = settings.hapticsEnabled,
+                                onClick = { onSetTrashRetentionDays(days) },
+                                modifier = Modifier.testTag("rule_trash_$days")
+                            )
+                        }
+                    }
+                }
+
+                ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                    RuleToggleRow(
+                        icon = Icons.Rounded.LocalFireDepartment,
+                        iconBg = MaterialTheme.colorScheme.errorContainer,
+                        iconTint = MaterialTheme.colorScheme.onErrorContainer,
+                        title = "Copy & Burn",
+                        subtitle = "Trash screenshot right after copying OCR text or OTP.",
+                        checked = settings.copyAndBurnEnabled,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        testTag = "toggle_copy_and_burn",
+                        onCheckedChange = onSetCopyAndBurn
+                    )
+                }
+
+                ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+                    RuleToggleRow(
+                        icon = Icons.Rounded.Share,
+                        iconBg = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        title = "Share & Burn by default",
+                        subtitle = "Auto-delete screenshots after sharing from the floating HUD.",
+                        checked = settings.shareAndBurnDefault,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        testTag = "toggle_share_and_burn",
+                        onCheckedChange = onSetShareAndBurnDefault
+                    )
+                }
+            }
+        }
+
+        // 2. Per-App Rules
+        item(key = "rules_per_app", contentType = "section") {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    NativeSectionLabel("Per-App Rules")
+                    TextButton(
+                        onClick = { showAddRuleDialog = true },
+                        modifier = Modifier.testTag("add_app_rule_btn")
+                    ) {
+                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Add Rule")
+                    }
+                }
+
+                if (!isSuppressorEnabled) {
+                    ExpressiveGroupedCard(
+                        position = if (appRules.isEmpty()) GroupedCardPosition.TOP else GroupedCardPosition.TOP,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenAccessibilitySettings),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = "Enable Accessibility service to auto-detect source apps on capture.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = semantic.amber,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text("Enable", style = MaterialTheme.typography.labelLarge, color = semantic.amber)
+                            Text(
+                                "Enable",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(start = 10.dp)
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 if (appRules.isEmpty()) {
-                    Text(
-                        text = "No per-app rules yet. Add rules for banking apps (Always Keep), games (Suppress HUD), or browsers (15m auto-delete).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    ExpressiveGroupedCard(
+                        position = if (isSuppressorEnabled) GroupedCardPosition.SINGLE else GroupedCardPosition.BOTTOM
+                    ) {
+                        Text(
+                            text = "No per-app rules yet. Add rules for banking apps (Always Keep), games (Suppress HUD), or browsers (15m auto-delete).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        appRules.forEach { rule ->
-                            val summary = buildString {
-                                when (rule.actionMode) {
-                                    AppRuleActionMode.ALWAYS_KEEP -> append("Always Keep")
-                                    AppRuleActionMode.SUPPRESS_HUD -> append("Suppress HUD")
-                                    AppRuleActionMode.CUSTOM_TIMER -> {
-                                        val mins = (rule.customTimerMillis / 60_000L).coerceAtLeast(1L)
-                                        append("Auto-delete in ${formatTimerPresetLabel(mins)}")
-                                    }
-                                    else -> append("Default timer")
+                    appRules.forEachIndexed { idx, rule ->
+                        val pos = when {
+                            appRules.size == 1 && isSuppressorEnabled -> GroupedCardPosition.SINGLE
+                            idx == 0 && isSuppressorEnabled -> GroupedCardPosition.TOP
+                            idx == appRules.lastIndex -> GroupedCardPosition.BOTTOM
+                            else -> GroupedCardPosition.MIDDLE
+                        }
+                        val summary = buildString {
+                            when (rule.actionMode) {
+                                AppRuleActionMode.ALWAYS_KEEP -> append("Always Keep")
+                                AppRuleActionMode.SUPPRESS_HUD -> append("Suppress HUD")
+                                AppRuleActionMode.CUSTOM_TIMER -> {
+                                    val mins = (rule.customTimerMillis / 60_000L).coerceAtLeast(1L)
+                                    append("Auto-delete in ${formatTimerPresetLabel(mins)}")
                                 }
-                                if (rule.suppressHud && rule.actionMode != AppRuleActionMode.SUPPRESS_HUD) {
-                                    append(" · Hide HUD")
-                                }
-                                rule.collectionId?.let { cid ->
-                                    collectionsById[cid]?.let { append(" · ${it.name}") }
-                                }
+                                else -> append("Default timer")
                             }
+                            if (rule.suppressHud && rule.actionMode != AppRuleActionMode.SUPPRESS_HUD) {
+                                append(" · Hide HUD")
+                            }
+                            rule.collectionId?.let { cid ->
+                                collectionsById[cid]?.let { append(" · ${it.name}") }
+                            }
+                        }
 
+                        ExpressiveGroupedCard(position = pos) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.Apps,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                                ExpressiveIconBadge(
+                                    icon = Icons.Rounded.Apps,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
-                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(rule.appLabel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -286,7 +371,7 @@ fun RulesScreen(
                                     onClick = { onDeleteAppRule(rule.packageName) },
                                     modifier = Modifier.testTag("delete_rule_${rule.packageName}")
                                 ) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete rule", tint = semantic.crimson)
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete rule", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -297,38 +382,50 @@ fun RulesScreen(
 
         // 3. Smart Privacy & Hygiene
         item(key = "rules_privacy", contentType = "section") {
-            NativeSectionLabel("Smart Privacy & Hygiene")
-            NativeSectionCard {
-                RuleToggleRow(
-                    title = "Strip EXIF metadata before share",
-                    subtitle = "Removes GPS, device model, and timestamps from shared copies.",
-                    checked = settings.stripExifOnShare,
-                    hapticsEnabled = settings.hapticsEnabled,
-                    testTag = "toggle_strip_exif",
-                    onCheckedChange = onSetStripExif
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                NativeSectionLabel("Smart Privacy & Hygiene")
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = semantic.border)
+                ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+                    RuleToggleRow(
+                        icon = Icons.Rounded.PhotoCamera,
+                        iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        title = "Strip EXIF metadata before share",
+                        subtitle = "Removes GPS, device model, and timestamps from shared copies.",
+                        checked = settings.stripExifOnShare,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        testTag = "toggle_strip_exif",
+                        onCheckedChange = onSetStripExif
+                    )
+                }
 
-                RuleToggleRow(
-                    title = "Auto-detect PII before share",
-                    subtitle = "Scans for emails, phone numbers, card digits, and OTPs and opens Smart Redact when found.",
-                    checked = settings.autoDetectPiiBeforeShare,
-                    hapticsEnabled = settings.hapticsEnabled,
-                    testTag = "toggle_auto_pii",
-                    onCheckedChange = onSetAutoDetectPii
-                )
+                ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                    RuleToggleRow(
+                        icon = Icons.Rounded.BlurOn,
+                        iconBg = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        title = "Auto-detect PII before share",
+                        subtitle = "Scans for emails, phone numbers, card digits, and OTPs and opens Smart Redact when found.",
+                        checked = settings.autoDetectPiiBeforeShare,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        testTag = "toggle_auto_pii",
+                        onCheckedChange = onSetAutoDetectPii
+                    )
+                }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = semantic.border)
-
-                RuleToggleRow(
-                    title = "Duplicate burst detection",
-                    subtitle = "Computes offline perceptual hashes (dHash) to spot near-identical burst captures.",
-                    checked = settings.duplicateBurstDetection,
-                    hapticsEnabled = settings.hapticsEnabled,
-                    testTag = "toggle_duplicate_burst",
-                    onCheckedChange = onSetDuplicateBurst
-                )
+                ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+                    RuleToggleRow(
+                        icon = Icons.Rounded.ContentCopy,
+                        iconBg = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        title = "Duplicate burst detection",
+                        subtitle = "Computes offline perceptual hashes (dHash) to spot near-identical burst captures.",
+                        checked = settings.duplicateBurstDetection,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        testTag = "toggle_duplicate_burst",
+                        onCheckedChange = onSetDuplicateBurst
+                    )
+                }
             }
         }
     }
@@ -337,6 +434,7 @@ fun RulesScreen(
         AddAppRuleDialog(
             apps = installedApps,
             collections = collections,
+            hapticsEnabled = settings.hapticsEnabled,
             onDismiss = { showAddRuleDialog = false },
             onSave = { rule ->
                 onSaveAppRule(rule)
@@ -348,6 +446,9 @@ fun RulesScreen(
 
 @Composable
 private fun RuleToggleRow(
+    icon: ImageVector,
+    iconBg: Color,
+    iconTint: Color,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -360,6 +461,11 @@ private fun RuleToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        ExpressiveIconBadge(
+            icon = icon,
+            containerColor = iconBg,
+            contentColor = iconTint
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -377,6 +483,7 @@ private fun RuleToggleRow(
 private fun AddAppRuleDialog(
     apps: List<InstalledAppOption>,
     collections: List<CollectionEntity>,
+    hapticsEnabled: Boolean,
     onDismiss: () -> Unit,
     onSave: (AppRuleEntity) -> Unit
 ) {
@@ -415,8 +522,8 @@ private fun AddAppRuleDialog(
                     ) {
                         items(filteredApps, key = { it.packageName }) { app ->
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = { selectedApp = app }
                             ) {
@@ -437,10 +544,11 @@ private fun AddAppRuleDialog(
                             AppRuleActionMode.CUSTOM_TIMER to "Custom Auto-Delete Timer",
                             AppRuleActionMode.SUPPRESS_HUD to "Suppress HUD / Pause"
                         ).forEach { (mode, label) ->
-                            FilterChip(
+                            ExpressiveMorphChip(
+                                label = label,
                                 selected = actionMode == mode,
-                                onClick = { actionMode = mode },
-                                label = { Text(label) }
+                                hapticsEnabled = hapticsEnabled,
+                                onClick = { actionMode = mode }
                             )
                         }
                     }
@@ -451,10 +559,11 @@ private fun AddAppRuleDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(1L, 5L, 15L, 60L, 1440L).forEach { mins ->
-                                FilterChip(
+                                ExpressiveMorphChip(
+                                    label = formatTimerPresetLabel(mins),
                                     selected = customMinutes == mins,
-                                    onClick = { customMinutes = mins },
-                                    label = { Text(formatTimerPresetLabel(mins)) }
+                                    hapticsEnabled = hapticsEnabled,
+                                    onClick = { customMinutes = mins }
                                 )
                             }
                         }
@@ -466,16 +575,18 @@ private fun AddAppRuleDialog(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            FilterChip(
+                            ExpressiveMorphChip(
+                                label = "None",
                                 selected = selectedCollectionId == null,
-                                onClick = { selectedCollectionId = null },
-                                label = { Text("None") }
+                                hapticsEnabled = hapticsEnabled,
+                                onClick = { selectedCollectionId = null }
                             )
                             collections.forEach { col ->
-                                FilterChip(
+                                ExpressiveMorphChip(
+                                    label = col.name,
                                     selected = selectedCollectionId == col.id,
-                                    onClick = { selectedCollectionId = col.id },
-                                    label = { Text(col.name) }
+                                    hapticsEnabled = hapticsEnabled,
+                                    onClick = { selectedCollectionId = col.id }
                                 )
                             }
                         }
@@ -486,6 +597,7 @@ private fun AddAppRuleDialog(
         confirmButton = {
             if (selectedApp != null) {
                 Button(
+                    shape = CircleShape,
                     onClick = {
                         val app = selectedApp!!
                         onSave(

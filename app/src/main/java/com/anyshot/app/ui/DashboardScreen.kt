@@ -15,6 +15,14 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anyshot.app.ui.components.AdaptiveNavRail
 import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
+import com.anyshot.app.ui.components.ZenithSprings
 import com.anyshot.app.ui.screens.ControlCenterScreen
 import com.anyshot.app.ui.screens.PermissionHealthStatus
 import com.anyshot.app.ui.screens.RulesScreen
@@ -286,81 +295,100 @@ fun DashboardScreen(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (selectedTab) {
-                        AppTab.VAULT -> VaultScreen(
-                            uiState = uiState,
-                            searchQuery = searchQuery,
-                            searchResults = searchResults,
-                            focusSearchTrigger = focusSearchTrigger,
-                            openNewCollectionTrigger = openNewCollectionTrigger,
-                            isPrivateUnlocked = isPrivateUnlocked,
-                            onRequestBiometricUnlock = { onUnlocked -> authenticatePrivateVault(onUnlocked) },
-                            onSearchQueryChange = viewModel::updateSearchQuery,
-                            onOpenDetail = { activeDetailId = it.id },
-                            onKeepMultiple = viewModel::keepMultiple,
-                            onAssignCollectionMultiple = viewModel::assignCollection,
-                            onCreateCollection = { name -> viewModel.createCollection(name) },
-                            onExportMergedPdf = viewModel::exportMergedPdfAndShare,
-                            onShareMultiple = { viewModel.shareScreenshots(it, burnAfterShare = false) },
-                            onTrashMultiple = viewModel::trashMultiple,
-                            onRestoreFromTrash = viewModel::restoreFromTrash,
-                            onEmptyTrash = viewModel::emptyTrash,
-                            onCleanDuplicates = viewModel::cleanDuplicateBursts,
-                            onRequestOverlayPermission = { selectedTab = AppTab.SETTINGS },
-                            hasRequiredPermissions = permissions.hasMediaAccess && permissions.hasOverlayAccess
-                        )
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val forward = targetState.ordinal > initialState.ordinal
+                            val dir = if (forward) 1 else -1
+                            (slideInHorizontally(animationSpec = ZenithSprings.ExpressiveIntOffset) { dir * (it / 8) } +
+                                fadeIn(animationSpec = tween(210)) +
+                                scaleIn(initialScale = 0.97f, animationSpec = ZenithSprings.ExpressiveDefaultSpatial)) togetherWith
+                                (slideOutHorizontally(animationSpec = ZenithSprings.ExpressiveIntOffset) { -dir * (it / 10) } +
+                                    fadeOut(animationSpec = tween(150)))
+                        },
+                        label = "main_tab_motion"
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.VAULT -> VaultScreen(
+                                uiState = uiState,
+                                searchQuery = searchQuery,
+                                searchResults = searchResults,
+                                focusSearchTrigger = focusSearchTrigger,
+                                openNewCollectionTrigger = openNewCollectionTrigger,
+                                isPrivateUnlocked = isPrivateUnlocked,
+                                onRequestBiometricUnlock = { onUnlocked -> authenticatePrivateVault(onUnlocked) },
+                                onSearchQueryChange = viewModel::updateSearchQuery,
+                                onToggleMonitoringArmed = viewModel::setMonitoringArmed,
+                                onPreviewHud = viewModel::previewFloatingHud,
+                                onOpenDetail = { activeDetailId = it.id },
+                                onKeepSingle = viewModel::keepScreenshot,
+                                onShareSingle = { viewModel.shareScreenshots(listOf(it), burnAfterShare = false) },
+                                onTrashSingle = viewModel::trashScreenshot,
+                                onKeepMultiple = viewModel::keepMultiple,
+                                onAssignCollectionMultiple = viewModel::assignCollection,
+                                onCreateCollection = { name -> viewModel.createCollection(name) },
+                                onExportMergedPdf = viewModel::exportMergedPdfAndShare,
+                                onShareMultiple = { viewModel.shareScreenshots(it, burnAfterShare = false) },
+                                onTrashMultiple = viewModel::trashMultiple,
+                                onRestoreFromTrash = viewModel::restoreFromTrash,
+                                onEmptyTrash = viewModel::emptyTrash,
+                                onCleanDuplicates = viewModel::cleanDuplicateBursts,
+                                onRequestOverlayPermission = { selectedTab = AppTab.SETTINGS },
+                                hasRequiredPermissions = permissions.hasMediaAccess && permissions.hasOverlayAccess
+                            )
 
-                        AppTab.RULES -> RulesScreen(
-                            settings = uiState.settings,
-                            isSuppressorEnabled = uiState.isSuppressorEnabled,
-                            appRules = uiState.appRules,
-                            collections = uiState.collections,
-                            onSetDefaultTimerMinutes = viewModel::setDefaultTimerMinutes,
-                            onSetTrashRetentionDays = viewModel::setTrashRetentionDays,
-                            onSetCopyAndBurn = viewModel::setCopyAndBurnEnabled,
-                            onSetShareAndBurnDefault = viewModel::setShareAndBurnDefault,
-                            onSaveAppRule = viewModel::saveAppRule,
-                            onDeleteAppRule = viewModel::removeAppRule,
-                            onSetStripExif = viewModel::setStripExifOnShare,
-                            onSetAutoDetectPii = viewModel::setAutoDetectPiiBeforeShare,
-                            onSetDuplicateBurst = viewModel::setDuplicateBurstDetection,
-                            onOpenAccessibilitySettings = ::openAccessibilitySettings
-                        )
+                            AppTab.RULES -> RulesScreen(
+                                settings = uiState.settings,
+                                isSuppressorEnabled = uiState.isSuppressorEnabled,
+                                appRules = uiState.appRules,
+                                collections = uiState.collections,
+                                onSetDefaultTimerMinutes = viewModel::setDefaultTimerMinutes,
+                                onSetTrashRetentionDays = viewModel::setTrashRetentionDays,
+                                onSetCopyAndBurn = viewModel::setCopyAndBurnEnabled,
+                                onSetShareAndBurnDefault = viewModel::setShareAndBurnDefault,
+                                onSaveAppRule = viewModel::saveAppRule,
+                                onDeleteAppRule = viewModel::removeAppRule,
+                                onSetStripExif = viewModel::setStripExifOnShare,
+                                onSetAutoDetectPii = viewModel::setAutoDetectPiiBeforeShare,
+                                onSetDuplicateBurst = viewModel::setDuplicateBurstDetection,
+                                onOpenAccessibilitySettings = ::openAccessibilitySettings
+                            )
 
-                        AppTab.SETTINGS -> ControlCenterScreen(
-                            settings = uiState.settings,
-                            permissions = permissions,
-                            onSetMonitoringArmed = viewModel::setMonitoringArmed,
-                            onSetEngineMode = viewModel::setEngineMode,
-                            onSetSuppressPopup = viewModel::setSuppressSystemPopup,
-                            onOpenAccessibilitySettings = ::openAccessibilitySettings,
-                            onSetOverlayEnabled = viewModel::setOverlayEnabled,
-                            onSetHudPosition = viewModel::setHudPosition,
-                            onMoveHudAction = viewModel::moveHudAction,
-                            onResetHudOrder = viewModel::resetHudActionOrder,
-                            onSetHudTimeout = viewModel::setHudTimeoutSeconds,
-                            onSetHapticsEnabled = viewModel::setHapticsEnabled,
-                            onPreviewHud = viewModel::previewFloatingHud,
-                            onSetBiometricVault = { enabled ->
-                                viewModel.setBiometricVaultEnabled(enabled)
-                                if (enabled) isPrivateUnlocked = false
-                            },
-                            onOpenAllFilesAccess = ::openAllFilesAccess,
-                            onRequestMediaPermission = ::requestMediaPermissions,
-                            onOpenOverlayPermission = ::openOverlayPermission,
-                            onRequestNotificationsPermission = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            },
-                            onExportZipBackup = { exportZipLauncher.launch("AnyShot_Backup.zip") },
-                            onRestoreZipBackup = { restoreZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
-                            onPickSafSyncFolder = { safFolderLauncher.launch(null) },
-                            onSyncSafFolderNow = viewModel::syncToSafFolderNow,
-                            onSetThemeMode = viewModel::setThemeMode,
-                            onSetMaxRefreshRate = viewModel::setMaxRefreshRateEnabled,
-                            onClearHistory = viewModel::clearHistory
-                        )
+                            AppTab.SETTINGS -> ControlCenterScreen(
+                                settings = uiState.settings,
+                                permissions = permissions,
+                                onSetMonitoringArmed = viewModel::setMonitoringArmed,
+                                onSetEngineMode = viewModel::setEngineMode,
+                                onSetSuppressPopup = viewModel::setSuppressSystemPopup,
+                                onOpenAccessibilitySettings = ::openAccessibilitySettings,
+                                onSetOverlayEnabled = viewModel::setOverlayEnabled,
+                                onSetHudPosition = viewModel::setHudPosition,
+                                onMoveHudAction = viewModel::moveHudAction,
+                                onResetHudOrder = viewModel::resetHudActionOrder,
+                                onSetHudTimeout = viewModel::setHudTimeoutSeconds,
+                                onSetHapticsEnabled = viewModel::setHapticsEnabled,
+                                onPreviewHud = viewModel::previewFloatingHud,
+                                onSetBiometricVault = { enabled ->
+                                    viewModel.setBiometricVaultEnabled(enabled)
+                                    if (enabled) isPrivateUnlocked = false
+                                },
+                                onOpenAllFilesAccess = ::openAllFilesAccess,
+                                onRequestMediaPermission = ::requestMediaPermissions,
+                                onOpenOverlayPermission = ::openOverlayPermission,
+                                onRequestNotificationsPermission = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                onExportZipBackup = { exportZipLauncher.launch("AnyShot_Backup.zip") },
+                                onRestoreZipBackup = { restoreZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                                onPickSafSyncFolder = { safFolderLauncher.launch(null) },
+                                onSyncSafFolderNow = viewModel::syncToSafFolderNow,
+                                onSetThemeMode = viewModel::setThemeMode,
+                                onSetMaxRefreshRate = viewModel::setMaxRefreshRateEnabled,
+                                onClearHistory = viewModel::clearHistory
+                            )
+                        }
                     }
 
                     if (!useNavRail) {

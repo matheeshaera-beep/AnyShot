@@ -8,6 +8,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.anyshot.app.R
 
+val ExpressiveDisplayFamily = FontFamily(
+    Font(R.font.space_grotesk, FontWeight.Medium),
+    Font(R.font.space_grotesk, FontWeight.SemiBold),
+    Font(R.font.space_grotesk, FontWeight.Bold)
+)
+
 val DisplaySansFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans, FontWeight.Medium),
@@ -23,29 +29,43 @@ val JetBrainsMonoFamily = FontFamily(
 )
 
 val Typography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = DisplaySansFamily,
+    displayMedium = TextStyle(
+        fontFamily = ExpressiveDisplayFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp
+        fontSize = 42.sp,
+        lineHeight = 46.sp,
+        letterSpacing = (-1.2).sp
+    ),
+    displaySmall = TextStyle(
+        fontFamily = ExpressiveDisplayFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.9).sp
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = ExpressiveDisplayFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = DisplaySansFamily,
+        fontFamily = ExpressiveDisplayFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.4).sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = DisplaySansFamily,
+        fontFamily = ExpressiveDisplayFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp
+        fontSize = 21.sp,
+        lineHeight = 27.sp,
+        letterSpacing = (-0.25).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = DisplaySansFamily,
+        fontFamily = ExpressiveDisplayFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 19.sp,
         lineHeight = 25.sp,
@@ -60,7 +80,7 @@ val Typography = Typography(
     titleSmall = TextStyle(
         fontFamily = DisplaySansFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontSize = 14.5.sp,
         lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
@@ -79,7 +99,7 @@ val Typography = Typography(
         fontFamily = DisplaySansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 16.5.sp
     ),
     labelLarge = TextStyle(
         fontFamily = DisplaySansFamily,
@@ -100,6 +120,6 @@ val Typography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 10.5.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.2.sp
+        letterSpacing = 0.25.sp
     )
 )

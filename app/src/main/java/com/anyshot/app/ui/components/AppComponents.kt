@@ -1,11 +1,15 @@
 package com.anyshot.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,18 +51,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.data.ThumbnailCache
-import com.anyshot.app.ui.theme.AppTheme
 import com.anyshot.app.ui.theme.JetBrainsMonoFamily
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,8 +81,12 @@ enum class AppTab(
     SETTINGS("Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_tab_settings")
 }
 
-private val SectionCardShape = RoundedCornerShape(22.dp)
+private val SectionCardShape = RoundedCornerShape(26.dp)
 
+/**
+ * Material 3 Expressive / Zenith Floating Pill Navigation Bar.
+ * Active tab expands smoothly with expressive spring physics and tonal primaryContainer capsule.
+ */
 @Composable
 fun FloatingNavDock(
     selectedTab: AppTab,
@@ -88,26 +94,21 @@ fun FloatingNavDock(
     hapticsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val semantic = AppTheme.semantic
-    val haptic = if (hapticsEnabled) LocalHapticFeedback.current else null
-
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Use crisp tonal border instead of dynamic real-time shadowElevation to avoid
-        // per-frame GPU shadow recomposition over scrolling lists.
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            tonalElevation = 2.dp,
-            border = BorderStroke(1.dp, semantic.border)
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+            tonalElevation = 4.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         ) {
             Row(
-                modifier = Modifier.padding(5.dp),
+                modifier = Modifier.padding(6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -115,8 +116,13 @@ fun FloatingNavDock(
                     val selected = tab == selectedTab
                     val pillBgState = animateColorAsState(
                         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        animationSpec = ZenithSprings.ColorSmooth,
+                        animationSpec = ZenithSprings.ExpressiveColor,
                         label = "dock_bg"
+                    )
+                    val iconScaleState = animateFloatAsState(
+                        targetValue = if (selected) 1.08f else 0.96f,
+                        animationSpec = ZenithSprings.ExpressiveFastSpatial,
+                        label = "dock_icon_scale"
                     )
                     val contentColor = if (selected) {
                         MaterialTheme.colorScheme.onPrimaryContainer
@@ -126,37 +132,47 @@ fun FloatingNavDock(
 
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .drawBehind { drawRect(pillBgState.value) }
                             .testTag(tab.testTag)
-                            .clickable(
-                                interactionSource = null,
-                                indication = null,
-                                onClick = {
-                                    if (!selected) {
-                                        haptic?.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectTab(tab)
-                                    }
-                                }
+                            .zenithBounceClickable(
+                                pressedScale = 0.92f,
+                                hapticEnabled = hapticsEnabled,
+                                onClick = { if (!selected) onSelectTab(tab) }
                             )
-                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                            .padding(horizontal = if (selected) 20.dp else 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                             contentDescription = tab.label,
                             tint = contentColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier
+                                .size(21.dp)
+                                .graphicsLayer {
+                                    val s = iconScaleState.value
+                                    scaleX = s
+                                    scaleY = s
+                                }
                         )
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = contentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        AnimatedVisibility(
+                            visible = selected,
+                            enter = fadeIn() + expandHorizontally(animationSpec = ZenithSprings.ExpressiveDefaultSpatial.let {
+                                androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 460f)
+                            }),
+                            exit = fadeOut() + shrinkHorizontally()
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -170,7 +186,7 @@ fun AdaptiveNavRail(
     onSelectTab: (AppTab) -> Unit
 ) {
     NavigationRail(
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Spacer(modifier = Modifier.height(16.dp))
         AppTab.entries.forEach { tab ->
@@ -198,25 +214,23 @@ fun NativeSectionLabel(
 ) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 6.dp, bottom = 6.dp)
+        modifier = modifier.padding(start = 8.dp, bottom = 8.dp, top = 4.dp)
     )
 }
 
 @Composable
 fun NativeSectionCard(
     modifier: Modifier = Modifier,
-    contentPadding: Dp = 14.dp,
+    contentPadding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val semantic = AppTheme.semantic
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(SectionCardShape)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, semantic.border, SectionCardShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(contentPadding),
         content = content
     )
@@ -234,7 +248,7 @@ fun StatusPill(
         modifier = modifier
             .clip(CircleShape)
             .background(bgColor)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
         Text(
             text = label,
@@ -255,9 +269,9 @@ fun ScreenshotThumbnail(
     filePath: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 14.dp,
-    reqWidth: Int = 240,
-    reqHeight: Int = 320
+    cornerRadius: Dp = 16.dp,
+    reqWidth: Int = 280,
+    reqHeight: Int = 360
 ) {
     val context = LocalContext.current
     val cacheKey = remember(uriString, filePath, reqWidth, reqHeight) {
@@ -275,9 +289,9 @@ fun ScreenshotThumbnail(
         val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
         modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
     } else {
-        modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+        modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)
     }
 
     Box(
@@ -296,8 +310,8 @@ fun ScreenshotThumbnail(
             Icon(
                 imageVector = Icons.Rounded.Image,
                 contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier.size(24.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.size(28.dp)
             )
         }
     }

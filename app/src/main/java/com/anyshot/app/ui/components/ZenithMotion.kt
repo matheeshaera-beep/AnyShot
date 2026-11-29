@@ -1,19 +1,28 @@
 package com.anyshot.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -61,16 +71,303 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
+/**
+ * Material 3 Expressive (Zenith-inspired) spring physics tokens.
+ * Spatial springs carry playful expressive overshoot; effect springs settle crisply.
+ */
 object ZenithSprings {
-    val SpatialBouncy = spring<IntOffset>(dampingRatio = 0.74f, stiffness = 480f)
-    val FloatBouncy = spring<Float>(dampingRatio = 0.62f, stiffness = 540f)
-    val FloatPillGlide = spring<Float>(dampingRatio = 0.78f, stiffness = 520f)
-    val FloatGentle = spring<Float>(dampingRatio = 0.86f, stiffness = 420f)
-    val ColorSmooth = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f)
+    val ExpressiveFastSpatial = spring<Float>(dampingRatio = 0.58f, stiffness = 760f)
+    val ExpressiveDefaultSpatial = spring<Float>(dampingRatio = 0.70f, stiffness = 420f)
+    val ExpressiveSlowSpatial = spring<Float>(dampingRatio = 0.78f, stiffness = 240f)
+    val ExpressiveIntOffset = spring<IntOffset>(dampingRatio = 0.76f, stiffness = 440f)
+    val ExpressiveColor = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 620f)
+
+    // Backwards-compatible aliases
+    val SpatialBouncy = ExpressiveIntOffset
+    val FloatBouncy = ExpressiveFastSpatial
+    val FloatPillGlide = ExpressiveDefaultSpatial
+    val FloatGentle = ExpressiveSlowSpatial
+    val ColorSmooth = ExpressiveColor
 }
 
-private val SegmentedOuterShape = RoundedCornerShape(16.dp)
+private val SegmentedOuterShape = RoundedCornerShape(22.dp)
+private val IconBadgeShape = RoundedCornerShape(14.dp)
+
+enum class GroupedCardPosition {
+    TOP,
+    MIDDLE,
+    BOTTOM,
+    SINGLE
+}
+
+private val GroupedTopShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+private val GroupedMiddleShape = RoundedCornerShape(8.dp)
+private val GroupedBottomShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 26.dp, bottomEnd = 26.dp)
+private val GroupedSingleShape = RoundedCornerShape(26.dp)
+
+fun groupedCardShape(position: GroupedCardPosition): RoundedCornerShape = when (position) {
+    GroupedCardPosition.TOP -> GroupedTopShape
+    GroupedCardPosition.MIDDLE -> GroupedMiddleShape
+    GroupedCardPosition.BOTTOM -> GroupedBottomShape
+    GroupedCardPosition.SINGLE -> GroupedSingleShape
+}
+
+/**
+ * Material 3 Expressive connected grouped card item (Zenith Settings / Rules style).
+ * Outer corners are generous 26dp pills while adjacent connected corners tighten to 8dp
+ * separated by a 3dp tonal gap.
+ */
+@Composable
+fun ExpressiveGroupedCard(
+    position: GroupedCardPosition,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    horizontalPadding: Dp = 16.dp,
+    verticalPadding: Dp = 14.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = groupedCardShape(position)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(containerColor)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        content = content
+    )
+}
+
+/**
+ * Material 3 Expressive soft tonal icon badge used beside grouped rows & hero titles.
+ */
+@Composable
+fun ExpressiveIconBadge(
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(IconBadgeShape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/**
+ * Material 3 Expressive scalloped "Cookie / Starburst" emblem drawn natively on Canvas.
+ * Optional gentle rotation runs strictly in the GPU draw phase (`drawBehind`) with zero recompositions.
+ */
+@Composable
+fun ExpressiveScallopBadge(
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    lobes: Int = 8,
+    amplitudeFraction: Float = 0.095f,
+    animateSpin: Boolean = false,
+    content: @Composable BoxScope.() -> Unit = {}
+) {
+    val spinState = if (animateSpin) {
+        val transition = rememberInfiniteTransition(label = "scallop_spin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 22_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "scallop_deg"
+        )
+    } else {
+        null
+    }
+    val path = remember { Path() }
+
+    Box(
+        modifier = modifier.drawBehind {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val maxR = minOf(cx, cy)
+            val baseR = maxR * (1f - amplitudeFraction)
+            val amp = maxR * amplitudeFraction
+            val steps = lobes * 12
+
+            path.reset()
+            for (i in 0..steps) {
+                val theta = (2.0 * PI * i) / steps
+                val r = baseR + amp * cos(lobes * theta).toFloat()
+                val x = cx + r * cos(theta).toFloat()
+                val y = cy + r * sin(theta).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+
+            val deg = spinState?.value ?: 0f
+            if (deg != 0f) {
+                rotate(degrees = deg, pivot = Offset(cx, cy)) {
+                    drawPath(path = path, color = containerColor)
+                }
+            } else {
+                drawPath(path = path, color = containerColor)
+            }
+        },
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+/**
+ * Material 3 Expressive shape-morphing filter pill:
+ * Smoothly morphs corner radius from a soft 13dp squircle (unselected) to a full 50% capsule (selected)
+ * and transitions tonal colors purely in `drawBehind` with spring bounce.
+ */
+@Composable
+fun ExpressiveMorphChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    selectedContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    selectedContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    hapticsEnabled: Boolean = true
+) {
+    val morphState = animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = ZenithSprings.ExpressiveFastSpatial,
+        label = "chip_morph"
+    )
+    val bgColorState = animateColorAsState(
+        targetValue = if (selected) selectedContainerColor else unselectedContainerColor,
+        animationSpec = ZenithSprings.ExpressiveColor,
+        label = "chip_bg"
+    )
+    val contentColor = if (selected) selectedContentColor else unselectedContentColor
+
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .zenithBounceClickable(
+                pressedScale = 0.93f,
+                hapticEnabled = hapticsEnabled,
+                onClick = onClick
+            )
+            .drawBehind {
+                val t = morphState.value.coerceIn(0f, 1f)
+                val minR = 13.dp.toPx()
+                val maxR = size.height * 0.5f
+                val r = minR + (maxR - minR) * t
+                drawRoundRect(
+                    color = bgColorState.value,
+                    cornerRadius = CornerRadius(r, r)
+                )
+            }
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Zenith-style Material 3 Expressive segmented progress pill bar.
+ * Animates segment proportions via spring physics strictly inside `drawBehind`.
+ */
+@Composable
+fun ExpressiveSegmentedProgressBar(
+    firstFraction: Float,
+    secondFraction: Float,
+    firstColor: Color,
+    secondColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val f1State = animateFloatAsState(
+        targetValue = firstFraction.coerceIn(0f, 1f),
+        animationSpec = ZenithSprings.ExpressiveSlowSpatial,
+        label = "seg_f1"
+    )
+    val f2State = animateFloatAsState(
+        targetValue = secondFraction.coerceIn(0f, 1f),
+        animationSpec = ZenithSprings.ExpressiveSlowSpatial,
+        label = "seg_f2"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .drawBehind {
+                val r = size.height * 0.5f
+                val gap = 4.dp.toPx()
+                val totalW = size.width
+                if (totalW <= 0f) return@drawBehind
+
+                val f1 = f1State.value.coerceIn(0f, 1f)
+                val f2 = f2State.value.coerceIn(0f, (1f - f1).coerceAtLeast(0f))
+                val f3 = (1f - f1 - f2).coerceAtLeast(0f)
+
+                var cursor = 0f
+                fun drawSegment(frac: Float, color: Color, hasNext: Boolean) {
+                    if (frac <= 0.01f) return
+                    val segW = (totalW * frac - if (hasNext) gap else 0f).coerceAtLeast(size.height)
+                    val clampedW = segW.coerceAtMost((totalW - cursor).coerceAtLeast(0f))
+                    if (clampedW > 0f) {
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(cursor, 0f),
+                            size = Size(clampedW, size.height),
+                            cornerRadius = CornerRadius(r, r)
+                        )
+                        cursor += clampedW + gap
+                    }
+                }
+
+                if (f1 + f2 <= 0.01f) {
+                    drawRoundRect(
+                        color = trackColor,
+                        cornerRadius = CornerRadius(r, r)
+                    )
+                } else {
+                    drawSegment(f1, firstColor, hasNext = f2 > 0.01f || f3 > 0.01f)
+                    drawSegment(f2, secondColor, hasNext = f3 > 0.01f)
+                    drawSegment(f3, trackColor, hasNext = false)
+                }
+            }
+    )
+}
 
 private class ZenithSpringPressNode(
     var enabled: Boolean,
@@ -96,14 +393,13 @@ private class ZenithSpringPressNode(
                 if (!isPressed) {
                     isPressed = true
                     downPosition = first.position
-                    coroutineScope.launch { scaleAnim.animateTo(pressedScale, ZenithSprings.FloatBouncy) }
+                    coroutineScope.launch { scaleAnim.animateTo(pressedScale, ZenithSprings.ExpressiveFastSpatial) }
                 }
             }
             first.changedToUpIgnoreConsumed() || first.isConsumed -> {
                 releaseIfPressed()
             }
             isPressed -> {
-                // Cancel spring press immediately when user starts dragging to scroll
                 val dx = first.position.x - downPosition.x
                 val dy = first.position.y - downPosition.y
                 if (dx * dx + dy * dy > 256f) {
@@ -120,7 +416,7 @@ private class ZenithSpringPressNode(
     private fun releaseIfPressed() {
         if (isPressed) {
             isPressed = false
-            coroutineScope.launch { scaleAnim.animateTo(1f, ZenithSprings.FloatBouncy) }
+            coroutineScope.launch { scaleAnim.animateTo(1f, ZenithSprings.ExpressiveFastSpatial) }
         }
     }
 
@@ -132,7 +428,6 @@ private class ZenithSpringPressNode(
         return layout(placeable.width, placeable.height) {
             val s = scaleAnim.value
             if (s == 1f) {
-                // Avoid allocating an idle GPU RenderNode graphicsLayer while scrolling
                 placeable.place(0, 0)
             } else {
                 placeable.placeWithLayer(0, 0) {
@@ -163,7 +458,7 @@ private data class ZenithSpringPressElement(
 @Composable
 fun Modifier.zenithBounceClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.93f,
+    pressedScale: Float = 0.94f,
     hapticEnabled: Boolean = true,
     hapticType: HapticFeedbackType = HapticFeedbackType.TextHandleMove,
     onClick: () -> Unit
@@ -183,9 +478,8 @@ fun Modifier.zenithBounceClickable(
 }
 
 /**
- * Zero-recomposition sliding segmented control:
- * Computes segment width and animates the pill purely in the GPU draw phase (`drawBehind`),
- * avoiding `onSizeChanged` second-pass layout jank and scroll-in slide animations.
+ * Zero-recomposition Material 3 Expressive sliding segmented control:
+ * Draws the expressive spring-gliding tonal pill directly in `drawBehind`.
  */
 @Composable
 fun <T> ZenithSlidingSegmentedControl(
@@ -196,21 +490,20 @@ fun <T> ZenithSlidingSegmentedControl(
     modifier: Modifier = Modifier,
     iconProvider: ((T) -> ImageVector?)? = null,
     testTagProvider: ((T) -> String)? = null,
-    activeAccentColor: Color = MaterialTheme.colorScheme.primary,
-    height: Dp = 44.dp,
+    activeAccentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    height: Dp = 48.dp,
     hapticsEnabled: Boolean = true
 ) {
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
     val count = items.size.coerceAtLeast(1)
     val haptic = if (hapticsEnabled) LocalHapticFeedback.current else null
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val pillColor = MaterialTheme.colorScheme.surface
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val pillColor = MaterialTheme.colorScheme.primaryContainer
     val inactiveTextColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    // Keep as State<Float> so animation ticks only invalidate drawBehind, never recomposition.
     val animatedIndexState = animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = ZenithSprings.FloatPillGlide,
+        animationSpec = ZenithSprings.ExpressiveDefaultSpatial,
         label = "pill_idx"
     )
 
@@ -224,7 +517,7 @@ fun <T> ZenithSlidingSegmentedControl(
             .drawBehind {
                 val segWidth = size.width / count.toFloat()
                 val pillX = (animatedIndexState.value * segWidth).coerceIn(0f, (size.width - segWidth).coerceAtLeast(0f))
-                val radiusPx = 12.dp.toPx()
+                val radiusPx = (size.height * 0.5f)
                 drawRoundRect(
                     color = pillColor,
                     topLeft = Offset(pillX, 0f),
@@ -266,7 +559,7 @@ fun <T> ZenithSlidingSegmentedControl(
                             imageVector = icon,
                             contentDescription = null,
                             tint = textColor,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                     }
@@ -284,9 +577,7 @@ fun <T> ZenithSlidingSegmentedControl(
 }
 
 /**
- * Single-node, draw-phase animated M3-style expressive switch.
- * Uses 1 layout node and 1 Float animation read exclusively in `drawBehind`
- * for locked 120Hz scrolling with zero recompositions during toggle animations.
+ * Single-node, draw-phase animated Material 3 Expressive switch.
  */
 @Composable
 fun ZenithExpressiveSwitch(
@@ -297,21 +588,21 @@ fun ZenithExpressiveSwitch(
     activeColor: Color = MaterialTheme.colorScheme.primary
 ) {
     val haptic = if (hapticsEnabled) LocalHapticFeedback.current else null
-    val inactiveTrack = MaterialTheme.colorScheme.surfaceVariant
-    val inactiveBorder = MaterialTheme.colorScheme.outlineVariant
+    val inactiveTrack = MaterialTheme.colorScheme.surfaceContainerHighest
+    val inactiveBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val activeThumb = MaterialTheme.colorScheme.onPrimary
-    val inactiveThumb = MaterialTheme.colorScheme.onSurfaceVariant
+    val inactiveThumb = MaterialTheme.colorScheme.outline
 
     val progressState = animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = ZenithSprings.FloatPillGlide,
+        animationSpec = ZenithSprings.ExpressiveFastSpatial,
         label = "sw_progress"
     )
     val checkPath = remember { Path() }
 
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
             .clickable(
                 interactionSource = null,
                 indication = null,
@@ -323,7 +614,7 @@ fun ZenithExpressiveSwitch(
             )
             .drawBehind {
                 val t = progressState.value.coerceIn(0f, 1f)
-                val trackW = 52.dp.toPx()
+                val trackW = 54.dp.toPx()
                 val trackH = 32.dp.toPx()
                 val left = (size.width - trackW) * 0.5f
                 val top = (size.height - trackH) * 0.5f
@@ -342,10 +633,10 @@ fun ZenithExpressiveSwitch(
                     topLeft = Offset(left, top),
                     size = Size(trackW, trackH),
                     cornerRadius = CornerRadius(corner, corner),
-                    style = Stroke(width = 1.dp.toPx())
+                    style = Stroke(width = 1.5.dp.toPx())
                 )
 
-                val minR = 9.dp.toPx()
+                val minR = 8.5.dp.toPx()
                 val maxR = 12.dp.toPx()
                 val thumbR = minR + (maxR - minR) * t
                 val startCx = left + 16.dp.toPx()
@@ -361,7 +652,7 @@ fun ZenithExpressiveSwitch(
 
                 if (t > 0.35f) {
                     val alpha = ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                    val s = 4.5.dp.toPx()
+                    val s = 4.6.dp.toPx()
                     checkPath.reset()
                     checkPath.moveTo(thumbCx - s * 0.85f, thumbCy + s * 0.05f)
                     checkPath.lineTo(thumbCx - s * 0.15f, thumbCy + s * 0.72f)
@@ -370,7 +661,7 @@ fun ZenithExpressiveSwitch(
                         path = checkPath,
                         color = activeColor.copy(alpha = alpha),
                         style = Stroke(
-                            width = 2.dp.toPx(),
+                            width = 2.1.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
@@ -389,7 +680,7 @@ fun ZenithIconActionPod(
     borderColor: Color = Color.Transparent,
     size: Dp = 46.dp,
     iconSize: Dp = 20.dp,
-    cornerRadius: Dp = 15.dp,
+    cornerRadius: Dp = 16.dp,
     hapticEnabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier

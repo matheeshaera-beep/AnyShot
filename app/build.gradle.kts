@@ -7,13 +7,13 @@ plugins {
 val semverRegex = Regex("""^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-[A-Za-z0-9._-]+)?$""")
 val rawVersionTag = (project.findProperty("anyshotVersionName") as? String)
   ?: System.getenv("GITHUB_REF_NAME")?.takeIf { semverRegex.matches(it) }
-  ?: "1.1.0"
-val resolvedVersionName = rawVersionTag.removePrefix("v").ifBlank { "1.1.0" }
+  ?: "1.2.0"
+val resolvedVersionName = rawVersionTag.removePrefix("v").ifBlank { "1.2.0" }
 val resolvedVersionCode = (project.findProperty("anyshotVersionCode") as? String)?.toIntOrNull()
   ?: run {
     val parts = resolvedVersionName.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
     val major = parts.getOrElse(0) { 1 }
-    val minor = parts.getOrElse(1) { 1 }
+    val minor = parts.getOrElse(1) { 2 }
     val patch = parts.getOrElse(2) { 0 }
     (major * 10000 + minor * 100 + patch).coerceAtLeast(1)
   }

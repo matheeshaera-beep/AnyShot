@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,19 +31,28 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EnergySavingsLeaf
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,7 +80,10 @@ import com.anyshot.app.data.AppThemeMode
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.data.HudPrimaryAction
 import com.anyshot.app.data.MonitorEngineMode
-import com.anyshot.app.ui.components.NativeSectionCard
+import com.anyshot.app.ui.components.ExpressiveGroupedCard
+import com.anyshot.app.ui.components.ExpressiveIconBadge
+import com.anyshot.app.ui.components.ExpressiveMorphChip
+import com.anyshot.app.ui.components.GroupedCardPosition
 import com.anyshot.app.ui.components.NativeSectionLabel
 import com.anyshot.app.ui.components.StatusPill
 import com.anyshot.app.ui.components.ZenithExpressiveSwitch
@@ -86,17 +101,12 @@ data class PermissionHealthStatus(
 )
 
 private val HudTimeoutPresets = listOf(5 to "5s", 8 to "8s", 12 to "12s", 0 to "Manual")
-private val HudRowShape = RoundedCornerShape(12.dp)
+private val HudRowShape = RoundedCornerShape(16.dp)
 
 /**
- * Tab 3: Cleanly grouped Settings screen (4 sections):
- * 1. Capture Engine
- * 2. Floating HUD
- * 3. Privacy, Storage & Backup
- * 4. Appearance & Diagnostics
- *
- * Uses a single `verticalScroll` Column with isolated section composables and immutable
- * `AppSettings` so scrolling performs zero subcomposition/layout work (locked 120Hz).
+ * Tab 3: Zenith-inspired Material 3 Expressive Settings screen.
+ * Uses connected pill-stack grouped cards (26dp outer corners, 8dp inner corners, 3dp gaps),
+ * soft tonal icon badges, and single-pass verticalScroll for locked 120Hz fluidity.
  */
 @Composable
 fun ControlCenterScreen(
@@ -135,14 +145,33 @@ fun ControlCenterScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 118.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text(
-            text = "Settings",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "100% offline · Material You Expressive",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            StatusPill(
+                label = "v${BuildConfig.VERSION_NAME}",
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                bgColor = MaterialTheme.colorScheme.primaryContainer,
+                mono = true
+            )
+        }
 
         CaptureEngineSection(
             monitorArmed = settings.monitorArmed,
@@ -211,6 +240,7 @@ fun ControlCenterScreen(
                         onClearHistory()
                         showClearDialog = false
                     },
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = semantic.crimson)
                 ) {
                     Text("Clear")
@@ -236,12 +266,15 @@ private fun CaptureEngineSection(
     onOpenAccessibilitySettings: () -> Unit
 ) {
     val context = LocalContext.current
-    val semantic = AppTheme.semantic
 
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         NativeSectionLabel("Capture Engine")
-        NativeSectionCard {
-            SettingToggleRow(
+
+        ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+            ExpressiveSettingToggleRow(
+                icon = Icons.Rounded.PowerSettingsNew,
+                iconBg = MaterialTheme.colorScheme.primaryContainer,
+                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                 title = "Master Monitoring",
                 subtitle = if (monitorArmed) "Watching for new screenshots automatically" else "Monitoring paused",
                 checked = monitorArmed,
@@ -249,22 +282,32 @@ private fun CaptureEngineSection(
                 testTag = "settings_master_arm_switch",
                 onCheckedChange = onSetMonitoringArmed
             )
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Engine mode", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ExpressiveIconBadge(
+                        icon = if (engineMode == MonitorEngineMode.ZERO_BATTERY) Icons.Rounded.EnergySavingsLeaf else Icons.Rounded.Bolt,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text("Engine mode", style = MaterialTheme.typography.titleSmall)
+                }
                 StatusPill(
-                    label = if (engineMode == MonitorEngineMode.ZERO_BATTERY) "0% idle RAM" else "Instant inotify",
-                    color = if (engineMode == MonitorEngineMode.ZERO_BATTERY) semantic.mint else semantic.cyan,
-                    bgColor = if (engineMode == MonitorEngineMode.ZERO_BATTERY) semantic.mintBg else semantic.cyanBg
+                    label = if (engineMode == MonitorEngineMode.ZERO_BATTERY) "0% idle RAM" else "Instant",
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    bgColor = MaterialTheme.colorScheme.secondaryContainer
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             ZenithSlidingSegmentedControl(
                 items = MonitorEngineMode.entries,
                 selectedItem = engineMode,
@@ -276,15 +319,18 @@ private fun CaptureEngineSection(
                 testTagProvider = { "engine_mode_${it.name.lowercase()}" },
                 hapticsEnabled = hapticsEnabled
             )
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
-            SettingToggleRow(
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+            ExpressiveSettingToggleRow(
+                icon = Icons.Rounded.VisibilityOff,
+                iconBg = MaterialTheme.colorScheme.tertiaryContainer,
+                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
                 title = "Multi-OEM Popup Suppressor",
                 subtitle = if (hasAccessibilityAccess) {
                     "Active · Replaces stock popup & tags source apps"
                 } else {
-                    "Tap 'Configure' to enable Accessibility service"
+                    "Enable Accessibility service to hide stock popup"
                 },
                 checked = suppressSystemPopup,
                 hapticsEnabled = hapticsEnabled,
@@ -297,17 +343,18 @@ private fun CaptureEngineSection(
                 }
             )
             if (!hasAccessibilityAccess) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onOpenAccessibilitySettings,
+                    shape = CircleShape,
                     modifier = Modifier.testTag("settings_accessibility_btn")
                 ) {
                     Text("Configure Accessibility Service")
                 }
             }
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -320,6 +367,7 @@ private fun CaptureEngineSection(
                             Toast.LENGTH_LONG
                         ).show()
                     },
+                    shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("settings_qs_tile_btn")
@@ -340,6 +388,7 @@ private fun CaptureEngineSection(
                             Toast.makeText(context, "Add the AnyShot Search widget from your launcher", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("settings_pin_widget_btn")
@@ -368,25 +417,28 @@ private fun FloatingHudSection(
     onSetHapticsEnabled: (Boolean) -> Unit,
     onPreviewHud: () -> Unit
 ) {
-    val semantic = AppTheme.semantic
-    val rowBg = MaterialTheme.colorScheme.surfaceVariant
+    val rowBg = MaterialTheme.colorScheme.surfaceContainerHigh
 
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         NativeSectionLabel("Floating HUD")
-        NativeSectionCard {
-            SettingToggleRow(
+
+        ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+            ExpressiveSettingToggleRow(
+                icon = Icons.Rounded.Layers,
+                iconBg = MaterialTheme.colorScheme.primaryContainer,
+                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                 title = "Show floating HUD on capture",
-                subtitle = "120Hz pure native View bar with 5 quick actions",
+                subtitle = "120Hz native floating pill with 5 quick actions",
                 checked = overlayEnabled,
                 hapticsEnabled = hapticsEnabled,
                 testTag = "settings_hud_toggle",
                 onCheckedChange = onSetOverlayEnabled
             )
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
             Text("HUD position", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             ZenithSlidingSegmentedControl(
                 items = HudPosition.entries,
                 selectedItem = hudPosition,
@@ -401,17 +453,30 @@ private fun FloatingHudSection(
                 testTagProvider = { "hud_pos_${it.name.lowercase()}" },
                 hapticsEnabled = hapticsEnabled
             )
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("5 Primary HUD Icons (order)", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ExpressiveIconBadge(
+                        icon = Icons.Rounded.Tune,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        size = 36.dp,
+                        iconSize = 18.dp
+                    )
+                    Text("5 Primary HUD Icons", style = MaterialTheme.typography.titleSmall)
+                }
                 TextButton(onClick = onResetHudOrder) { Text("Reset") }
             }
+            Spacer(modifier = Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 hudPrimaryOrder.forEachIndexed { idx, action ->
                     Row(
@@ -419,7 +484,7 @@ private fun FloatingHudSection(
                             .fillMaxWidth()
                             .clip(HudRowShape)
                             .background(rowBg)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -442,27 +507,31 @@ private fun FloatingHudSection(
                     }
                 }
             }
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
             Text("Auto-hide timeout", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HudTimeoutPresets.forEach { (sec, label) ->
-                    FilterChip(
+                    ExpressiveMorphChip(
+                        label = label,
                         selected = hudTimeoutSeconds == sec,
-                        onClick = { onSetHudTimeout(sec) },
-                        label = { Text(label) }
+                        hapticsEnabled = hapticsEnabled,
+                        onClick = { onSetHudTimeout(sec) }
                     )
                 }
             }
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = semantic.border)
-
-            SettingToggleRow(
+        ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+            ExpressiveSettingToggleRow(
+                icon = Icons.Rounded.Vibration,
+                iconBg = MaterialTheme.colorScheme.tertiaryContainer,
+                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
                 title = "Haptic feedback",
                 subtitle = "Crisp tactile clicks on HUD & controls",
                 checked = hapticsEnabled,
@@ -471,9 +540,11 @@ private fun FloatingHudSection(
                 onCheckedChange = onSetHapticsEnabled
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Button(
                 onClick = onPreviewHud,
+                shape = CircleShape,
+                contentPadding = PaddingValues(vertical = 13.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_preview_hud_btn")
@@ -499,27 +570,34 @@ private fun PrivacyStorageSection(
     onPickSafSyncFolder: () -> Unit,
     onSyncSafFolderNow: () -> Unit
 ) {
-    val semantic = AppTheme.semantic
-
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         NativeSectionLabel("Privacy, Storage & Backup")
-        NativeSectionCard {
-            SettingToggleRow(
+
+        ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+            ExpressiveSettingToggleRow(
+                icon = Icons.Rounded.Fingerprint,
+                iconBg = MaterialTheme.colorScheme.primaryContainer,
+                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                 title = "Biometric Private Vault (.nomedia)",
-                subtitle = "Require fingerprint / face unlock to view hidden Private screenshots",
+                subtitle = "Require fingerprint or face unlock for Private screenshots",
                 checked = biometricVaultEnabled,
                 hapticsEnabled = hapticsEnabled,
                 testTag = "settings_biometric_vault_switch",
                 onCheckedChange = onSetBiometricVault
             )
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                ExpressiveIconBadge(
+                    icon = Icons.Rounded.Security,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Deletion Engine", style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -533,25 +611,30 @@ private fun PrivacyStorageSection(
                     )
                 }
                 if (!hasSilentStorageAccess) {
-                    TextButton(onClick = onOpenAllFilesAccess) { Text("Grant Silent") }
+                    TextButton(onClick = onOpenAllFilesAccess) { Text("Grant") }
                 } else {
-                    StatusPill("Silent", semantic.mint, semantic.mintBg)
+                    StatusPill(
+                        "Silent",
+                        MaterialTheme.colorScheme.onSecondaryContainer,
+                        MaterialTheme.colorScheme.secondaryContainer
+                    )
                 }
             }
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
             Text("Offline Backup & Local Folder Sync", style = MaterialTheme.typography.titleSmall)
             Text(
                 "100% offline · Zero cloud servers or internet access.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onExportZipBackup,
+                    shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("settings_export_zip_btn")
@@ -562,6 +645,7 @@ private fun PrivacyStorageSection(
                 }
                 OutlinedButton(
                     onClick = onRestoreZipBackup,
+                    shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("settings_restore_zip_btn")
@@ -577,6 +661,7 @@ private fun PrivacyStorageSection(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onPickSafSyncFolder,
+                    shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("settings_saf_pick_btn")
@@ -588,6 +673,7 @@ private fun PrivacyStorageSection(
                 if (safSyncTreeUri.isNotBlank()) {
                     Button(
                         onClick = onSyncSafFolderNow,
+                        shape = CircleShape,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("settings_saf_sync_now_btn")
@@ -617,13 +703,24 @@ private fun AppearanceDiagnosticsSection(
     onOpenAccessibilitySettings: () -> Unit,
     onRequestClearHistory: () -> Unit
 ) {
-    val semantic = AppTheme.semantic
-
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         NativeSectionLabel("Appearance & Diagnostics")
-        NativeSectionCard {
-            Text("Theme", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(8.dp))
+
+        ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ExpressiveIconBadge(
+                    icon = Icons.Rounded.Palette,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+                Text("Material You Theme", style = MaterialTheme.typography.titleSmall)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             ZenithSlidingSegmentedControl(
                 items = AppThemeMode.entries,
                 selectedItem = themeMode,
@@ -639,37 +736,52 @@ private fun AppearanceDiagnosticsSection(
                 testTagProvider = { "theme_mode_${it.name.lowercase()}" },
                 hapticsEnabled = hapticsEnabled
             )
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
-            SettingToggleRow(
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+            ExpressiveSettingToggleRow(
+                icon = Icons.Rounded.Speed,
+                iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                 title = "Max display refresh rate (120Hz)",
-                subtitle = "Request highest supported refresh mode for fluid animations",
+                subtitle = "Request highest supported refresh mode for fluid physics",
                 checked = maxRefreshRateEnabled,
                 hapticsEnabled = hapticsEnabled,
                 testTag = "settings_refresh_rate_switch",
                 onCheckedChange = onSetMaxRefreshRate
             )
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
-            Text("Permission Health", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(8.dp))
+        ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ExpressiveIconBadge(
+                    icon = Icons.Rounded.VerifiedUser,
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+                Text("Permission Health", style = MaterialTheme.typography.titleSmall)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             PermissionChecklistRow("Screenshots / Media Access", permissions.hasMediaAccess, onRequestMediaPermission)
             PermissionChecklistRow("Display Over Other Apps (HUD & Pin)", permissions.hasOverlayAccess, onOpenOverlayPermission)
             PermissionChecklistRow("Notifications (Reminders & Alerts)", permissions.hasNotificationsAccess, onRequestNotificationsPermission)
             PermissionChecklistRow("All Files Access (Silent Delete)", permissions.hasSilentStorageAccess, onOpenAllFilesAccess)
             PermissionChecklistRow("Accessibility (Popup Suppressor & App Rules)", permissions.hasAccessibilityAccess, onOpenAccessibilitySettings)
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = semantic.border)
-
+        ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.CloudOff, null, tint = semantic.mint, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.CloudOff, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                     Text(
                         text = "AnyShot v${BuildConfig.VERSION_NAME} (Offline)",
                         style = MaterialTheme.typography.bodySmall,
@@ -680,9 +792,9 @@ private fun AppearanceDiagnosticsSection(
                     onClick = onRequestClearHistory,
                     modifier = Modifier.testTag("settings_clear_history_btn")
                 ) {
-                    Icon(Icons.Rounded.DeleteSweep, null, tint = semantic.crimson, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.DeleteSweep, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Clear History", color = semantic.crimson)
+                    Text("Clear History", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -690,7 +802,10 @@ private fun AppearanceDiagnosticsSection(
 }
 
 @Composable
-private fun SettingToggleRow(
+private fun ExpressiveSettingToggleRow(
+    icon: ImageVector,
+    iconBg: Color,
+    iconTint: Color,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -703,6 +818,11 @@ private fun SettingToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        ExpressiveIconBadge(
+            icon = icon,
+            containerColor = iconBg,
+            contentColor = iconTint
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -722,7 +842,6 @@ private fun PermissionChecklistRow(
     granted: Boolean,
     onFix: () -> Unit
 ) {
-    val semantic = AppTheme.semantic
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -738,7 +857,7 @@ private fun PermissionChecklistRow(
             Icon(
                 imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
                 contentDescription = null,
-                tint = if (granted) semantic.mint else semantic.amber,
+                tint = if (granted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
                 modifier = Modifier.size(18.dp)
             )
             Text(label, style = MaterialTheme.typography.bodySmall)
@@ -748,7 +867,7 @@ private fun PermissionChecklistRow(
                 Text("Fix")
             }
         } else {
-            Text("Ready", style = MaterialTheme.typography.labelSmall, color = semantic.mint)
+            Text("Ready", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
         }
     }
 }

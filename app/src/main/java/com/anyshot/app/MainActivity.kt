@@ -41,13 +41,13 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val viewModel: DashboardViewModel = viewModel()
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-            LaunchedEffect(uiState.settings.maxRefreshRateEnabled) {
-                applyPreferredRefreshRate(uiState.settings.maxRefreshRateEnabled)
+            LaunchedEffect(settings.maxRefreshRateEnabled) {
+                applyPreferredRefreshRate(settings.maxRefreshRateEnabled)
             }
 
-            AnyShotTheme(themeMode = uiState.settings.themeMode) {
+            AnyShotTheme(themeMode = settings.themeMode) {
                 DashboardScreen(
                     viewModel = viewModel,
                     initialFocusSearch = pendingFocusSearch,
@@ -93,16 +93,24 @@ class MainActivity : FragmentActivity() {
         } ?: return
 
         val attrs = window.attributes
+        val currentMode = activeDisplay.mode
         if (enableMax) {
-            val bestMode = activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
-            if (bestMode != null) {
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+            if (bestMode != null && attrs.preferredDisplayModeId != bestMode.modeId) {
                 attrs.preferredDisplayModeId = bestMode.modeId
                 attrs.preferredRefreshRate = bestMode.refreshRate
+                window.attributes = attrs
             }
-        } else {
+        } else if (attrs.preferredDisplayModeId != 0 || attrs.preferredRefreshRate != 60f) {
             attrs.preferredDisplayModeId = 0
             attrs.preferredRefreshRate = 60f
+            window.attributes = attrs
         }
-        window.attributes = attrs
     }
 }

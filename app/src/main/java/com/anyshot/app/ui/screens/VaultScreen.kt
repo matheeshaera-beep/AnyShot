@@ -135,17 +135,6 @@ fun VaultScreen(
     var showDuplicateCleanDialog by remember { mutableStateOf(false) }
     var newCollectionName by remember { mutableStateOf("") }
 
-    // Live countdown ticker only when there are active timers
-    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(uiState.stats.activeTimerCount) {
-        if (uiState.stats.activeTimerCount > 0) {
-            while (true) {
-                nowMillis = System.currentTimeMillis()
-                delay(1000L)
-            }
-        }
-    }
-
     LaunchedEffect(focusSearchTrigger) {
         if (focusSearchTrigger > 0) {
             runCatching { focusRequester.requestFocus() }
@@ -638,7 +627,7 @@ fun VaultScreen(
                     }
                 }
             } else {
-                items(displayedItems, key = { it.id }) { shot ->
+                items(displayedItems, key = { it.id }, contentType = { "shot" }) { shot ->
                     val isSelected = shot.id in selectedIds
                     val colName = shot.collectionId?.let { collectionsById[it]?.name }
 
@@ -647,7 +636,6 @@ fun VaultScreen(
                         collectionName = colName,
                         isSelected = isSelected,
                         isTrashMode = activeFilter == VaultFilter.TRASH,
-                        nowMillis = nowMillis,
                         onClick = {
                             if (selectedIds.isNotEmpty()) {
                                 if (isSelected) selectedIds.remove(shot.id) else selectedIds.add(shot.id)
@@ -772,6 +760,33 @@ private fun StatMiniBadge(label: String, value: String, color: Color) {
     }
 }
 
+private val VaultCardShape = RoundedCornerShape(18.dp)
+
+@Composable
+private fun LiveCountdownPill(
+    targetTimeMillis: Long,
+    color: Color,
+    bgColor: Color,
+    modifier: Modifier = Modifier
+) {
+    var nowMillis by remember(targetTimeMillis) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(targetTimeMillis) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            nowMillis = now
+            if (now >= targetTimeMillis) break
+            delay(1000L)
+        }
+    }
+    StatusPill(
+        label = formatCountdown(targetTimeMillis, nowMillis),
+        color = color,
+        bgColor = bgColor,
+        mono = true,
+        modifier = modifier
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VaultScreenshotCard(
@@ -779,7 +794,6 @@ private fun VaultScreenshotCard(
     collectionName: String?,
     isSelected: Boolean,
     isTrashMode: Boolean,
-    nowMillis: Long,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onRestore: () -> Unit
@@ -787,50 +801,48 @@ private fun VaultScreenshotCard(
     val semantic = AppTheme.semantic
     val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else semantic.border
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(VaultCardShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(if (isSelected) 2.dp else 1.dp, borderColor, VaultCardShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("vault_shot_card_${screenshot.id}")
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.82f)
-            ) {
-                ScreenshotThumbnail(
-                    uriString = screenshot.uriString,
-                    filePath = screenshot.filePath,
-                    contentDescription = screenshot.fileName,
-                    cornerRadius = 0.dp,
-                    modifier = Modifier.fillMaxSize()
-                )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.82f)
+        ) {
+            ScreenshotThumbnail(
+                uriString = screenshot.uriString,
+                filePath = screenshot.filePath,
+                contentDescription = screenshot.fileName,
+                cornerRadius = 0.dp,
+                modifier = Modifier.fillMaxSize()
+            )
 
-                // Status / Countdown badge
-                if (screenshot.status == "PENDING" && screenshot.deletionTime > 0L) {
-                    StatusPill(
-                        label = formatCountdown(screenshot.deletionTime, nowMillis),
-                        color = semantic.amber,
-                        bgColor = semantic.amberBg.copy(alpha = 0.92f),
-                        mono = true,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                    )
-                } else if (screenshot.status == "KEPT") {
-                    StatusPill(
-                        label = collectionName ?: "Kept",
-                        color = semantic.mint,
-                        bgColor = semantic.mintBg.copy(alpha = 0.92f),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                    )
-                }
+            // Status / Countdown badge (isolated 1-second ticker only inside pending cards)
+            if (screenshot.status == "PENDING" && screenshot.deletionTime > 0L) {
+                LiveCountdownPill(
+                    targetTimeMillis = screenshot.deletionTime,
+                    color = semantic.amber,
+                    bgColor = semantic.amberBg.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                )
+            } else if (screenshot.status == "KEPT") {
+                StatusPill(
+                    label = collectionName ?: "Kept",
+                    color = semantic.mint,
+                    bgColor = semantic.mintBg.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                )
+            }
 
                 if (isSelected) {
                     Box(
@@ -887,6 +899,5 @@ private fun VaultScreenshotCard(
                     }
                 }
             }
-        }
     }
 }

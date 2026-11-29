@@ -2,6 +2,7 @@ package com.anyshot.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,7 @@ val DEFAULT_HUD_PRIMARY_ORDER: List<HudPrimaryAction> = listOf(
     HudPrimaryAction.MORE
 )
 
+@Immutable
 data class AppSettings(
     val monitorArmed: Boolean = true,
     val engineMode: MonitorEngineMode = MonitorEngineMode.ZERO_BATTERY,

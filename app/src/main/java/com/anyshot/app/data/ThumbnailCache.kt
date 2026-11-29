@@ -18,7 +18,8 @@ import java.io.File
  */
 object ThumbnailCache {
 
-    private const val MAX_CACHE_KB = 6 * 1024
+    private const val MAX_CACHE_KB = 16 * 1024
+    private val decodeDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     private data class CachedEntry(
         val image: ImageBitmap,
@@ -49,7 +50,7 @@ object ThumbnailCache {
         filePath: String,
         reqWidth: Int = 180,
         reqHeight: Int = 240
-    ): Bitmap? = withContext(Dispatchers.IO) {
+    ): Bitmap? = withContext(decodeDispatcher) {
         decodeFromFile(filePath, reqWidth, reqHeight)
             ?: decodeFromUriFast(context, uriString, reqWidth, reqHeight)
     }
@@ -59,7 +60,7 @@ object ThumbnailCache {
         uriString: String,
         filePath: String,
         maxEdgePx: Int = 2048
-    ): Bitmap? = withContext(Dispatchers.IO) {
+    ): Bitmap? = withContext(decodeDispatcher) {
         decodeFullFromFile(filePath, maxEdgePx)
             ?: decodeFullFromUri(context, uriString, maxEdgePx)
     }
@@ -74,7 +75,7 @@ object ThumbnailCache {
         val cacheKey = "$uriString|$filePath|$reqWidth|$reqHeight"
         cache.get(cacheKey)?.let { return it.image }
 
-        return withContext(Dispatchers.IO) {
+        return withContext(decodeDispatcher) {
             cache.get(cacheKey)?.let { return@withContext it.image }
 
             val decoded = decodeFromFile(filePath, reqWidth, reqHeight)

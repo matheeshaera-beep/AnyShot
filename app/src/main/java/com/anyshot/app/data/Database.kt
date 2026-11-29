@@ -1,6 +1,7 @@
 package com.anyshot.app.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -15,6 +16,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
+@Immutable
 @Entity(tableName = "screenshots")
 data class ScreenshotEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -44,6 +46,7 @@ data class ScreenshotFtsEntity(
     val sourceAppLabel: String?
 )
 
+@Immutable
 @Entity(tableName = "collections")
 data class CollectionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -52,6 +55,7 @@ data class CollectionEntity(
     val colorToken: String
 )
 
+@Immutable
 @Entity(tableName = "app_rules")
 data class AppRuleEntity(
     @PrimaryKey val packageName: String,

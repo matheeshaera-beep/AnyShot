@@ -1,6 +1,5 @@
 package com.anyshot.app.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,23 +19,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -46,12 +47,10 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.InspectorInfo
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -66,10 +65,12 @@ import kotlinx.coroutines.launch
 object ZenithSprings {
     val SpatialBouncy = spring<IntOffset>(dampingRatio = 0.74f, stiffness = 480f)
     val FloatBouncy = spring<Float>(dampingRatio = 0.62f, stiffness = 540f)
-    val FloatPillGlide = spring<Float>(dampingRatio = 0.74f, stiffness = 480f)
+    val FloatPillGlide = spring<Float>(dampingRatio = 0.78f, stiffness = 520f)
     val FloatGentle = spring<Float>(dampingRatio = 0.86f, stiffness = 420f)
     val ColorSmooth = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f)
 }
+
+private val SegmentedOuterShape = RoundedCornerShape(16.dp)
 
 private class ZenithSpringPressNode(
     var enabled: Boolean,
@@ -78,34 +79,45 @@ private class ZenithSpringPressNode(
 
     private val scaleAnim = Animatable(1f)
     private var isPressed = false
+    private var downPosition = Offset.Zero
 
     override fun onPointerEvent(
         pointerEvent: PointerEvent,
         pass: PointerEventPass,
         bounds: IntSize
     ) {
-        if (!enabled || pass != PointerEventPass.Initial) return
+        if (!enabled || pass != PointerEventPass.Main) return
         val changes = pointerEvent.changes
         if (changes.isEmpty()) return
 
         val first = changes[0]
         when {
-            first.changedToDownIgnoreConsumed() -> {
+            first.changedToDownIgnoreConsumed() && !first.isConsumed -> {
                 if (!isPressed) {
                     isPressed = true
+                    downPosition = first.position
                     coroutineScope.launch { scaleAnim.animateTo(pressedScale, ZenithSprings.FloatBouncy) }
                 }
             }
             first.changedToUpIgnoreConsumed() || first.isConsumed -> {
-                if (isPressed) {
-                    isPressed = false
-                    coroutineScope.launch { scaleAnim.animateTo(1f, ZenithSprings.FloatBouncy) }
+                releaseIfPressed()
+            }
+            isPressed -> {
+                // Cancel spring press immediately when user starts dragging to scroll
+                val dx = first.position.x - downPosition.x
+                val dy = first.position.y - downPosition.y
+                if (dx * dx + dy * dy > 256f) {
+                    releaseIfPressed()
                 }
             }
         }
     }
 
     override fun onCancelPointerInput() {
+        releaseIfPressed()
+    }
+
+    private fun releaseIfPressed() {
         if (isPressed) {
             isPressed = false
             coroutineScope.launch { scaleAnim.animateTo(1f, ZenithSprings.FloatBouncy) }
@@ -118,10 +130,15 @@ private class ZenithSpringPressNode(
     ): MeasureResult {
         val placeable = measurable.measure(constraints)
         return layout(placeable.width, placeable.height) {
-            placeable.placeWithLayer(0, 0) {
-                val s = scaleAnim.value
-                scaleX = s
-                scaleY = s
+            val s = scaleAnim.value
+            if (s == 1f) {
+                // Avoid allocating an idle GPU RenderNode graphicsLayer while scrolling
+                placeable.place(0, 0)
+            } else {
+                placeable.placeWithLayer(0, 0) {
+                    scaleX = s
+                    scaleY = s
+                }
             }
         }
     }
@@ -165,6 +182,11 @@ fun Modifier.zenithBounceClickable(
         )
 }
 
+/**
+ * Zero-recomposition sliding segmented control:
+ * Computes segment width and animates the pill purely in the GPU draw phase (`drawBehind`),
+ * avoiding `onSizeChanged` second-pass layout jank and scroll-in slide animations.
+ */
 @Composable
 fun <T> ZenithSlidingSegmentedControl(
     items: List<T>,
@@ -180,85 +202,92 @@ fun <T> ZenithSlidingSegmentedControl(
 ) {
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
     val count = items.size.coerceAtLeast(1)
-    val density = LocalDensity.current
-    var innerWidthPx by remember { mutableIntStateOf(0) }
+    val haptic = if (hapticsEnabled) LocalHapticFeedback.current else null
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val pillColor = MaterialTheme.colorScheme.surface
+    val inactiveTextColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val segmentWidthPx = if (innerWidthPx > 0) innerWidthPx.toFloat() / count else 0f
-    val segmentWidthDp = with(density) { segmentWidthPx.toDp() }
-    val targetOffsetPx = segmentWidthPx * selectedIndex
-    val animatedOffsetPx by animateFloatAsState(
-        targetValue = targetOffsetPx,
+    // Keep as State<Float> so animation ticks only invalidate drawBehind, never recomposition.
+    val animatedIndexState = animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
         animationSpec = ZenithSprings.FloatPillGlide,
-        label = "pill_tx"
+        label = "pill_idx"
     )
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clip(SegmentedOuterShape)
+            .background(trackColor)
             .padding(4.dp)
-            .onSizeChanged { innerWidthPx = it.width }
+            .drawBehind {
+                val segWidth = size.width / count.toFloat()
+                val pillX = (animatedIndexState.value * segWidth).coerceIn(0f, (size.width - segWidth).coerceAtLeast(0f))
+                val radiusPx = 12.dp.toPx()
+                drawRoundRect(
+                    color = pillColor,
+                    topLeft = Offset(pillX, 0f),
+                    size = Size(segWidth, size.height),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx)
+                )
+            }
     ) {
-        if (innerWidthPx > 0) {
+        items.forEach { item ->
+            val isSelected = item == selectedItem
+            val textColor = if (isSelected) activeAccentColor else inactiveTextColor
+            val icon = iconProvider?.invoke(item)
+            val tag = testTagProvider?.invoke(item)
+
             Box(
                 modifier = Modifier
-                    .width(segmentWidthDp)
+                    .weight(1f)
                     .fillMaxHeight()
-                    .graphicsLayer { translationX = animatedOffsetPx }
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-            )
-        }
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            items.forEach { item ->
-                val isSelected = item == selectedItem
-                val textColor = if (isSelected) activeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant
-                val icon = iconProvider?.invoke(item)
-                val tag = testTagProvider?.invoke(item)
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-                        .zenithBounceClickable(
-                            pressedScale = 0.94f,
-                            hapticEnabled = hapticsEnabled,
-                            onClick = { onSelect(item) }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        if (icon != null) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = textColor,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
+                    .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClick = {
+                            if (!isSelected) {
+                                haptic?.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(item)
+                            }
                         }
-                        Text(
-                            text = labelProvider(item),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = textColor,
+                            modifier = Modifier.size(15.dp)
                         )
+                        Spacer(modifier = Modifier.width(5.dp))
                     }
+                    Text(
+                        text = labelProvider(item),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Single-node, draw-phase animated M3-style expressive switch.
+ * Uses 1 layout node and 1 Float animation read exclusively in `drawBehind`
+ * for locked 120Hz scrolling with zero recompositions during toggle animations.
+ */
 @Composable
 fun ZenithExpressiveSwitch(
     checked: Boolean,
@@ -268,26 +297,17 @@ fun ZenithExpressiveSwitch(
     activeColor: Color = MaterialTheme.colorScheme.primary
 ) {
     val haptic = if (hapticsEnabled) LocalHapticFeedback.current else null
-    val density = LocalDensity.current
+    val inactiveTrack = MaterialTheme.colorScheme.surfaceVariant
+    val inactiveBorder = MaterialTheme.colorScheme.outlineVariant
+    val activeThumb = MaterialTheme.colorScheme.onPrimary
+    val inactiveThumb = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) activeColor else MaterialTheme.colorScheme.surfaceVariant,
-        animationSpec = ZenithSprings.ColorSmooth,
-        label = "sw_track"
-    )
-    val borderColor = if (checked) activeColor else MaterialTheme.colorScheme.outlineVariant
-    val thumbScale by animateFloatAsState(
-        targetValue = if (checked) 1f else 0.76f,
-        animationSpec = ZenithSprings.FloatBouncy,
-        label = "sw_thumb_scale"
-    )
-    val targetThumbX = with(density) { (if (checked) 24.dp else 4.dp).toPx() }
-    val thumbTx by animateFloatAsState(
-        targetValue = targetThumbX,
+    val progressState = animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
         animationSpec = ZenithSprings.FloatPillGlide,
-        label = "sw_thumb_tx"
+        label = "sw_progress"
     )
-    val thumbColor = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val checkPath = remember { Path() }
 
     Box(
         modifier = modifier
@@ -300,41 +320,64 @@ fun ZenithExpressiveSwitch(
                     haptic?.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onCheckedChange(!checked)
                 }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .width(52.dp)
-                .height(32.dp)
-                .clip(CircleShape)
-                .background(trackColor)
-                .border(1.dp, borderColor, CircleShape),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer {
-                        translationX = thumbTx
-                        scaleX = thumbScale
-                        scaleY = thumbScale
-                    }
-                    .clip(CircleShape)
-                    .background(thumbColor),
-                contentAlignment = Alignment.Center
-            ) {
-                if (checked) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = activeColor,
-                        modifier = Modifier.size(14.dp)
+            )
+            .drawBehind {
+                val t = progressState.value.coerceIn(0f, 1f)
+                val trackW = 52.dp.toPx()
+                val trackH = 32.dp.toPx()
+                val left = (size.width - trackW) * 0.5f
+                val top = (size.height - trackH) * 0.5f
+                val corner = trackH * 0.5f
+
+                val trackColor = lerp(inactiveTrack, activeColor, t)
+                val borderColor = lerp(inactiveBorder, activeColor, t)
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(left, top),
+                    size = Size(trackW, trackH),
+                    cornerRadius = CornerRadius(corner, corner)
+                )
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(left, top),
+                    size = Size(trackW, trackH),
+                    cornerRadius = CornerRadius(corner, corner),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                val minR = 9.dp.toPx()
+                val maxR = 12.dp.toPx()
+                val thumbR = minR + (maxR - minR) * t
+                val startCx = left + 16.dp.toPx()
+                val endCx = left + trackW - 16.dp.toPx()
+                val thumbCx = startCx + (endCx - startCx) * t
+                val thumbCy = top + trackH * 0.5f
+
+                drawCircle(
+                    color = lerp(inactiveThumb, activeThumb, t),
+                    radius = thumbR,
+                    center = Offset(thumbCx, thumbCy)
+                )
+
+                if (t > 0.35f) {
+                    val alpha = ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    val s = 4.5.dp.toPx()
+                    checkPath.reset()
+                    checkPath.moveTo(thumbCx - s * 0.85f, thumbCy + s * 0.05f)
+                    checkPath.lineTo(thumbCx - s * 0.15f, thumbCy + s * 0.72f)
+                    checkPath.lineTo(thumbCx + s * 0.95f, thumbCy - s * 0.62f)
+                    drawPath(
+                        path = checkPath,
+                        color = activeColor.copy(alpha = alpha),
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
                     )
                 }
             }
-        }
-    }
+    )
 }
 
 @Composable

@@ -27,6 +27,7 @@ import com.anyshot.app.service.ScreenshotActions
 import com.anyshot.app.service.ScreenshotMonitorService
 import com.anyshot.app.service.ScreenshotPopupSuppressorService
 import com.anyshot.app.service.ZeroBatteryEngine
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,10 +36,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@Immutable
 data class VaultStats(
     val totalBytesSaved: Long = 0L,
     val totalDeletedCount: Int = 0,
@@ -47,6 +52,7 @@ data class VaultStats(
     val trashedCount: Int = 0
 )
 
+@Immutable
 data class DashboardUiState(
     val isServiceRunning: Boolean = false,
     val isZeroBatteryArmed: Boolean = false,
@@ -147,20 +153,28 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val settings: AppSettings
     )
 
-    val uiState: StateFlow<DashboardUiState> = combine(
-        engineFlow,
-        listsFlow,
-        statsFlow
-    ) { engine, lists, stats ->
-        val dupClusters = if (engine.settings.duplicateBurstDetection) {
-            val hashed = lists.publicShots
+    val settings: StateFlow<AppSettings> = userPreferences.settings
+
+    private val duplicateClustersFlow = combine(
+        repository.publicScreenshots,
+        userPreferences.settings.map { it.duplicateBurstDetection }.distinctUntilChanged()
+    ) { publicShots, detectDuplicates ->
+        if (!detectDuplicates) {
+            emptyList()
+        } else {
+            val hashed = publicShots
                 .filter { it.status != "TRASHED" && it.dHash != null }
                 .map { it.id to it.dHash!! }
             PerceptualHash.findDuplicateClusters(hashed)
-        } else {
-            emptyList()
         }
+    }.flowOn(Dispatchers.Default)
 
+    val uiState: StateFlow<DashboardUiState> = combine(
+        engineFlow,
+        listsFlow,
+        statsFlow,
+        duplicateClustersFlow
+    ) { engine, lists, stats, dupClusters ->
         DashboardUiState(
             isServiceRunning = engine.turboRunning,
             isZeroBatteryArmed = engine.zbArmed,
@@ -175,7 +189,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             duplicateClusters = dupClusters,
             stats = stats
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = DashboardUiState(settings = userPreferences.settings.value)

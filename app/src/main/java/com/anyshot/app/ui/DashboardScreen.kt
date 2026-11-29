@@ -311,7 +311,10 @@ fun DashboardScreen(
                         )
 
                         AppTab.RULES -> RulesScreen(
-                            uiState = uiState,
+                            settings = uiState.settings,
+                            isSuppressorEnabled = uiState.isSuppressorEnabled,
+                            appRules = uiState.appRules,
+                            collections = uiState.collections,
                             onSetDefaultTimerMinutes = viewModel::setDefaultTimerMinutes,
                             onSetTrashRetentionDays = viewModel::setTrashRetentionDays,
                             onSetCopyAndBurn = viewModel::setCopyAndBurnEnabled,
@@ -325,7 +328,7 @@ fun DashboardScreen(
                         )
 
                         AppTab.SETTINGS -> ControlCenterScreen(
-                            uiState = uiState,
+                            settings = uiState.settings,
                             permissions = permissions,
                             onSetMonitoringArmed = viewModel::setMonitoringArmed,
                             onSetEngineMode = viewModel::setEngineMode,

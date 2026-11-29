@@ -52,16 +52,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.data.AppRuleActionMode
 import com.anyshot.app.data.AppRuleEntity
+import com.anyshot.app.data.AppSettings
 import com.anyshot.app.data.CollectionEntity
-import com.anyshot.app.ui.DashboardUiState
 import com.anyshot.app.ui.components.NativeSectionCard
 import com.anyshot.app.ui.components.NativeSectionLabel
-import com.anyshot.app.ui.components.StatusPill
 import com.anyshot.app.ui.components.ZenithExpressiveSwitch
 import com.anyshot.app.ui.components.formatTimerPresetLabel
 import com.anyshot.app.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private val TimerPresets = listOf(0L, 1L, 5L, 15L, 60L, 1440L)
+private val TrashRetentionPresets = listOf(0 to "Off (Instant)", 7 to "7 days", 30 to "30 days")
 
 private data class InstalledAppOption(
     val packageName: String,
@@ -77,7 +79,10 @@ private data class InstalledAppOption(
  */
 @Composable
 fun RulesScreen(
-    uiState: DashboardUiState,
+    settings: AppSettings,
+    isSuppressorEnabled: Boolean,
+    appRules: List<AppRuleEntity>,
+    collections: List<CollectionEntity>,
     onSetDefaultTimerMinutes: (Long) -> Unit,
     onSetTrashRetentionDays: (Int) -> Unit,
     onSetCopyAndBurn: (Boolean) -> Unit,
@@ -92,8 +97,7 @@ fun RulesScreen(
 ) {
     val context = LocalContext.current
     val semantic = AppTheme.semantic
-    val settings = uiState.settings
-    val collectionsById = remember(uiState.collections) { uiState.collections.associateBy { it.id } }
+    val collectionsById = remember(collections) { collections.associateBy { it.id } }
 
     var showAddRuleDialog by remember { mutableStateOf(false) }
     var installedApps by remember { mutableStateOf<List<InstalledAppOption>>(emptyList()) }
@@ -123,7 +127,7 @@ fun RulesScreen(
         contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "rules_title", contentType = "header") {
             Text(
                 text = "Rules",
                 style = MaterialTheme.typography.headlineMedium,
@@ -132,19 +136,18 @@ fun RulesScreen(
         }
 
         // 1. Timers & Burn Defaults
-        item {
+        item(key = "rules_timers", contentType = "section") {
             NativeSectionLabel("Timers & Burn Defaults")
             NativeSectionCard {
                 Text("Default auto-delete timer", style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(8.dp))
-                val timerPresets = listOf(0L, 1L, 5L, 15L, 60L, 1440L)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    timerPresets.forEach { mins ->
+                    TimerPresets.forEach { mins ->
                         FilterChip(
                             selected = settings.defaultAutoDeleteMinutes == mins,
                             onClick = { onSetDefaultTimerMinutes(mins) },
@@ -159,7 +162,7 @@ fun RulesScreen(
                 Text("Soft-delete Trash retention", style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "Off (Instant)", 7 to "7 days", 30 to "30 days").forEach { (days, label) ->
+                    TrashRetentionPresets.forEach { (days, label) ->
                         FilterChip(
                             selected = settings.trashRetentionDays == days,
                             onClick = { onSetTrashRetentionDays(days) },
@@ -194,7 +197,7 @@ fun RulesScreen(
         }
 
         // 2. Per-App Rules
-        item {
+        item(key = "rules_per_app", contentType = "section") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -212,7 +215,7 @@ fun RulesScreen(
             }
 
             NativeSectionCard {
-                if (!uiState.isSuppressorEnabled) {
+                if (!isSuppressorEnabled) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = semantic.amberBg,
@@ -237,7 +240,7 @@ fun RulesScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                if (uiState.appRules.isEmpty()) {
+                if (appRules.isEmpty()) {
                     Text(
                         text = "No per-app rules yet. Add rules for banking apps (Always Keep), games (Suppress HUD), or browsers (15m auto-delete).",
                         style = MaterialTheme.typography.bodySmall,
@@ -245,7 +248,7 @@ fun RulesScreen(
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        uiState.appRules.forEach { rule ->
+                        appRules.forEach { rule ->
                             val summary = buildString {
                                 when (rule.actionMode) {
                                     AppRuleActionMode.ALWAYS_KEEP -> append("Always Keep")
@@ -293,7 +296,7 @@ fun RulesScreen(
         }
 
         // 3. Smart Privacy & Hygiene
-        item {
+        item(key = "rules_privacy", contentType = "section") {
             NativeSectionLabel("Smart Privacy & Hygiene")
             NativeSectionCard {
                 RuleToggleRow(
@@ -333,7 +336,7 @@ fun RulesScreen(
     if (showAddRuleDialog) {
         AddAppRuleDialog(
             apps = installedApps,
-            collections = uiState.collections,
+            collections = collections,
             onDismiss = { showAddRuleDialog = false },
             onSave = { rule ->
                 onSaveAppRule(rule)

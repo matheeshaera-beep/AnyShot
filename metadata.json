@@ -1,0 +1,6 @@
+{
+  "name": "Screenshot Manager",
+  "description": "Monitor and automatically schedule deletions of screenshots to keep your gallery clean.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

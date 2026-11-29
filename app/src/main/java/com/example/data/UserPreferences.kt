@@ -1,32 +1,28 @@
 package com.example.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class AppThemeMode(val key: String, val label: String) {
-    DARKROOM("darkroom", "Darkroom"),
-    DAYLIGHT("daylight", "Daylight"),
-    SYSTEM("system", "System");
+    SYSTEM("system", "System"),
+    DARK("dark", "Dark"),
+    LIGHT("light", "Light");
 
     companion object {
-        fun fromKey(key: String?): AppThemeMode =
-            entries.firstOrNull { it.key == key } ?: DARKROOM
+        fun fromKey(key: String?): AppThemeMode = when (key) {
+            "dark", "darkroom" -> DARK
+            "light", "daylight" -> LIGHT
+            else -> SYSTEM
+        }
     }
 }
 
-enum class MonitorEngineMode(val key: String, val label: String, val subtitle: String) {
-    ZERO_BATTERY(
-        key = "zero_battery",
-        label = "Zero-Battery",
-        subtitle = "OS kernel trigger • 0% idle CPU & 0 MB idle RAM"
-    ),
-    TURBO_INSTANT(
-        key = "turbo_instant",
-        label = "Turbo Instant",
-        subtitle = "Kernel inotify FileObserver • sub-50ms capture HUD"
-    );
+enum class MonitorEngineMode(val key: String, val label: String) {
+    ZERO_BATTERY("zero_battery", "Zero-Battery"),
+    TURBO_INSTANT("turbo_instant", "Turbo");
 
     companion object {
         fun fromKey(key: String?): MonitorEngineMode =
@@ -44,15 +40,16 @@ enum class HudPosition(val key: String, val label: String) {
     }
 }
 
+@Immutable
 data class UserSettings(
     val monitorArmed: Boolean = true,
     val engineMode: MonitorEngineMode = MonitorEngineMode.ZERO_BATTERY,
     val hudPosition: HudPosition = HudPosition.BOTTOM_DOCK,
     val suppressSystemPopup: Boolean = true,
-    val defaultAutoDeleteMinutes: Long = -1L, // -1 = Ask via Popup HUD
+    val defaultAutoDeleteMinutes: Long = -1L,
     val overlayEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
-    val themeMode: AppThemeMode = AppThemeMode.DARKROOM
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM
 )
 
 class UserPreferences(context: Context) {
@@ -71,7 +68,7 @@ class UserPreferences(context: Context) {
             defaultAutoDeleteMinutes = prefs.getLong(KEY_DEFAULT_MINUTES, -1L),
             overlayEnabled = prefs.getBoolean(KEY_OVERLAY_ENABLED, true),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
-            themeMode = AppThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, AppThemeMode.DARKROOM.key))
+            themeMode = AppThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.key))
         )
     }
 

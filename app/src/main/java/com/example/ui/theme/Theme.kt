@@ -1,105 +1,97 @@
 package com.example.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.AppThemeMode
 
 @Immutable
-data class DarkroomExtendedColors(
+data class SemanticColors(
     val isDark: Boolean,
-    val recessedSurface: Color,
-    val elevatedSurface: Color,
-    val gridDot: Color,
-    val hairline: Color,
-    val signalMint: Color,
-    val signalMintBg: Color,
-    val signalAmber: Color,
-    val signalAmberBg: Color,
-    val signalCrimson: Color,
-    val signalCrimsonBg: Color,
-    val signalCyan: Color,
-    val signalCyanBg: Color,
-    val signalVermilion: Color,
-    val signalVermilionBg: Color
+    val containerLow: Color,
+    val border: Color,
+    val mint: Color,
+    val mintBg: Color,
+    val amber: Color,
+    val amberBg: Color,
+    val crimson: Color,
+    val crimsonBg: Color,
+    val cyan: Color,
+    val cyanBg: Color
 )
 
-private val DarkExtended = DarkroomExtendedColors(
+private val DarkSemantic = SemanticColors(
     isDark = true,
-    recessedSurface = ObsidianRecessed,
-    elevatedSurface = ObsidianElevated,
-    gridDot = ObsidianGridDot,
-    hairline = ObsidianHairline,
-    signalMint = PhosphorMint,
-    signalMintBg = PhosphorMintBg,
-    signalAmber = AmberVolt,
-    signalAmberBg = AmberVoltBg,
-    signalCrimson = CrimsonAlert,
-    signalCrimsonBg = CrimsonAlertBg,
-    signalCyan = CyanTelemetry,
-    signalCyanBg = CyanTelemetryBg,
-    signalVermilion = ShutterVermilion,
-    signalVermilionBg = ShutterVermilionDeep
+    containerLow = NativeDarkContainer,
+    border = NativeDarkBorder,
+    mint = DarkMint,
+    mintBg = DarkMintBg,
+    amber = DarkAmber,
+    amberBg = DarkAmberBg,
+    crimson = DarkCrimson,
+    crimsonBg = DarkCrimsonBg,
+    cyan = DarkCyan,
+    cyanBg = DarkCyanBg
 )
 
-private val LightExtended = DarkroomExtendedColors(
+private val LightSemantic = SemanticColors(
     isDark = false,
-    recessedSurface = ArchivalRecessed,
-    elevatedSurface = ArchivalElevated,
-    gridDot = ArchivalGridDot,
-    hairline = ArchivalHairline,
-    signalMint = LightMint,
-    signalMintBg = LightMintBg,
-    signalAmber = LightAmber,
-    signalAmberBg = LightAmberBg,
-    signalCrimson = LightCrimson,
-    signalCrimsonBg = LightCrimsonBg,
-    signalCyan = LightCyan,
-    signalCyanBg = LightCyanBg,
-    signalVermilion = LightVermilion,
-    signalVermilionBg = LightVermilionBg
+    containerLow = NativeLightContainer,
+    border = NativeLightBorder,
+    mint = LightMint,
+    mintBg = LightMintBg,
+    amber = LightAmber,
+    amberBg = LightAmberBg,
+    crimson = LightCrimson,
+    crimsonBg = LightCrimsonBg,
+    cyan = LightCyan,
+    cyanBg = LightCyanBg
 )
 
-val LocalDarkroomColors = staticCompositionLocalOf { DarkExtended }
+val LocalSemanticColors = staticCompositionLocalOf { DarkSemantic }
 
-private val DarkroomColorScheme = darkColorScheme(
-    primary = ShutterVermilion,
-    onPrimary = Color.White,
-    primaryContainer = ShutterVermilionDeep,
-    onPrimaryContainer = ShutterVermilionBright,
-    secondary = PhosphorMint,
-    onSecondary = ObsidianVoid,
-    secondaryContainer = PhosphorMintBg,
-    onSecondaryContainer = PhosphorMint,
-    tertiary = AmberVolt,
-    onTertiary = ObsidianVoid,
-    tertiaryContainer = AmberVoltBg,
-    onTertiaryContainer = AmberVolt,
-    background = ObsidianVoid,
-    onBackground = ChalkWhite,
-    surface = ObsidianChassis,
-    onSurface = ChalkWhite,
-    surfaceVariant = ObsidianRecessed,
-    onSurfaceVariant = SteelMuted,
-    outline = SlateSubtle,
-    outlineVariant = ObsidianHairline,
-    error = CrimsonAlert,
+private val FallbackDarkScheme = darkColorScheme(
+    primary = NativeDarkPrimary,
+    onPrimary = NativeDarkOnPrimary,
+    primaryContainer = NativeDarkPrimaryContainer,
+    onPrimaryContainer = NativeDarkOnPrimaryContainer,
+    secondary = DarkMint,
+    onSecondary = NativeDarkBg,
+    secondaryContainer = DarkMintBg,
+    onSecondaryContainer = DarkMint,
+    tertiary = DarkAmber,
+    onTertiary = NativeDarkBg,
+    tertiaryContainer = DarkAmberBg,
+    onTertiaryContainer = DarkAmber,
+    background = NativeDarkBg,
+    onBackground = NativeDarkOnSurface,
+    surface = NativeDarkSurface,
+    onSurface = NativeDarkOnSurface,
+    surfaceVariant = NativeDarkContainer,
+    onSurfaceVariant = NativeDarkOnSurfaceVariant,
+    outline = NativeDarkOnSurfaceVariant,
+    outlineVariant = NativeDarkBorder,
+    error = DarkCrimson,
     onError = Color.White,
-    errorContainer = CrimsonAlertBg,
-    onErrorContainer = CrimsonAlert
+    errorContainer = DarkCrimsonBg,
+    onErrorContainer = DarkCrimson
 )
 
-private val DaylightColorScheme = lightColorScheme(
-    primary = LightVermilion,
-    onPrimary = Color.White,
-    primaryContainer = LightVermilionBg,
-    onPrimaryContainer = LightVermilion,
+private val FallbackLightScheme = lightColorScheme(
+    primary = NativeLightPrimary,
+    onPrimary = NativeLightOnPrimary,
+    primaryContainer = NativeLightPrimaryContainer,
+    onPrimaryContainer = NativeLightOnPrimaryContainer,
     secondary = LightMint,
     onSecondary = Color.White,
     secondaryContainer = LightMintBg,
@@ -108,14 +100,14 @@ private val DaylightColorScheme = lightColorScheme(
     onTertiary = Color.White,
     tertiaryContainer = LightAmberBg,
     onTertiaryContainer = LightAmber,
-    background = ArchivalPaper,
-    onBackground = CarbonInk,
-    surface = ArchivalCard,
-    onSurface = CarbonInk,
-    surfaceVariant = ArchivalRecessed,
-    onSurfaceVariant = GraphiteMuted,
-    outline = AshSubtle,
-    outlineVariant = ArchivalHairline,
+    background = NativeLightBg,
+    onBackground = NativeLightOnSurface,
+    surface = NativeLightSurface,
+    onSurface = NativeLightOnSurface,
+    surfaceVariant = NativeLightContainer,
+    onSurfaceVariant = NativeLightOnSurfaceVariant,
+    outline = NativeLightOnSurfaceVariant,
+    outlineVariant = NativeLightBorder,
     error = LightCrimson,
     onError = Color.White,
     errorContainer = LightCrimsonBg,
@@ -124,20 +116,28 @@ private val DaylightColorScheme = lightColorScheme(
 
 @Composable
 fun MyApplicationTheme(
-    themeMode: AppThemeMode = AppThemeMode.DARKROOM,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
-        AppThemeMode.DARKROOM -> true
-        AppThemeMode.DAYLIGHT -> false
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
         AppThemeMode.SYSTEM -> systemDark
     }
 
-    val colorScheme = if (useDark) DarkroomColorScheme else DaylightColorScheme
-    val extended = if (useDark) DarkExtended else LightExtended
+    val colorScheme = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        useDark -> FallbackDarkScheme
+        else -> FallbackLightScheme
+    }
 
-    CompositionLocalProvider(LocalDarkroomColors provides extended) {
+    val semantic = if (useDark) DarkSemantic else LightSemantic
+
+    CompositionLocalProvider(LocalSemanticColors provides semantic) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
@@ -146,7 +146,7 @@ fun MyApplicationTheme(
     }
 }
 
-object DarkroomTheme {
-    val colors: DarkroomExtendedColors
-        @Composable get() = LocalDarkroomColors.current
+object AppTheme {
+    val semantic: SemanticColors
+        @Composable get() = LocalSemanticColors.current
 }

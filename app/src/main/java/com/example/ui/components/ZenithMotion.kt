@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -72,52 +72,47 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.DarkroomTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Zenith-inspired Material 3 Expressive Spring Motion System.
- * Organic overshoot, shape morphing, sliding spring pills, and tactile press compression.
+ * 120Hz GPU-accelerated Zenith Expressive Spring Motion System.
+ * All sliding pills, press rebounds, and reveals animate via GPU RenderNode transforms
+ * (graphicsLayer translationX/translationY/scale/alpha) with zero per-frame relayout.
  */
 object ZenithSprings {
     val SpatialBouncy = spring<IntOffset>(
         dampingRatio = 0.72f,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = 460f
     )
     val DpBouncy = spring<Dp>(
-        dampingRatio = 0.68f,
-        stiffness = Spring.StiffnessMedium
-    )
-    val DpSnappy = spring<Dp>(
-        dampingRatio = 0.78f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.70f,
+        stiffness = 480f
     )
     val FloatBouncy = spring<Float>(
-        dampingRatio = 0.58f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.62f,
+        stiffness = 520f
+    )
+    val FloatPillGlide = spring<Float>(
+        dampingRatio = 0.72f,
+        stiffness = 460f
     )
     val FloatGentle = spring<Float>(
-        dampingRatio = 0.80f,
-        stiffness = Spring.StiffnessMediumLow
-    )
-    val SnappyFloat = spring<Float>(
-        dampingRatio = 0.72f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.84f,
+        stiffness = 380f
     )
     val ColorSmooth = spring<Color>(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = 440f
     )
 }
 
 /**
- * Expressive bouncy press-scale interaction inspired by Zenith.
- * Smoothly compresses on touch-down and rebounds with spring overshoot on release.
+ * Tactile spring compression & rebound via GPU graphicsLayer (0 layout invalidation).
  */
 fun Modifier.zenithBounceClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.92f,
+    pressedScale: Float = 0.93f,
     hapticEnabled: Boolean = true,
     hapticType: HapticFeedbackType = HapticFeedbackType.TextHandleMove,
     onClick: () -> Unit
@@ -128,7 +123,7 @@ fun Modifier.zenithBounceClickable(
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) pressedScale else 1f,
         animationSpec = ZenithSprings.FloatBouncy,
-        label = "zenith_press_scale"
+        label = "zenith_scale"
     )
 
     this
@@ -150,22 +145,22 @@ fun Modifier.zenithBounceClickable(
 }
 
 /**
- * Directional horizontal expressive tab transition (shared-axis slide + subtle scale + fade).
+ * Shared-axis horizontal expressive tab transition tuned for 120Hz smoothness.
  */
 fun zenithTabTransition(forward: Boolean): ContentTransform {
     val enter = slideInHorizontally(
         animationSpec = ZenithSprings.SpatialBouncy,
-        initialOffsetX = { fullWidth -> if (forward) fullWidth / 5 else -fullWidth / 5 }
+        initialOffsetX = { fullWidth -> if (forward) fullWidth / 6 else -fullWidth / 6 }
     ) + scaleIn(
-        initialScale = 0.96f,
+        initialScale = 0.97f,
         animationSpec = ZenithSprings.FloatGentle
     ) + fadeIn(animationSpec = ZenithSprings.FloatGentle)
 
     val exit = slideOutHorizontally(
         animationSpec = ZenithSprings.SpatialBouncy,
-        targetOffsetX = { fullWidth -> if (forward) -fullWidth / 6 else fullWidth / 6 }
+        targetOffsetX = { fullWidth -> if (forward) -fullWidth / 7 else fullWidth / 7 }
     ) + scaleOut(
-        targetScale = 0.97f,
+        targetScale = 0.975f,
         animationSpec = ZenithSprings.FloatGentle
     ) + fadeOut(animationSpec = ZenithSprings.FloatGentle)
 
@@ -177,8 +172,7 @@ fun zenithTabTransition(forward: Boolean): ContentTransform {
 }
 
 /**
- * Staggered spring entrance reveal for dashboard & settings cards.
- * Runs once per composition with zero idle overhead.
+ * One-shot GPU staggered entrance reveal (zero idle frame cost once settled).
  */
 @Composable
 fun ZenithStaggeredReveal(
@@ -187,25 +181,12 @@ fun ZenithStaggeredReveal(
     content: @Composable () -> Unit
 ) {
     val progress = remember { Animatable(0f) }
-    val offsetPx = remember { Animatable(26f) }
+    val offsetPx = remember { Animatable(22f) }
 
     LaunchedEffect(Unit) {
-        delay((index * 45L).coerceAtMost(220L))
-        launch {
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = ZenithSprings.FloatGentle
-            )
-        }
-        launch {
-            offsetPx.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.72f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-        }
+        delay((index * 36L).coerceAtMost(180L))
+        launch { progress.animateTo(1f, ZenithSprings.FloatGentle) }
+        launch { offsetPx.animateTo(0f, ZenithSprings.FloatPillGlide) }
     }
 
     Box(
@@ -213,7 +194,7 @@ fun ZenithStaggeredReveal(
             val p = progress.value
             alpha = p.coerceIn(0f, 1f)
             translationY = offsetPx.value
-            val s = 0.965f + (0.035f * p)
+            val s = 0.97f + (0.03f * p)
             scaleX = s
             scaleY = s
         }
@@ -223,7 +204,7 @@ fun ZenithStaggeredReveal(
 }
 
 /**
- * Breathing live indicator dot that sleeps completely (0 animation ticks) when not active.
+ * Subtle live status pulse that runs strictly when active (0 GPU ticks when idle).
  */
 @Composable
 fun ZenithPulsingDot(
@@ -235,7 +216,7 @@ fun ZenithPulsingDot(
     val activeColor by animateColorAsState(
         targetValue = color,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "pulsing_dot_color"
+        label = "dot_color"
     )
 
     if (!isLive) {
@@ -247,24 +228,24 @@ fun ZenithPulsingDot(
         return
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "live_beacon")
+    val infiniteTransition = rememberInfiniteTransition(label = "live_dot")
     val haloScale by infiniteTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 2.2f,
+        targetValue = 2.1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "beacon_scale"
+        label = "dot_scale"
     )
     val haloAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.55f,
+        initialValue = 0.50f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "beacon_alpha"
+        label = "dot_alpha"
     )
 
     Box(
@@ -290,7 +271,7 @@ fun ZenithPulsingDot(
 }
 
 /**
- * Rolling odometer-style animated text readout for stats & counters.
+ * Rolling odometer counter for stats & counts.
  */
 @Composable
 fun ZenithRollingText(
@@ -302,30 +283,19 @@ fun ZenithRollingText(
     AnimatedContent(
         targetState = text,
         transitionSpec = {
-            (slideInVertically(
-                animationSpec = ZenithSprings.SpatialBouncy,
-                initialOffsetY = { it / 2 }
-            ) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
-                (slideOutVertically(
-                    animationSpec = ZenithSprings.SpatialBouncy,
-                    targetOffsetY = { -it / 2 }
-                ) + fadeOut(ZenithSprings.FloatGentle))
+            (slideInVertically(ZenithSprings.SpatialBouncy) { it / 2 } + fadeIn(ZenithSprings.FloatGentle)) togetherWith
+                (slideOutVertically(ZenithSprings.SpatialBouncy) { -it / 2 } + fadeOut(ZenithSprings.FloatGentle))
         },
-        label = "zenith_rolling_text",
+        label = "rolling_text",
         modifier = modifier
     ) { target ->
-        Text(
-            text = target,
-            style = style,
-            color = color,
-            maxLines = 1
-        )
+        Text(text = target, style = style, color = color, maxLines = 1)
     }
 }
 
 /**
- * Zenith Sliding Pill Segmented Control.
- * Glides a single expressive capsule across segments with bouncy spring physics.
+ * 120fps GPU-gliding segmented pill selector.
+ * Uses graphicsLayer translationX so switching options never triggers layout passes.
  */
 @Composable
 fun <T> ZenithSlidingSegmentedControl(
@@ -336,39 +306,40 @@ fun <T> ZenithSlidingSegmentedControl(
     modifier: Modifier = Modifier,
     iconProvider: ((T) -> ImageVector?)? = null,
     testTagProvider: ((T) -> String)? = null,
-    activeAccentColor: Color = DarkroomTheme.colors.signalVermilion,
+    activeAccentColor: Color = MaterialTheme.colorScheme.primary,
     height: Dp = 44.dp,
     hapticsEnabled: Boolean = true
 ) {
-    val extended = DarkroomTheme.colors
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
+    val density = LocalDensity.current
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(14.dp))
-            .background(extended.recessedSurface)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(4.dp)
     ) {
         val count = items.size.coerceAtLeast(1)
         val segmentWidth = maxWidth / count
-        val indicatorOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = ZenithSprings.DpBouncy,
-            label = "segment_pill_offset"
+        val targetOffsetPx = with(density) { (segmentWidth * selectedIndex).toPx() }
+        val animatedOffsetPx by animateFloatAsState(
+            targetValue = targetOffsetPx,
+            animationSpec = ZenithSprings.FloatPillGlide,
+            label = "pill_tx"
         )
 
-        // Gliding spring pill
-        Box(
+        // Pure GPU-translated floating pill
+        Surface(
             modifier = Modifier
-                .offset(x = indicatorOffset)
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, extended.hairline, RoundedCornerShape(10.dp))
-        )
+                .graphicsLayer { translationX = animatedOffsetPx },
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 1.dp
+        ) {}
 
         Row(modifier = Modifier.fillMaxSize()) {
             items.forEach { item ->
@@ -376,12 +347,12 @@ fun <T> ZenithSlidingSegmentedControl(
                 val textColor by animateColorAsState(
                     targetValue = if (isSelected) activeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = ZenithSprings.ColorSmooth,
-                    label = "segment_text_color"
+                    label = "seg_color"
                 )
                 val itemScale by animateFloatAsState(
-                    targetValue = if (isSelected) 1.03f else 0.97f,
+                    targetValue = if (isSelected) 1.02f else 0.98f,
                     animationSpec = ZenithSprings.FloatBouncy,
-                    label = "segment_scale"
+                    label = "seg_scale"
                 )
                 val icon = iconProvider?.invoke(item)
                 val tag = testTagProvider?.invoke(item)
@@ -392,7 +363,7 @@ fun <T> ZenithSlidingSegmentedControl(
                         .fillMaxHeight()
                         .then(if (tag != null) Modifier.testTag(tag) else Modifier)
                         .zenithBounceClickable(
-                            pressedScale = 0.93f,
+                            pressedScale = 0.94f,
                             hapticEnabled = hapticsEnabled,
                             onClick = { onSelect(item) }
                         ),
@@ -413,13 +384,13 @@ fun <T> ZenithSlidingSegmentedControl(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = textColor,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                         }
                         Text(
                             text = labelProvider(item),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelLarge,
                             color = textColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -432,7 +403,7 @@ fun <T> ZenithSlidingSegmentedControl(
 }
 
 /**
- * Zenith Expressive Pill Switch with spring thumb travel, press stretch, and check morph.
+ * Material 3 Expressive Switch with GPU-translated bouncy thumb, press stretch, and check morph.
  */
 @Composable
 fun ZenithExpressiveSwitch(
@@ -440,50 +411,50 @@ fun ZenithExpressiveSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     hapticsEnabled: Boolean = true,
-    activeColor: Color = DarkroomTheme.colors.signalVermilion
+    activeColor: Color = MaterialTheme.colorScheme.primary
 ) {
-    val extended = DarkroomTheme.colors
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val trackColor by animateColorAsState(
-        targetValue = if (checked) activeColor else extended.recessedSurface,
+        targetValue = if (checked) activeColor else MaterialTheme.colorScheme.surfaceVariant,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "switch_track"
+        label = "sw_track"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (checked) activeColor else extended.hairline,
+        targetValue = if (checked) activeColor else MaterialTheme.colorScheme.outlineVariant,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "switch_border"
+        label = "sw_border"
     )
     val thumbSize by animateDpAsState(
         targetValue = if (checked) 24.dp else 18.dp,
         animationSpec = ZenithSprings.DpBouncy,
-        label = "switch_thumb_size"
+        label = "sw_thumb_size"
     )
     val thumbWidth by animateDpAsState(
-        targetValue = when {
-            isPressed -> thumbSize + 5.dp
-            else -> thumbSize
-        },
+        targetValue = if (isPressed) thumbSize + 5.dp else thumbSize,
         animationSpec = ZenithSprings.DpBouncy,
-        label = "switch_thumb_stretch"
+        label = "sw_thumb_width"
     )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) (54.dp - thumbWidth - 4.dp) else 6.dp,
-        animationSpec = ZenithSprings.DpBouncy,
-        label = "switch_thumb_offset"
+    val targetThumbX = with(density) {
+        (if (checked) (52.dp - thumbWidth - 4.dp) else 6.dp).toPx()
+    }
+    val thumbTx by animateFloatAsState(
+        targetValue = targetThumbX,
+        animationSpec = ZenithSprings.FloatPillGlide,
+        label = "sw_thumb_tx"
     )
     val thumbColor by animateColorAsState(
-        targetValue = if (checked) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "switch_thumb_color"
+        label = "sw_thumb_color"
     )
 
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -499,7 +470,7 @@ fun ZenithExpressiveSwitch(
     ) {
         Box(
             modifier = Modifier
-                .width(54.dp)
+                .width(52.dp)
                 .height(32.dp)
                 .clip(CircleShape)
                 .background(trackColor)
@@ -508,7 +479,7 @@ fun ZenithExpressiveSwitch(
         ) {
             Box(
                 modifier = Modifier
-                    .offset(x = thumbOffset)
+                    .graphicsLayer { translationX = thumbTx }
                     .width(thumbWidth)
                     .height(thumbSize)
                     .clip(CircleShape)
@@ -521,7 +492,7 @@ fun ZenithExpressiveSwitch(
                         (scaleIn(ZenithSprings.FloatBouncy) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
                             (scaleOut(ZenithSprings.FloatGentle) + fadeOut(ZenithSprings.FloatGentle))
                     },
-                    label = "switch_check_icon"
+                    label = "sw_check"
                 ) { isOn ->
                     if (isOn) {
                         Icon(
@@ -538,7 +509,7 @@ fun ZenithExpressiveSwitch(
 }
 
 /**
- * Pure icon-only tactile pod button with Zenith shape-morph press & spring bounce.
+ * Pure icon-only tactile pod with expressive press corner morph & GPU spring rebound.
  */
 @Composable
 fun ZenithIconActionPod(
@@ -547,9 +518,9 @@ fun ZenithIconActionPod(
     containerColor: Color,
     iconTint: Color,
     borderColor: Color = Color.Transparent,
-    size: Dp = 48.dp,
-    iconSize: Dp = 21.dp,
-    cornerRadius: Dp = 16.dp,
+    size: Dp = 46.dp,
+    iconSize: Dp = 20.dp,
+    cornerRadius: Dp = 15.dp,
     hapticEnabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -559,19 +530,19 @@ fun ZenithIconActionPod(
     val haptic = LocalHapticFeedback.current
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.86f else 1f,
+        targetValue = if (isPressed) 0.87f else 1f,
         animationSpec = ZenithSprings.FloatBouncy,
-        label = "pod_press_scale"
+        label = "pod_scale"
     )
     val morphedCorner by animateDpAsState(
         targetValue = if (isPressed) (cornerRadius + 8.dp).coerceAtMost(size / 2) else cornerRadius,
         animationSpec = ZenithSprings.DpBouncy,
-        label = "pod_corner_morph"
+        label = "pod_corner"
     )
     val animContainer by animateColorAsState(
         targetValue = containerColor,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "pod_container"
+        label = "pod_bg"
     )
     val animTint by animateColorAsState(
         targetValue = iconTint,
@@ -610,7 +581,7 @@ fun ZenithIconActionPod(
                     (scaleIn(ZenithSprings.FloatBouncy, initialScale = 0.6f) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
                         (scaleOut(ZenithSprings.FloatGentle, targetScale = 0.6f) + fadeOut(ZenithSprings.FloatGentle))
                 },
-                label = "pod_icon_morph"
+                label = "pod_icon"
             ) { targetIcon ->
                 Icon(
                     imageVector = targetIcon,

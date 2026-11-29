@@ -28,9 +28,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Zero-Battery Engine:
- * - Uses Android System Server's JobScheduler TriggerContentUri to watch MediaStore with
- *   0% idle CPU, 0 MB idle RAM, and 0% battery drain (app process does not even stay alive!).
- * - Uses OS AlarmManager for timed auto-deletions instead of keeping a background coroutine loop running.
+ * Uses OS JobScheduler TriggerContentUri for 0% idle battery/RAM monitoring
+ * and AlarmManager for scheduled auto-deletions.
  */
 object ZeroBatteryEngine {
 
@@ -52,19 +51,18 @@ object ZeroBatteryEngine {
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
         val component = ComponentName(context, ScreenshotTriggerJobService::class.java)
 
-        val builder = JobInfo.Builder(JOB_ID_SCREENSHOT_TRIGGER, component)
+        val job = JobInfo.Builder(JOB_ID_SCREENSHOT_TRIGGER, component)
             .addTriggerContentUri(
                 JobInfo.TriggerContentUri(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                     JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS
                 )
             )
-            // Fire as fast as Android allows once the screenshot hits MediaStore
             .setTriggerContentUpdateDelay(0L)
-            .setTriggerContentMaxDelay(120L)
+            .setTriggerContentMaxDelay(45L)
+            .build()
 
-        val result = scheduler.schedule(builder.build())
-        _isZeroBatteryArmed.value = (result == JobScheduler.RESULT_SUCCESS)
+        _isZeroBatteryArmed.value = (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS)
     }
 
     fun disarmZeroBatteryWatcher(context: Context) {
@@ -133,10 +131,6 @@ object ZeroBatteryEngine {
     }
 }
 
-/**
- * Triggered directly by Android System Server when a new image is written to MediaStore.
- * Runs for ~50-200ms, shows the floating icon HUD if it's a screenshot, re-arms itself, and exits!
- */
 class ScreenshotTriggerJobService : JobService() {
 
     private val jobScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -157,11 +151,13 @@ class ScreenshotTriggerJobService : JobService() {
 
                 if (detected != null) {
                     val settings = app.userPreferences.settings.value
+                    if (settings.suppressSystemPopup) {
+                        ScreenshotPopupSuppressorService.requestImmediateSweep()
+                    }
                     val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
                         Settings.canDrawOverlays(applicationContext)
 
                     if (settings.overlayEnabled && canOverlay) {
-                        // Launch transient HUD host service (self-terminates right after user acts!)
                         val hudIntent = Intent(applicationContext, ScreenshotMonitorService::class.java).apply {
                             action = ScreenshotMonitorService.ACTION_SHOW_HUD
                             putExtra(ScreenshotMonitorService.EXTRA_SCREENSHOT_ID, detected.id)
@@ -170,7 +166,6 @@ class ScreenshotTriggerJobService : JobService() {
                     }
                 }
             } finally {
-                // Immediately re-arm Zero-Battery trigger so next screenshot wakes us too!
                 val settings = app.userPreferences.settings.value
                 if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
                     ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
@@ -192,9 +187,6 @@ class ScreenshotTriggerJobService : JobService() {
     }
 }
 
-/**
- * Wakes briefly via OS AlarmManager to delete an expired screenshot with 0% idle battery usage.
- */
 class DeletionAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ZeroBatteryEngine.ACTION_EXECUTE_SCHEDULED_DELETE) return
@@ -208,7 +200,6 @@ class DeletionAlarmReceiver : BroadcastReceiver() {
             try {
                 val screenshot = app.repository.getScreenshotById(screenshotId)
                 if (screenshot != null && screenshot.status == "PENDING" && screenshot.deletionTime > 0L) {
-                    app.repository.addLog("Scheduled timer reached — purging ${screenshot.fileName}", "INFO")
                     app.repository.deleteScreenshotPhysically(context.applicationContext, screenshot)
                 }
             } finally {
@@ -218,9 +209,6 @@ class DeletionAlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/**
- * Re-arms the Zero-Battery watcher & pending deletion alarms automatically after device reboot.
- */
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return

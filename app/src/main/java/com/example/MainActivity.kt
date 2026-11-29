@@ -1,7 +1,9 @@
 package com.example
 
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -20,9 +22,11 @@ import com.example.ui.DashboardViewModel
 import com.example.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        requestMaxRefreshRate()
 
         val app = application as ScreenshotApplication
         val viewModel = ViewModelProvider(
@@ -34,8 +38,8 @@ class MainActivity : ComponentActivity() {
             val settings by viewModel.userSettings.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val useDark = when (settings.themeMode) {
-                AppThemeMode.DARKROOM -> true
-                AppThemeMode.DAYLIGHT -> false
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
                 AppThemeMode.SYSTEM -> systemDark
             }
 
@@ -59,6 +63,32 @@ class MainActivity : ComponentActivity() {
                     DashboardScreen(viewModel = viewModel)
                 }
             }
+        }
+    }
+
+    /**
+     * Unlocks native 90Hz / 120Hz / 144Hz display refresh rate on OEM devices that otherwise cap
+     * third-party Compose apps to 60Hz, and enables hardware-accelerated GPU window rendering.
+     */
+    private fun requestMaxRefreshRate() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return
+
+        val bestMode = activeDisplay.supportedModes
+            .filter { it.physicalWidth == activeDisplay.mode.physicalWidth && it.physicalHeight == activeDisplay.mode.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+
+        if (bestMode != null && bestMode.refreshRate > 60f) {
+            val attrs = window.attributes
+            attrs.preferredDisplayModeId = bestMode.modeId
+            attrs.preferredRefreshRate = bestMode.refreshRate
+            window.attributes = attrs
         }
     }
 }

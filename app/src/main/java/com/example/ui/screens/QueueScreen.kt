@@ -14,7 +14,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,19 +32,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,24 +65,23 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ScreenshotEntity
 import com.example.data.ThumbnailCache
 import com.example.ui.VaultFilter
-import com.example.ui.components.SegmentedCountdownStrip
+import com.example.ui.components.CountdownProgressBar
 import com.example.ui.components.ZenithIconActionPod
 import com.example.ui.components.ZenithSlidingSegmentedControl
 import com.example.ui.components.ZenithSprings
 import com.example.ui.components.zenithBounceClickable
 import com.example.ui.formatBytes
-import com.example.ui.theme.DarkroomTheme
+import com.example.ui.theme.AppTheme
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
 
-fun LazyListScope.vaultContactSheetSection(
+fun LazyListScope.screenshotFeedSection(
     screenshots: List<ScreenshotEntity>,
     activeFilter: VaultFilter,
     pendingCount: Int,
@@ -94,7 +89,6 @@ fun LazyListScope.vaultContactSheetSection(
     hapticsEnabled: Boolean,
     onSelectFilter: (VaultFilter) -> Unit,
     onKeepAllPending: () -> Unit,
-    onSimulateCapture: () -> Unit,
     onInspectFrame: (ScreenshotEntity) -> Unit,
     onKeepForever: (Long) -> Unit,
     onDeleteImmediately: (ScreenshotEntity) -> Unit,
@@ -103,8 +97,8 @@ fun LazyListScope.vaultContactSheetSection(
     onEdit: (ScreenshotEntity) -> Unit,
     onCopy: (ScreenshotEntity) -> Unit
 ) {
-    item(key = "vault_header") {
-        VaultFilterHeader(
+    item(key = "feed_header") {
+        FeedFilterHeader(
             activeFilter = activeFilter,
             pendingCount = pendingCount,
             hapticsEnabled = hapticsEnabled,
@@ -114,10 +108,9 @@ fun LazyListScope.vaultContactSheetSection(
     }
 
     if (screenshots.isEmpty()) {
-        item(key = "vault_empty") {
-            DarkroomEmptyVaultCard(
+        item(key = "feed_empty") {
+            EmptyScreenshotsCard(
                 activeFilter = activeFilter,
-                onSimulateCapture = onSimulateCapture,
                 modifier = Modifier.animateItem(
                     fadeInSpec = ZenithSprings.FloatGentle,
                     placementSpec = ZenithSprings.SpatialBouncy,
@@ -130,7 +123,7 @@ fun LazyListScope.vaultContactSheetSection(
             items = screenshots,
             key = { it.id }
         ) { frame ->
-            ContactSheetFrameCard(
+            ScreenshotItemCard(
                 screenshot = frame,
                 nowMillis = nowMillis,
                 hapticsEnabled = hapticsEnabled,
@@ -152,14 +145,14 @@ fun LazyListScope.vaultContactSheetSection(
 }
 
 @Composable
-private fun VaultFilterHeader(
+private fun FeedFilterHeader(
     activeFilter: VaultFilter,
     pendingCount: Int,
     hapticsEnabled: Boolean,
     onSelectFilter: (VaultFilter) -> Unit,
     onKeepAllPending: () -> Unit
 ) {
-    val extended = DarkroomTheme.colors
+    val semantic = AppTheme.semantic
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -171,28 +164,32 @@ private fun VaultFilterHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "CONTACT SHEET",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                text = "Screenshots",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
             )
 
-            if (activeFilter == VaultFilter.PENDING && pendingCount > 1) {
+            AnimatedVisibility(
+                visible = activeFilter == VaultFilter.PENDING && pendingCount > 1,
+                enter = scaleIn(ZenithSprings.FloatBouncy) + fadeIn(ZenithSprings.FloatGentle),
+                exit = scaleOut(ZenithSprings.FloatGentle) + fadeOut(ZenithSprings.FloatGentle)
+            ) {
                 TextButton(
                     onClick = onKeepAllPending,
                     modifier = Modifier.testTag("keep_all_pending_button"),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Lock,
+                        imageVector = Icons.Rounded.Lock,
                         contentDescription = "Keep all",
-                        tint = extended.signalMint,
-                        modifier = Modifier.size(14.dp)
+                        tint = semantic.mint,
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = stringResource(R.string.action_keep_all),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = extended.signalMint
+                        style = MaterialTheme.typography.labelLarge,
+                        color = semantic.mint
                     )
                 }
             }
@@ -204,14 +201,14 @@ private fun VaultFilterHeader(
             onSelect = onSelectFilter,
             labelProvider = { it.label },
             testTagProvider = { "vault_filter_${it.name.lowercase()}" },
-            height = 42.dp,
+            height = 44.dp,
             hapticsEnabled = hapticsEnabled
         )
     }
 }
 
 @Composable
-private fun ContactSheetFrameCard(
+private fun ScreenshotItemCard(
     screenshot: ScreenshotEntity,
     nowMillis: Long,
     hapticsEnabled: Boolean,
@@ -225,7 +222,7 @@ private fun ContactSheetFrameCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val extended = DarkroomTheme.colors
+    val semantic = AppTheme.semantic
     var showReschedule by remember { mutableStateOf(false) }
     var copiedFeedback by remember { mutableStateOf(false) }
 
@@ -252,7 +249,7 @@ private fun ContactSheetFrameCard(
     }
 
     val capturedLabel = remember(screenshot.capturedTime) {
-        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(screenshot.capturedTime))
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(screenshot.capturedTime))
     }
 
     val isPending = screenshot.status == "PENDING"
@@ -260,16 +257,19 @@ private fun ContactSheetFrameCard(
     val isDeleted = screenshot.status == "DELETED"
     val hasActiveTimer = isPending && screenshot.deletionTime > 0L
 
+    val cardBorder by animateColorAsState(
+        targetValue = if (hasActiveTimer) semantic.amber.copy(alpha = 0.40f) else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = ZenithSprings.ColorSmooth,
+        label = "item_border"
+    )
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("frame_card_${screenshot.id}"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (hasActiveTimer) extended.signalAmber.copy(alpha = 0.45f) else extended.hairline
-        )
+        border = BorderStroke(1.dp, cardBorder)
     ) {
         Column(
             modifier = Modifier
@@ -278,119 +278,82 @@ private fun ContactSheetFrameCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "FRM #${screenshot.id.toString().padStart(3, '0')}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extended.signalVermilion
-                    )
-                    Text(
-                        text = "• $capturedLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (screenshot.fileSizeBytes > 0L) {
-                        Text(
-                            text = "• ${formatBytes(screenshot.fileSizeBytes)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                StatusPillBadge(status = screenshot.status, hasTimer = hasActiveTimer)
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 62.dp, height = 84.dp)
+                        .size(width = 58.dp, height = 78.dp)
                         .zenithBounceClickable(
                             pressedScale = 0.92f,
                             hapticEnabled = hapticsEnabled,
                             onClick = onInspect
                         )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(extended.recessedSurface)
-                        .border(1.dp, extended.hairline, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .testTag("frame_thumbnail_${screenshot.id}"),
                     contentAlignment = Alignment.Center
                 ) {
                     bitmap?.let { bmp ->
                         Image(
                             bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Inspect ${screenshot.fileName}",
+                            contentDescription = screenshot.fileName,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
                     } ?: Icon(
-                        imageVector = Icons.Default.Image,
-                        contentDescription = "No preview",
+                        imageVector = Icons.Rounded.Image,
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier.size(22.dp)
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = screenshot.fileName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusChip(status = screenshot.status, hasTimer = hasActiveTimer)
+                    }
+
+                    Spacer(modifier = Modifier.height(3.dp))
+
+                    val meta = if (screenshot.fileSizeBytes > 0L) {
+                        "$capturedLabel · ${formatBytes(screenshot.fileSizeBytes)}"
+                    } else {
+                        capturedLabel
+                    }
                     Text(
-                        text = screenshot.fileName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    when {
-                        hasActiveTimer -> {
-                            SegmentedCountdownStrip(
-                                capturedTime = screenshot.capturedTime,
-                                deletionTime = screenshot.deletionTime,
-                                nowMillis = nowMillis,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        isPending -> {
-                            Text(
-                                text = "Awaiting action",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        isKept -> {
-                            Text(
-                                text = "Saved permanently",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = extended.signalMint
-                            )
-                        }
-                        isDeleted -> {
-                            Text(
-                                text = "Removed from device",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    if (hasActiveTimer) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CountdownProgressBar(
+                            capturedTime = screenshot.capturedTime,
+                            deletionTime = screenshot.deletionTime,
+                            nowMillis = nowMillis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Pure Icon-Only Tactile Action Row (matches Floating HUD language!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -398,12 +361,12 @@ private fun ContactSheetFrameCard(
             ) {
                 ZenithIconActionPod(
                     icon = Icons.Rounded.DeleteOutline,
-                    contentDescription = if (isDeleted) "Remove Record" else "Purge Now",
-                    containerColor = extended.signalCrimsonBg,
-                    iconTint = extended.signalCrimson,
+                    contentDescription = if (isDeleted) "Remove Record" else "Delete Now",
+                    containerColor = semantic.crimsonBg,
+                    iconTint = semantic.crimson,
                     size = 44.dp,
                     iconSize = 19.dp,
-                    cornerRadius = 13.dp,
+                    cornerRadius = 14.dp,
                     hapticEnabled = hapticsEnabled,
                     onClick = onDeleteImmediately,
                     modifier = Modifier.testTag("frame_purge_${screenshot.id}")
@@ -412,12 +375,12 @@ private fun ContactSheetFrameCard(
                 if (!isDeleted) {
                     ZenithIconActionPod(
                         icon = Icons.Rounded.Timer,
-                        contentDescription = "Schedule Auto-Delete",
-                        containerColor = if (showReschedule) extended.signalAmber else extended.signalAmberBg,
-                        iconTint = if (showReschedule) Color.White else extended.signalAmber,
+                        contentDescription = "Auto-delete timer",
+                        containerColor = if (showReschedule) semantic.amber else semantic.amberBg,
+                        iconTint = if (showReschedule) Color.White else semantic.amber,
                         size = 44.dp,
                         iconSize = 19.dp,
-                        cornerRadius = 13.dp,
+                        cornerRadius = 14.dp,
                         hapticEnabled = hapticsEnabled,
                         onClick = { showReschedule = !showReschedule },
                         modifier = Modifier.testTag("frame_timer_toggle_${screenshot.id}")
@@ -425,37 +388,36 @@ private fun ContactSheetFrameCard(
 
                     ZenithIconActionPod(
                         icon = Icons.Rounded.Share,
-                        contentDescription = "Share Screenshot",
-                        containerColor = extended.signalCyanBg,
-                        iconTint = extended.signalCyan,
+                        contentDescription = "Share",
+                        containerColor = semantic.cyanBg,
+                        iconTint = semantic.cyan,
                         size = 44.dp,
                         iconSize = 18.dp,
-                        cornerRadius = 13.dp,
+                        cornerRadius = 14.dp,
                         hapticEnabled = hapticsEnabled,
                         onClick = onShare
                     )
 
                     ZenithIconActionPod(
                         icon = Icons.Rounded.Edit,
-                        contentDescription = "Edit Screenshot",
-                        containerColor = extended.signalVermilionBg,
-                        iconTint = extended.signalVermilion,
+                        contentDescription = "Edit",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                         size = 44.dp,
                         iconSize = 18.dp,
-                        cornerRadius = 13.dp,
+                        cornerRadius = 14.dp,
                         hapticEnabled = hapticsEnabled,
                         onClick = onEdit
                     )
 
                     ZenithIconActionPod(
                         icon = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy to Clipboard",
-                        containerColor = if (copiedFeedback) extended.signalMintBg else extended.recessedSurface,
-                        iconTint = if (copiedFeedback) extended.signalMint else MaterialTheme.colorScheme.onSurface,
-                        borderColor = if (copiedFeedback) extended.signalMint.copy(alpha = 0.4f) else extended.hairline,
+                        contentDescription = "Copy",
+                        containerColor = if (copiedFeedback) semantic.mintBg else MaterialTheme.colorScheme.surfaceVariant,
+                        iconTint = if (copiedFeedback) semantic.mint else MaterialTheme.colorScheme.onSurface,
                         size = 44.dp,
                         iconSize = 18.dp,
-                        cornerRadius = 13.dp,
+                        cornerRadius = 14.dp,
                         hapticEnabled = hapticsEnabled,
                         onClick = {
                             onCopy()
@@ -467,11 +429,11 @@ private fun ContactSheetFrameCard(
                         ZenithIconActionPod(
                             icon = Icons.Rounded.BookmarkAdded,
                             contentDescription = "Keep Forever",
-                            containerColor = extended.signalMintBg,
-                            iconTint = extended.signalMint,
+                            containerColor = semantic.mintBg,
+                            iconTint = semantic.mint,
                             size = 44.dp,
                             iconSize = 19.dp,
-                            cornerRadius = 13.dp,
+                            cornerRadius = 14.dp,
                             hapticEnabled = hapticsEnabled,
                             onClick = onKeepForever,
                             modifier = Modifier.testTag("frame_keep_${screenshot.id}")
@@ -491,8 +453,7 @@ private fun ContactSheetFrameCard(
                         .padding(top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val presets = listOf(1L to "1M", 5L to "5M", 15L to "15M", 60L to "1H", 1440L to "24H")
-                    presets.forEach { (minutes, label) ->
+                    listOf(1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h").forEach { (minutes, label) ->
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -505,16 +466,15 @@ private fun ContactSheetFrameCard(
                                         showReschedule = false
                                     }
                                 )
-                                .clip(RoundedCornerShape(10.dp)),
-                            shape = RoundedCornerShape(10.dp),
-                            color = extended.signalAmberBg,
-                            border = BorderStroke(1.dp, extended.signalAmber.copy(alpha = 0.35f))
+                                .clip(RoundedCornerShape(12.dp)),
+                            shape = RoundedCornerShape(12.dp),
+                            color = semantic.amberBg
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = extended.signalAmber
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = semantic.amber
                                 )
                             }
                         }
@@ -526,20 +486,20 @@ private fun ContactSheetFrameCard(
 }
 
 @Composable
-private fun StatusPillBadge(status: String, hasTimer: Boolean) {
-    val extended = DarkroomTheme.colors
+private fun StatusChip(status: String, hasTimer: Boolean) {
+    val semantic = AppTheme.semantic
     val (bg, fg, label) = when {
-        status == "KEPT" -> Triple(extended.signalMintBg, extended.signalMint, "KEPT")
-        status == "DELETED" -> Triple(extended.recessedSurface, MaterialTheme.colorScheme.onSurfaceVariant, "PURGED")
-        hasTimer -> Triple(extended.signalAmberBg, extended.signalAmber, "ARMED")
-        else -> Triple(extended.signalCyanBg, extended.signalCyan, "STAGED")
+        status == "KEPT" -> Triple(semantic.mintBg, semantic.mint, "Kept")
+        status == "DELETED" -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Deleted")
+        hasTimer -> Triple(semantic.amberBg, semantic.amber, "Timed")
+        else -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, "Pending")
     }
-    val animBg by animateColorAsState(bg, ZenithSprings.ColorSmooth, label = "badge_bg")
-    val animFg by animateColorAsState(fg, ZenithSprings.ColorSmooth, label = "badge_fg")
+    val animBg by animateColorAsState(bg, ZenithSprings.ColorSmooth, label = "chip_bg")
+    val animFg by animateColorAsState(fg, ZenithSprings.ColorSmooth, label = "chip_fg")
 
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(animBg)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
@@ -549,11 +509,11 @@ private fun StatusPillBadge(status: String, hasTimer: Boolean) {
                 (scaleIn(ZenithSprings.FloatBouncy, initialScale = 0.8f) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
                     (scaleOut(ZenithSprings.FloatGentle, targetScale = 0.8f) + fadeOut(ZenithSprings.FloatGentle))
             },
-            label = "badge_label"
+            label = "chip_label"
         ) { target ->
             Text(
                 text = target,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                style = MaterialTheme.typography.labelSmall,
                 color = animFg
             )
         }
@@ -561,80 +521,55 @@ private fun StatusPillBadge(status: String, hasTimer: Boolean) {
 }
 
 @Composable
-private fun DarkroomEmptyVaultCard(
+private fun EmptyScreenshotsCard(
     activeFilter: VaultFilter,
-    onSimulateCapture: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val extended = DarkroomTheme.colors
     val (title, subtitle) = when (activeFilter) {
-        VaultFilter.PENDING -> "QUEUE EMPTY" to "Take a screenshot or simulate one below."
-        VaultFilter.KEPT -> "NO ARCHIVED FRAMES" to "Kept screenshots appear here."
-        VaultFilter.DELETED -> "NO PURGED HISTORY" to "Deleted screenshots appear here."
-        VaultFilter.ALL -> "VAULT EMPTY" to "New screenshots appear here automatically."
+        VaultFilter.PENDING -> "No pending screenshots" to "New screenshots appear here automatically."
+        VaultFilter.KEPT -> "No kept screenshots" to "Screenshots you keep appear here."
+        VaultFilter.DELETED -> "No deletion history" to "Auto-deleted screenshots appear here."
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, extended.hairline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(28.dp),
+                .padding(vertical = 36.dp, horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(56.dp)
                     .clip(CircleShape)
-                    .background(extended.recessedSurface)
-                    .border(1.dp, extended.hairline, CircleShape),
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.PhotoCamera,
+                    imageVector = Icons.Rounded.PhotoCamera,
                     contentDescription = null,
-                    tint = extended.signalVermilion,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(26.dp)
                 )
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
-            if (activeFilter == VaultFilter.PENDING || activeFilter == VaultFilter.ALL) {
-                Spacer(modifier = Modifier.height(18.dp))
-                Button(
-                    onClick = onSimulateCapture,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("empty_state_simulate_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = extended.signalVermilionBg,
-                        contentColor = extended.signalVermilion
-                    )
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Simulate", modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_simulate),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
         }
     }
 }

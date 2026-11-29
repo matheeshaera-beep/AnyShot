@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -11,9 +12,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+@Immutable
 @Entity(
     tableName = "screenshots",
     indices = [
@@ -29,20 +30,9 @@ data class ScreenshotEntity(
     val filePath: String,
     val fileName: String,
     val capturedTime: Long,
-    val deletionTime: Long, // epoch millis when file should be deleted, or -1 for keep forever
+    val deletionTime: Long, // epoch millis when file should be deleted, or -1 for manual/keep
     val status: String, // "PENDING", "DELETED", "KEPT"
     val fileSizeBytes: Long = 0L
-)
-
-@Entity(
-    tableName = "logs",
-    indices = [Index(value = ["timestamp"])]
-)
-data class LogEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val timestamp: Long,
-    val message: String,
-    val type: String // "INFO", "SUCCESS", "WARN", "ERROR"
 )
 
 @Dao
@@ -65,9 +55,6 @@ interface ScreenshotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertScreenshot(screenshot: ScreenshotEntity): Long
 
-    @Update
-    suspend fun updateScreenshot(screenshot: ScreenshotEntity)
-
     @Query("UPDATE screenshots SET status = :status, deletionTime = :deletionTime WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String, deletionTime: Long)
 
@@ -81,25 +68,9 @@ interface ScreenshotDao {
     suspend fun clearAll()
 }
 
-@Dao
-interface LogDao {
-    @Query("SELECT * FROM logs ORDER BY timestamp DESC LIMIT 200")
-    fun getAllLogsFlow(): Flow<List<LogEntity>>
-
-    @Insert
-    suspend fun insertLog(log: LogEntity)
-
-    @Query("DELETE FROM logs WHERE id NOT IN (SELECT id FROM logs ORDER BY timestamp DESC LIMIT 250)")
-    suspend fun pruneOldLogs()
-
-    @Query("DELETE FROM logs")
-    suspend fun clearLogs()
-}
-
-@Database(entities = [ScreenshotEntity::class, LogEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ScreenshotEntity::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun screenshotDao(): ScreenshotDao
-    abstract fun logDao(): LogDao
 
     companion object {
         @Volatile

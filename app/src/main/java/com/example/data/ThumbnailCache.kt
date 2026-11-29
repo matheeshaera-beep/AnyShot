@@ -3,21 +3,18 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.net.Uri
 import android.util.LruCache
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Ultra-lean memory-bounded LRU thumbnail cache (max 4 MB, RGB_565).
- * Automatically trimmed when the app moves to background to keep RAM near zero.
+ * Memory-bounded LRU thumbnail cache (4 MB cap, RGB_565) with zero background footprint.
  */
 object ThumbnailCache {
 
-    private const val MAX_CACHE_KB = 4 * 1024 // 4 MB strict cap for minimal RAM footprint
+    private const val MAX_CACHE_KB = 4 * 1024
 
     private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_KB) {
         override fun sizeOf(key: String, bitmap: Bitmap): Int {
@@ -28,8 +25,7 @@ object ThumbnailCache {
     fun getCached(key: String): Bitmap? = cache.get(key)
 
     fun evict(prefix: String) {
-        val snapshot = cache.snapshot().keys
-        snapshot.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
+        cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
     }
 
     fun trimToSize(maxKb: Int) {
@@ -67,19 +63,17 @@ object ThumbnailCache {
         if (filePath.isBlank()) return null
         val file = File(filePath)
         if (!file.exists() || !file.canRead()) return null
-        return try {
+        return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(filePath, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            val decodeOpts = BitmapFactory.Options().apply {
+            val opts = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            BitmapFactory.decodeFile(filePath, decodeOpts)
-        } catch (_: Throwable) {
-            null
-        }
+            BitmapFactory.decodeFile(filePath, opts)
+        }.getOrNull()
     }
 
     private fun decodeFromUri(
@@ -89,48 +83,27 @@ object ThumbnailCache {
         reqHeight: Int
     ): Bitmap? {
         if (uriString.isBlank()) return null
-        return try {
+        return runCatching {
             val uri = Uri.parse(uriString)
-            if (uri.scheme == "android.resource") {
-                val resName = uri.lastPathSegment ?: return null
-                val resId = context.resources.getIdentifier(resName, "drawable", context.packageName)
-                if (resId != 0) {
-                    val drawable = ContextCompat.getDrawable(context, resId) ?: return null
-                    val width = reqWidth.coerceAtLeast(64)
-                    val height = reqHeight.coerceAtLeast(64)
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
-                    val canvas = Canvas(bitmap)
-                    drawable.setBounds(0, 0, canvas.width, canvas.height)
-                    drawable.draw(canvas)
-                    return bitmap
-                }
-                return null
-            }
+            if (uri.scheme != "content") return null
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
             }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            val decodeOpts = BitmapFactory.Options().apply {
+            val opts = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
             }
-        } catch (_: Throwable) {
-            null
-        }
+        }.getOrNull()
     }
 
-    private fun calculateInSampleSize(
-        width: Int,
-        height: Int,
-        reqWidth: Int,
-        reqHeight: Int
-    ): Int {
+    private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
         var inSampleSize = 1
         if (height > reqHeight || width > reqWidth) {
             val halfHeight = height / 2

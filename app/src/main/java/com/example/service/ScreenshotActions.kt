@@ -4,31 +4,23 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.net.Uri
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.ScreenshotEntity
 import java.io.File
-import java.io.FileOutputStream
 
 /**
- * Shared native Android screenshot actions: Share, Edit, Copy Image to Clipboard, and Open Viewer.
- * Handles content:// MediaStore URIs, FileProvider URIs, and simulated test drawables safely.
+ * Native Android screenshot intents: Share, Edit, Copy Image to Clipboard, and Open Viewer.
  */
 object ScreenshotActions {
 
     fun resolveShareableUri(context: Context, screenshot: ScreenshotEntity): Uri? {
         val rawUri = runCatching { Uri.parse(screenshot.uriString) }.getOrNull()
-
-        // 1. Direct MediaStore content:// URI
         if (rawUri != null && rawUri.scheme == "content") {
             return rawUri
         }
 
-        // 2. Local file path wrapped in FileProvider
         if (screenshot.filePath.isNotBlank()) {
             val file = File(screenshot.filePath)
             if (file.exists() && file.canRead()) {
@@ -37,33 +29,7 @@ object ScreenshotActions {
                 }.getOrNull()
             }
         }
-
-        // 3. Simulated android.resource:// frame -> export quick PNG to cache for real Share/Edit/Copy testing
-        if (rawUri != null && rawUri.scheme == "android.resource") {
-            return exportResourcePreviewToCache(context, rawUri, screenshot.fileName)
-        }
-
         return null
-    }
-
-    private fun exportResourcePreviewToCache(context: Context, uri: Uri, fileName: String): Uri? {
-        return runCatching {
-            val resName = uri.lastPathSegment ?: return null
-            val resId = context.resources.getIdentifier(resName, "drawable", context.packageName)
-            if (resId == 0) return null
-            val drawable = ContextCompat.getDrawable(context, resId) ?: return null
-            val bitmap = Bitmap.createBitmap(540, 960, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            drawable.setBounds(0, 0, canvas.width, canvas.height)
-            drawable.draw(canvas)
-
-            val outFile = File(context.cacheDir, fileName.ifBlank { "screenshot_preview.png" })
-            FileOutputStream(outFile).use { fos ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
-            }
-            bitmap.recycle()
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-        }.getOrNull()
     }
 
     fun shareScreenshot(context: Context, screenshot: ScreenshotEntity): Boolean {
@@ -107,8 +73,7 @@ object ScreenshotActions {
         val uri = resolveShareableUri(context, screenshot) ?: return false
         return runCatching {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newUri(context.contentResolver, screenshot.fileName, uri)
-            clipboard.setPrimaryClip(clip)
+            clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, screenshot.fileName, uri))
             Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
             true
         }.getOrDefault(false)

@@ -2,6 +2,7 @@ package com.example.service
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,11 +19,8 @@ import java.util.LinkedHashMap
 import kotlin.math.abs
 
 /**
- * Unified, Android 7–16 crash-proof screenshot detector.
- * - Uses ContentResolver Bundle QUERY_ARG_LIMIT on Android 8+ (fixes Android 11+ "Invalid token LIMIT" crash!)
- * - Handles IS_PENDING writes gracefully with micro-backoff retries
- * - Detects screenshots across Pixel, Samsung, Xiaomi, OnePlus, Oppo, Motorola via RELATIVE_PATH,
- *   BUCKET_DISPLAY_NAME, DATA, and DISPLAY_NAME.
+ * Low-latency, Android 7–17 crash-proof screenshot detector.
+ * Uses Bundle QUERY_ARG_LIMIT on Android 8+ and micro-backoff retries for instant HUD triggering.
  */
 object ScreenshotDetector {
 
@@ -34,6 +32,8 @@ object ScreenshotDetector {
         }
     )
 
+    private val retryDelaysMs = longArrayOf(40L, 65L, 95L)
+
     private data class CandidateMedia(
         val uriString: String,
         val filePath: String,
@@ -43,10 +43,6 @@ object ScreenshotDetector {
         val isPending: Boolean
     )
 
-    /**
-     * Queries the newest image(s) from MediaStore, retries briefly if Android is still flushing
-     * IS_PENDING=1 bytes to disk, inserts new captures into Room, and returns the saved entity.
-     */
     suspend fun detectAndRecordNewestScreenshot(
         context: Context,
         repository: ScreenshotRepository,
@@ -54,38 +50,32 @@ object ScreenshotDetector {
         hintUri: Uri? = null
     ): ScreenshotEntity? = withContext(Dispatchers.IO) {
         try {
-            // Up to 4 quick checks in case MediaStore is still finalizing IS_PENDING=1
-            for (attempt in 0 until 4) {
+            for (attempt in 0..retryDelaysMs.size) {
                 val candidate = queryLatestScreenshotCandidate(context, hintUri)
                 if (candidate == null) {
-                    if (attempt < 2) {
-                        delay(220L)
+                    if (attempt < retryDelaysMs.size) {
+                        delay(retryDelaysMs[attempt])
                         continue
                     }
                     return@withContext null
                 }
 
-                if (candidate.isPending && attempt < 3) {
-                    delay(260L)
+                // Wait at most 2 brief micro-ticks if MediaStore hasn't cleared IS_PENDING yet
+                if (candidate.isPending && attempt < 2) {
+                    delay(retryDelaysMs[attempt])
                     continue
                 }
 
-                // Skip stale images older than 30 seconds
                 val ageMillis = abs(System.currentTimeMillis() - candidate.dateAddedMillis)
-                if (ageMillis > 30_000L) {
-                    return@withContext null
-                }
+                if (ageMillis > 25_000L) return@withContext null
 
-                // Fast in-memory dedup
                 synchronized(recentProcessedUris) {
                     if (recentProcessedUris.containsKey(candidate.uriString)) {
                         return@withContext null
                     }
                 }
 
-                // Durable DB dedup
-                val existing = repository.getScreenshotByUri(candidate.uriString)
-                if (existing != null) {
+                if (repository.getScreenshotByUri(candidate.uriString) != null) {
                     recentProcessedUris[candidate.uriString] = System.currentTimeMillis()
                     return@withContext null
                 }
@@ -93,9 +83,9 @@ object ScreenshotDetector {
                 recentProcessedUris[candidate.uriString] = System.currentTimeMillis()
 
                 val now = System.currentTimeMillis()
-                val settings = userPreferences.settings.value
-                val scheduledDeletionTime = if (settings.defaultAutoDeleteMinutes > 0L) {
-                    now + (settings.defaultAutoDeleteMinutes * 60_000L)
+                val defaultMinutes = userPreferences.settings.value.defaultAutoDeleteMinutes
+                val scheduledDeletionTime = if (defaultMinutes > 0L) {
+                    now + (defaultMinutes * 60_000L)
                 } else {
                     -1L
                 }
@@ -113,25 +103,14 @@ object ScreenshotDetector {
                 val rowId = repository.insertScreenshot(entity)
                 val saved = entity.copy(id = rowId)
 
-                // Schedule OS AlarmManager if default timer is enabled (0% idle battery!)
                 if (scheduledDeletionTime > 0L) {
                     ZeroBatteryEngine.scheduleDeletionAlarm(context, rowId, scheduledDeletionTime)
                 }
 
-                val ruleMsg = if (settings.defaultAutoDeleteMinutes > 0L) {
-                    "auto-purge in ${settings.defaultAutoDeleteMinutes}m"
-                } else {
-                    "awaiting action"
-                }
-                repository.addLog("Captured: ${saved.fileName} ($ruleMsg)", "INFO")
                 return@withContext saved
             }
             null
-        } catch (se: SecurityException) {
-            repository.addLog("Media read permission required. Grant 'Photos & Media' in Permissions.", "ERROR")
-            null
-        } catch (e: Exception) {
-            repository.addLog("Screenshot scan error: ${e.message}", "ERROR")
+        } catch (_: Throwable) {
             null
         }
     }
@@ -151,8 +130,8 @@ object ScreenshotDetector {
             }
         }.toTypedArray()
 
-        // Try direct specific URI first if ContentObserver/JobService gave us a concrete media item URI
-        if (hintUri != null && hintUri.toString().startsWith(MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString()) &&
+        if (hintUri != null &&
+            hintUri.toString().startsWith(MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString()) &&
             hintUri != MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         ) {
             runCatching {
@@ -164,19 +143,12 @@ object ScreenshotDetector {
             }
         }
 
-        // Safe cross-version sorted query (NO illegal SQL LIMIT inside sortOrder!)
         val queryUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val queryArgs = Bundle().apply {
-                putStringArray(
-                    ContentResolver.QUERY_ARG_SORT_COLUMNS,
-                    arrayOf(MediaStore.Images.Media.DATE_ADDED)
-                )
-                putInt(
-                    ContentResolver.QUERY_ARG_SORT_DIRECTION,
-                    ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
-                )
-                putInt(ContentResolver.QUERY_ARG_LIMIT, 5)
+                putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED))
+                putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, 4)
             }
             context.contentResolver.query(queryUri, projection, queryArgs, null)
         } else {
@@ -191,16 +163,15 @@ object ScreenshotDetector {
 
         cursor?.use { c ->
             var checked = 0
-            while (c.moveToNext() && checked < 5) {
+            while (c.moveToNext() && checked < 4) {
                 checked++
-                val match = extractIfScreenshot(c)
-                if (match != null) return match
+                extractIfScreenshot(c)?.let { return it }
             }
         }
         return null
     }
 
-    private fun extractIfScreenshot(c: android.database.Cursor): CandidateMedia? {
+    private fun extractIfScreenshot(c: Cursor): CandidateMedia? {
         val id = c.getLong(c.getColumnIndexOrThrow(MediaStore.Images.Media._ID))
         val nameIdx = c.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
         val dataIdx = c.getColumnIndex(MediaStore.Images.Media.DATA)
@@ -221,8 +192,7 @@ object ScreenshotDetector {
         val relPath = if (relPathIdx >= 0) c.getString(relPathIdx).orEmpty() else ""
         val isPending = pendingIdx >= 0 && c.getInt(pendingIdx) == 1
 
-        val isScreenshot = matchesScreenshotHeuristic(name, path, bucket, relPath)
-        if (!isScreenshot) return null
+        if (!matchesScreenshotHeuristic(name, path, bucket, relPath)) return null
 
         val dateAddedSec = if (dateAddedIdx >= 0) c.getLong(dateAddedIdx) else 0L
         val dateModSec = if (dateModIdx >= 0) c.getLong(dateModIdx) else 0L

@@ -1,21 +1,13 @@
 <resources>
     <string name="app_name">Screenshot Manager</string>
-    <string name="app_subtitle">LOCAL DARKROOM</string>
-    <string name="nav_vault">Vault</string>
-    <string name="nav_telemetry">Stream</string>
-    <string name="nav_control">Control</string>
-    <string name="engine_label">SHUTTER ENGINE</string>
-    <string name="engine_live">LIVE CAPTURE</string>
-    <string name="engine_standby">STANDBY</string>
-    <string name="engine_start">ENGAGE</string>
-    <string name="engine_stop">STOP</string>
-    <string name="permissions_required_title">ACCESS SETUP</string>
-    <string name="action_keep">KEEP</string>
-    <string name="action_purge">PURGE</string>
-    <string name="action_keep_all">KEEP ALL</string>
-    <string name="action_clear_logs">CLEAR</string>
-    <string name="action_simulate">SIMULATE</string>
-    <string name="action_preview_overlay">TEST HUD</string>
-    <string name="action_reset_db">RESET</string>
-    <string name="accessibility_suppressor_desc">Automatically dismisses Android\'s default screenshot popup so Screenshot Manager\'s icon HUD replaces it cleanly.</string>
+    <string name="nav_settings">Settings</string>
+    <string name="engine_live">Protection active</string>
+    <string name="engine_standby">Monitoring paused</string>
+    <string name="engine_start">Start</string>
+    <string name="engine_stop">Pause</string>
+    <string name="permissions_required_title">Permissions needed</string>
+    <string name="action_keep_all">Keep all</string>
+    <string name="action_preview_overlay">Preview menu</string>
+    <string name="action_reset_db">Clear history</string>
+    <string name="accessibility_suppressor_desc">Automatically hides Android\'s default screenshot popup so Screenshot Manager\'s floating icon menu replaces it cleanly.</string>
 </resources>

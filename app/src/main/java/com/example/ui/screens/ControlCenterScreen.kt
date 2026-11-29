@@ -29,12 +29,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Layers
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.Vibration
@@ -82,12 +80,11 @@ import com.example.ui.components.ZenithSlidingSegmentedControl
 import com.example.ui.components.ZenithSprings
 import com.example.ui.components.ZenithStaggeredReveal
 import com.example.ui.components.zenithBounceClickable
-import com.example.ui.theme.DarkroomTheme
+import com.example.ui.theme.AppTheme
 
-private data class PermissionItem(
+private data class PermissionEntry(
     val icon: ImageVector,
     val title: String,
-    val tag: String,
     val isGranted: Boolean,
     val testTag: String,
     val onGrant: () -> Unit
@@ -107,50 +104,15 @@ fun PermissionsBannerCard(
     onRequestPopupSuppressor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val extended = DarkroomTheme.colors
+    val semantic = AppTheme.semantic
     var expanded by remember { mutableStateOf(true) }
 
     val items = listOf(
-        PermissionItem(
-            icon = Icons.Rounded.PhotoLibrary,
-            title = "Media Read",
-            tag = "CORE",
-            isGranted = hasMediaReadPermission,
-            testTag = "grant_media_read_button",
-            onGrant = onRequestMediaRead
-        ),
-        PermissionItem(
-            icon = Icons.Rounded.Layers,
-            title = "Popup HUD",
-            tag = "CORE",
-            isGranted = hasOverlayPermission,
-            testTag = "grant_overlay_button",
-            onGrant = onRequestOverlay
-        ),
-        PermissionItem(
-            icon = Icons.Rounded.VisibilityOff,
-            title = "Hide Stock Popup",
-            tag = "HUD",
-            isGranted = hasPopupSuppressorEnabled,
-            testTag = "grant_suppressor_button",
-            onGrant = onRequestPopupSuppressor
-        ),
-        PermissionItem(
-            icon = Icons.Rounded.FolderOpen,
-            title = "All Files",
-            tag = "PURGE",
-            isGranted = hasAllFilesPermission,
-            testTag = "grant_storage_button",
-            onGrant = onRequestAllFiles
-        ),
-        PermissionItem(
-            icon = Icons.Rounded.Notifications,
-            title = "Notifications",
-            tag = "OPTIONAL",
-            isGranted = hasNotificationPermission,
-            testTag = "grant_notifications_button",
-            onGrant = onRequestNotification
-        )
+        PermissionEntry(Icons.Rounded.PhotoLibrary, "Photos access", hasMediaReadPermission, "grant_media_read_button", onRequestMediaRead),
+        PermissionEntry(Icons.Rounded.Layers, "Display over apps", hasOverlayPermission, "grant_overlay_button", onRequestOverlay),
+        PermissionEntry(Icons.Rounded.VisibilityOff, "Hide system popup", hasPopupSuppressorEnabled, "grant_suppressor_button", onRequestPopupSuppressor),
+        PermissionEntry(Icons.Rounded.FolderOpen, "All files access", hasAllFilesPermission, "grant_storage_button", onRequestAllFiles),
+        PermissionEntry(Icons.Rounded.Notifications, "Notifications", hasNotificationPermission, "grant_notifications_button", onRequestNotification)
     )
 
     val missingCount = items.count { !it.isGranted }
@@ -162,9 +124,9 @@ fun PermissionsBannerCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = extended.signalCrimsonBg.copy(alpha = 0.48f),
-        border = BorderStroke(1.dp, extended.signalCrimson.copy(alpha = 0.40f))
+        shape = RoundedCornerShape(24.dp),
+        color = semantic.crimsonBg.copy(alpha = 0.52f),
+        border = BorderStroke(1.dp, semantic.crimson.copy(alpha = 0.30f))
     ) {
         Column(
             modifier = Modifier
@@ -175,10 +137,7 @@ fun PermissionsBannerCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 40.dp)
-                    .zenithBounceClickable(
-                        pressedScale = 0.98f,
-                        onClick = { expanded = !expanded }
-                    ),
+                    .zenithBounceClickable(pressedScale = 0.98f, onClick = { expanded = !expanded }),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -188,25 +147,25 @@ fun PermissionsBannerCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Shield,
-                        contentDescription = "Access Setup",
-                        tint = extended.signalCrimson,
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = null,
+                        tint = semantic.crimson,
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = stringResource(R.string.permissions_required_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = extended.signalCrimson
+                        style = MaterialTheme.typography.titleSmall,
+                        color = semantic.crimson
                     )
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(extended.signalCrimson.copy(alpha = 0.16f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .background(semantic.crimson.copy(alpha = 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "$missingCount LEFT",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = extended.signalCrimson
+                            text = "$missingCount left",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.crimson
                         )
                     }
                 }
@@ -214,7 +173,7 @@ fun PermissionsBannerCard(
                 Icon(
                     imageVector = Icons.Rounded.ExpandMore,
                     contentDescription = if (expanded) "Collapse" else "Expand",
-                    tint = extended.signalCrimson,
+                    tint = semantic.crimson,
                     modifier = Modifier
                         .size(20.dp)
                         .graphicsLayer { rotationZ = chevronRotation }
@@ -228,11 +187,11 @@ fun PermissionsBannerCard(
             ) {
                 Column(modifier = Modifier.padding(top = 10.dp)) {
                     items.forEachIndexed { index, item ->
-                        PermissionRow(item = item)
+                        PermissionRow(item)
                         if (index < items.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(vertical = 6.dp),
-                                color = extended.hairline.copy(alpha = 0.45f)
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             )
                         }
                     }
@@ -243,17 +202,17 @@ fun PermissionsBannerCard(
 }
 
 @Composable
-private fun PermissionRow(item: PermissionItem) {
-    val extended = DarkroomTheme.colors
+private fun PermissionRow(item: PermissionEntry) {
+    val semantic = AppTheme.semantic
     val iconBg by animateColorAsState(
-        targetValue = if (item.isGranted) extended.signalMintBg else extended.recessedSurface,
+        targetValue = if (item.isGranted) semantic.mintBg else MaterialTheme.colorScheme.surface,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "perm_icon_bg"
+        label = "perm_bg"
     )
     val iconTint by animateColorAsState(
-        targetValue = if (item.isGranted) extended.signalMint else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (item.isGranted) semantic.mint else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "perm_icon_tint"
+        label = "perm_tint"
     )
 
     Row(
@@ -277,9 +236,9 @@ private fun PermissionRow(item: PermissionItem) {
             ) {
                 Icon(
                     imageVector = item.icon,
-                    contentDescription = item.title,
+                    contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             Text(
@@ -287,18 +246,6 @@ private fun PermissionRow(item: PermissionItem) {
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(extended.recessedSurface)
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = item.tag,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
 
         AnimatedContent(
@@ -307,13 +254,13 @@ private fun PermissionRow(item: PermissionItem) {
                 (scaleIn(ZenithSprings.FloatBouncy) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
                     (scaleOut(ZenithSprings.FloatGentle) + fadeOut(ZenithSprings.FloatGentle))
             },
-            label = "perm_state"
+            label = "perm_action"
         ) { granted ->
             if (granted) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Granted",
-                    tint = extended.signalMint,
+                    contentDescription = "Allowed",
+                    tint = semantic.mint,
                     modifier = Modifier
                         .padding(end = 6.dp)
                         .size(20.dp)
@@ -322,21 +269,18 @@ private fun PermissionRow(item: PermissionItem) {
                 Surface(
                     modifier = Modifier
                         .defaultMinSize(minHeight = 36.dp)
-                        .zenithBounceClickable(
-                            pressedScale = 0.90f,
-                            onClick = item.onGrant
-                        )
+                        .zenithBounceClickable(pressedScale = 0.92f, onClick = item.onGrant)
                         .testTag(item.testTag),
-                    shape = RoundedCornerShape(10.dp),
-                    color = extended.signalCrimson
+                    shape = CircleShape,
+                    color = semantic.crimson
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "ALLOW",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelMedium,
                             color = Color.White
                         )
                     }
@@ -347,7 +291,7 @@ private fun PermissionRow(item: PermissionItem) {
 }
 
 @Composable
-fun ControlCenterSection(
+fun SettingsScreenSection(
     settings: UserSettings,
     hasOverlayPermission: Boolean,
     hasPopupSuppressorEnabled: Boolean,
@@ -359,370 +303,275 @@ fun ControlCenterSection(
     onToggleOverlay: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
-    onSimulateScreenshot: () -> Unit,
     onPreviewHud: () -> Unit,
     onClearDatabase: () -> Unit
 ) {
-    val extended = DarkroomTheme.colors
-    var showWipeConfirm by remember { mutableStateOf(false) }
+    val semantic = AppTheme.semantic
+    var showClearDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Card 1: Engine Mode (Clean, zero prose)
+        // Group 1: Detection & Auto-delete
         ZenithStaggeredReveal(index = 0) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, extended.hairline)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = null,
-                                tint = extended.signalMint,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "ENGINE",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        AnimatedContent(
-                            targetState = settings.engineMode,
-                            transitionSpec = {
-                                (scaleIn(ZenithSprings.FloatBouncy) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
-                                    (scaleOut(ZenithSprings.FloatGentle) + fadeOut(ZenithSprings.FloatGentle))
-                            },
-                            label = "engine_chip"
-                        ) { mode ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(extended.signalMintBg)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = if (mode == MonitorEngineMode.ZERO_BATTERY) "0% IDLE" else "<50MS",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                    color = extended.signalMint
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    ZenithSlidingSegmentedControl(
-                        items = MonitorEngineMode.entries,
-                        selectedItem = settings.engineMode,
-                        onSelect = onSelectEngineMode,
-                        labelProvider = { it.label.uppercase() },
-                        testTagProvider = { "engine_mode_${it.key}" },
-                        activeAccentColor = extended.signalMint,
-                        hapticsEnabled = settings.hapticsEnabled
-                    )
-                }
-            }
-        }
-
-        // Card 2: Default Timer (Expressive corner-morphing pills)
-        ZenithStaggeredReveal(index = 1) {
-            val ruleOptions = remember {
-                listOf(-1L to "ASK", 1L to "1M", 5L to "5M", 15L to "15M", 60L to "1H", 1440L to "24H")
-            }
-            val activeLabel = ruleOptions.firstOrNull { it.first == settings.defaultAutoDeleteMinutes }?.second ?: "ASK"
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, extended.hairline)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Timer,
-                                contentDescription = null,
-                                tint = extended.signalAmber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "DEFAULT TIMER",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(extended.signalAmberBg)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = activeLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                color = extended.signalAmber
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ruleOptions.forEach { (minutes, label) ->
-                            val active = settings.defaultAutoDeleteMinutes == minutes
-                            val pillCorner by animateDpAsState(
-                                targetValue = if (active) 22.dp else 10.dp,
-                                animationSpec = ZenithSprings.DpBouncy,
-                                label = "rule_corner_$label"
-                            )
-                            val pillBg by animateColorAsState(
-                                targetValue = if (active) extended.signalVermilion else extended.recessedSurface,
-                                animationSpec = ZenithSprings.ColorSmooth,
-                                label = "rule_bg_$label"
-                            )
-                            val pillBorder by animateColorAsState(
-                                targetValue = if (active) extended.signalVermilion else extended.hairline,
-                                animationSpec = ZenithSprings.ColorSmooth,
-                                label = "rule_border_$label"
-                            )
-                            val textColor by animateColorAsState(
-                                targetValue = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                animationSpec = ZenithSprings.ColorSmooth,
-                                label = "rule_text_$label"
-                            )
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 44.dp)
-                                    .zenithBounceClickable(
-                                        pressedScale = 0.88f,
-                                        hapticEnabled = settings.hapticsEnabled,
-                                        onClick = { onSelectDefaultMinutes(minutes) }
-                                    )
-                                    .clip(RoundedCornerShape(pillCorner))
-                                    .background(pillBg)
-                                    .border(1.dp, pillBorder, RoundedCornerShape(pillCorner))
-                                    .testTag("default_rule_$label"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = textColor
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Card 3: HUD & Theme (Sliding controls + crisp single-line switches)
-        ZenithStaggeredReveal(index = 2) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, extended.hairline)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+            SettingsCardGroup(title = "Detection") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Tune,
+                            imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
-                            tint = extended.signalVermilion,
+                            tint = semantic.mint,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "HUD & THEME",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "Engine mode",
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    ZenithSlidingSegmentedControl(
-                        items = HudPosition.entries,
-                        selectedItem = settings.hudPosition,
-                        onSelect = onSelectHudPosition,
-                        labelProvider = { it.label.uppercase() },
-                        iconProvider = { pos ->
-                            if (pos == HudPosition.BOTTOM_DOCK) Icons.Rounded.VerticalAlignBottom
-                            else Icons.Rounded.VerticalAlignTop
+                    AnimatedContent(
+                        targetState = settings.engineMode,
+                        transitionSpec = {
+                            (scaleIn(ZenithSprings.FloatBouncy) + fadeIn(ZenithSprings.FloatGentle)) togetherWith
+                                (scaleOut(ZenithSprings.FloatGentle) + fadeOut(ZenithSprings.FloatGentle))
                         },
-                        testTagProvider = { "hud_pos_${it.key}" },
-                        hapticsEnabled = settings.hapticsEnabled
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    ZenithSlidingSegmentedControl(
-                        items = AppThemeMode.entries,
-                        selectedItem = settings.themeMode,
-                        onSelect = onSelectThemeMode,
-                        labelProvider = { it.label.uppercase() },
-                        iconProvider = { mode ->
-                            when (mode) {
-                                AppThemeMode.DARKROOM -> Icons.Rounded.DarkMode
-                                AppThemeMode.DAYLIGHT -> Icons.Rounded.LightMode
-                                AppThemeMode.SYSTEM -> Icons.Rounded.AutoAwesome
-                            }
-                        },
-                        testTagProvider = { "theme_mode_${it.key}" },
-                        hapticsEnabled = settings.hapticsEnabled
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    CompactSettingToggleRow(
-                        icon = Icons.Rounded.Layers,
-                        title = "Floating HUD",
-                        checked = settings.overlayEnabled,
-                        hapticsEnabled = settings.hapticsEnabled,
-                        testTag = "toggle_overlay_hud",
-                        onCheckedChange = onToggleOverlay
-                    )
-
-                    HorizontalDivider(color = extended.hairline.copy(alpha = 0.6f))
-
-                    CompactSettingToggleRow(
-                        icon = Icons.Rounded.VisibilityOff,
-                        title = "Hide Stock Popup",
-                        badge = if (!hasPopupSuppressorEnabled) "SETUP" else null,
-                        checked = settings.suppressSystemPopup && hasPopupSuppressorEnabled,
-                        hapticsEnabled = settings.hapticsEnabled,
-                        testTag = "toggle_suppress_system_popup",
-                        onCheckedChange = { checked ->
-                            if (checked && !hasPopupSuppressorEnabled) {
-                                onToggleSuppressSystemPopup(true)
-                                onOpenAccessibilitySettings()
-                            } else {
-                                onToggleSuppressSystemPopup(checked)
-                            }
+                        label = "engine_tag"
+                    ) { mode ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(semantic.mintBg)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (mode == MonitorEngineMode.ZERO_BATTERY) "0% idle" else "Instant",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.mint
+                            )
                         }
-                    )
+                    }
+                }
 
-                    HorizontalDivider(color = extended.hairline.copy(alpha = 0.6f))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                    CompactSettingToggleRow(
-                        icon = Icons.Rounded.Vibration,
-                        title = "Haptics",
-                        checked = settings.hapticsEnabled,
-                        hapticsEnabled = settings.hapticsEnabled,
-                        testTag = "toggle_haptics",
-                        onCheckedChange = onToggleHaptics
+                ZenithSlidingSegmentedControl(
+                    items = MonitorEngineMode.entries,
+                    selectedItem = settings.engineMode,
+                    onSelect = onSelectEngineMode,
+                    labelProvider = { it.label },
+                    testTagProvider = { "engine_mode_${it.key}" },
+                    activeAccentColor = semantic.mint,
+                    hapticsEnabled = settings.hapticsEnabled
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = null,
+                        tint = semantic.amber,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Text(
+                        text = "Default timer",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val ruleOptions = remember {
+                    listOf(-1L to "Ask", 1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ruleOptions.forEach { (minutes, label) ->
+                        val active = settings.defaultAutoDeleteMinutes == minutes
+                        val pillCorner by animateDpAsState(
+                            targetValue = if (active) 22.dp else 12.dp,
+                            animationSpec = ZenithSprings.DpBouncy,
+                            label = "timer_corner_$label"
+                        )
+                        val pillBg by animateColorAsState(
+                            targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            animationSpec = ZenithSprings.ColorSmooth,
+                            label = "timer_bg_$label"
+                        )
+                        val pillFg by animateColorAsState(
+                            targetValue = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            animationSpec = ZenithSprings.ColorSmooth,
+                            label = "timer_fg_$label"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 42.dp)
+                                .zenithBounceClickable(
+                                    pressedScale = 0.89f,
+                                    hapticEnabled = settings.hapticsEnabled,
+                                    onClick = { onSelectDefaultMinutes(minutes) }
+                                )
+                                .clip(RoundedCornerShape(pillCorner))
+                                .background(pillBg)
+                                .testTag("default_rule_${label.uppercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = pillFg
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Card 4: Compact Quick Tools
-        ZenithStaggeredReveal(index = 3) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, extended.hairline)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "TOOLS",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+        // Group 2: Floating Menu
+        ZenithStaggeredReveal(index = 1) {
+            SettingsCardGroup(title = "Floating menu") {
+                ZenithSlidingSegmentedControl(
+                    items = HudPosition.entries,
+                    selectedItem = settings.hudPosition,
+                    onSelect = onSelectHudPosition,
+                    labelProvider = { it.label },
+                    iconProvider = { pos ->
+                        if (pos == HudPosition.BOTTOM_DOCK) Icons.Rounded.VerticalAlignBottom
+                        else Icons.Rounded.VerticalAlignTop
+                    },
+                    testTagProvider = { "hud_pos_${it.key}" },
+                    hapticsEnabled = settings.hapticsEnabled
+                )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ToolPillButton(
-                            icon = Icons.Rounded.Add,
-                            label = "SIMULATE",
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            hapticsEnabled = settings.hapticsEnabled,
-                            onClick = onSimulateScreenshot,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("simulate_capture_button")
-                        )
+                SettingSwitchRow(
+                    icon = Icons.Rounded.Layers,
+                    title = "Show floating menu",
+                    checked = settings.overlayEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    testTag = "toggle_overlay_hud",
+                    onCheckedChange = onToggleOverlay
+                )
 
-                        if (hasOverlayPermission) {
-                            ToolPillButton(
-                                icon = Icons.Rounded.Layers,
-                                label = "TEST HUD",
-                                containerColor = extended.recessedSurface,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                borderColor = extended.hairline,
-                                hapticsEnabled = settings.hapticsEnabled,
-                                onClick = onPreviewHud,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("preview_hud_button")
-                            )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                SettingSwitchRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    title = "Hide system popup",
+                    badge = if (!hasPopupSuppressorEnabled) "Setup" else null,
+                    checked = settings.suppressSystemPopup && hasPopupSuppressorEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    testTag = "toggle_suppress_system_popup",
+                    onCheckedChange = { checked ->
+                        if (checked && !hasPopupSuppressorEnabled) {
+                            onToggleSuppressSystemPopup(true)
+                            onOpenAccessibilitySettings()
+                        } else {
+                            onToggleSuppressSystemPopup(checked)
                         }
-
-                        ToolPillButton(
-                            icon = Icons.Rounded.DeleteForever,
-                            label = "RESET",
-                            containerColor = extended.signalCrimsonBg,
-                            contentColor = extended.signalCrimson,
-                            borderColor = extended.signalCrimson.copy(alpha = 0.35f),
-                            hapticsEnabled = settings.hapticsEnabled,
-                            onClick = { showWipeConfirm = true },
-                            modifier = Modifier
-                                .weight(0.85f)
-                                .testTag("reset_database_button")
-                        )
                     }
+                )
+            }
+        }
+
+        // Group 3: Appearance & Feedback
+        ZenithStaggeredReveal(index = 2) {
+            SettingsCardGroup(title = "Appearance") {
+                ZenithSlidingSegmentedControl(
+                    items = AppThemeMode.entries,
+                    selectedItem = settings.themeMode,
+                    onSelect = onSelectThemeMode,
+                    labelProvider = { it.label },
+                    iconProvider = { mode ->
+                        when (mode) {
+                            AppThemeMode.SYSTEM -> Icons.Rounded.AutoAwesome
+                            AppThemeMode.DARK -> Icons.Rounded.DarkMode
+                            AppThemeMode.LIGHT -> Icons.Rounded.LightMode
+                        }
+                    },
+                    testTagProvider = { "theme_mode_${it.key}" },
+                    hapticsEnabled = settings.hapticsEnabled
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                SettingSwitchRow(
+                    icon = Icons.Rounded.Vibration,
+                    title = "Haptic feedback",
+                    checked = settings.hapticsEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    testTag = "toggle_haptics",
+                    onCheckedChange = onToggleHaptics
+                )
+            }
+        }
+
+        // Group 4: Actions
+        ZenithStaggeredReveal(index = 3) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (hasOverlayPermission) {
+                    ActionPillCard(
+                        icon = Icons.Rounded.Layers,
+                        label = stringResource(R.string.action_preview_overlay),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        onClick = onPreviewHud,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("preview_hud_button")
+                    )
                 }
+
+                ActionPillCard(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = stringResource(R.string.action_reset_db),
+                    containerColor = semantic.crimsonBg,
+                    contentColor = semantic.crimson,
+                    borderColor = semantic.crimson.copy(alpha = 0.25f),
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onClick = { showClearDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("reset_database_button")
+                )
             }
         }
     }
 
-    if (showWipeConfirm) {
+    if (showClearDialog) {
         AlertDialog(
-            onDismissRequest = { showWipeConfirm = false },
+            onDismissRequest = { showClearDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("RESET RECORDS?", style = MaterialTheme.typography.titleMedium) },
+            title = { Text("Clear history?", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    "Clears local app history. Gallery photos stay untouched.",
-                    style = MaterialTheme.typography.bodySmall,
+                    "Clears app records only. Your saved screenshots stay untouched.",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
@@ -730,16 +579,16 @@ fun ControlCenterSection(
                 Button(
                     onClick = {
                         onClearDatabase()
-                        showWipeConfirm = false
+                        showClearDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = extended.signalCrimson)
+                    colors = ButtonDefaults.buttonColors(containerColor = semantic.crimson)
                 ) {
-                    Text("CLEAR", style = MaterialTheme.typography.labelLarge)
+                    Text("Clear")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showWipeConfirm = false }) {
-                    Text("CANCEL", style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Cancel")
                 }
             }
         )
@@ -747,7 +596,32 @@ fun ControlCenterSection(
 }
 
 @Composable
-private fun CompactSettingToggleRow(
+private fun SettingsCardGroup(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 6.dp)
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
     icon: ImageVector,
     title: String,
     checked: Boolean,
@@ -756,31 +630,30 @@ private fun CompactSettingToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     badge: String? = null
 ) {
-    val extended = DarkroomTheme.colors
+    val semantic = AppTheme.semantic
     val iconTint by animateColorAsState(
-        targetValue = if (checked) extended.signalVermilion else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = ZenithSprings.ColorSmooth,
-        label = "toggle_icon_tint"
+        label = "sw_icon_tint"
     )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
-            .padding(vertical = 2.dp),
+            .defaultMinSize(minHeight = 52.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(20.dp)
             )
             Text(
                 text = title,
@@ -790,14 +663,14 @@ private fun CompactSettingToggleRow(
             if (badge != null) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(extended.signalAmberBg)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clip(CircleShape)
+                        .background(semantic.amberBg)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = badge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                        color = extended.signalAmber
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = semantic.amber
                     )
                 }
             }
@@ -813,30 +686,30 @@ private fun CompactSettingToggleRow(
 }
 
 @Composable
-private fun ToolPillButton(
+private fun ActionPillCard(
     icon: ImageVector,
     label: String,
     containerColor: Color,
     contentColor: Color,
+    borderColor: Color,
     hapticsEnabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    borderColor: Color = Color.Transparent
+    modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 52.dp)
             .zenithBounceClickable(
-                pressedScale = 0.92f,
+                pressedScale = 0.94f,
                 hapticEnabled = hapticsEnabled,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         color = containerColor,
-        border = if (borderColor != Color.Transparent) BorderStroke(1.dp, borderColor) else null
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -844,12 +717,12 @@ private fun ToolPillButton(
                 imageVector = icon,
                 contentDescription = label,
                 tint = contentColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(5.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
                 maxLines = 1
             )

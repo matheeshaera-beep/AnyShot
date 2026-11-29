@@ -3,26 +3,23 @@ package com.example.service
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -33,12 +30,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,7 +70,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -95,12 +89,12 @@ import com.example.data.ThumbnailCache
 import com.example.data.UserPreferences
 import com.example.ui.components.ZenithIconActionPod
 import com.example.ui.components.ZenithSprings
-import com.example.ui.components.viewfinderBrackets
 import com.example.ui.components.zenithBounceClickable
-import com.example.ui.theme.DarkroomTheme
+import com.example.ui.theme.AppTheme
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -129,9 +123,8 @@ class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateReg
 }
 
 /**
- * Expressive Icon-Only Floating Screenshot Action HUD.
- * Docks cleanly over the bottom screenshot preview area (or top island) with Zenith spring physics,
- * pure icon actions (Delete, Timer, Share, Edit, Copy, Keep), and swipe-to-dismiss.
+ * 120Hz Hardware-Accelerated Native Material 3 Expressive Floating Screenshot HUD.
+ * Springs into view immediately on frame 0 via GPU graphicsLayer with pure icon actions.
  */
 class OverlayManager(
     private val context: Context,
@@ -140,14 +133,14 @@ class OverlayManager(
     private val onOverlayFullyClosed: () -> Unit = {}
 ) {
     sealed class OverlayAction {
-        object KeepForever : OverlayAction()
-        object DeleteNow : OverlayAction()
+        data object KeepForever : OverlayAction()
+        data object DeleteNow : OverlayAction()
         data class DeleteAfter(val minutes: Long) : OverlayAction()
-        object Share : OverlayAction()
-        object Edit : OverlayAction()
-        object Copy : OverlayAction()
-        object OpenViewer : OverlayAction()
-        object Dismiss : OverlayAction()
+        data object Share : OverlayAction()
+        data object Edit : OverlayAction()
+        data object Copy : OverlayAction()
+        data object OpenViewer : OverlayAction()
+        data object Dismiss : OverlayAction()
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -169,6 +162,7 @@ class OverlayManager(
         }
 
         val density = context.resources.displayMetrics.density
+        val maxRefresh = resolveMaxRefreshRate()
         val params = WindowManager.LayoutParams().apply {
             width = WindowManager.LayoutParams.MATCH_PARENT
             height = WindowManager.LayoutParams.WRAP_CONTENT
@@ -179,10 +173,14 @@ class OverlayManager(
                 WindowManager.LayoutParams.TYPE_PHONE
             }
             flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
             format = PixelFormat.TRANSLUCENT
             gravity = (if (isBottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
-            y = if (isBottom) (22f * density).roundToInt() else (44f * density).roundToInt()
+            y = if (isBottom) (22f * density).roundToInt() else (42f * density).roundToInt()
+            if (maxRefresh > 60f) {
+                preferredRefreshRate = maxRefresh
+            }
         }
 
         val composeView = ComposeView(context).apply {
@@ -192,11 +190,30 @@ class OverlayManager(
 
             setContent {
                 MyApplicationTheme(themeMode = settings.themeMode) {
-                    var visible by remember { mutableStateOf(false) }
+                    val scope = rememberCoroutineScope()
+                    val startOffset = if (isBottom) 140f else -140f
+                    val enterTranslation = remember { Animatable(startOffset) }
+                    val enterScale = remember { Animatable(0.90f) }
+                    val enterAlpha = remember { Animatable(0f) }
                     var dismissed by remember { mutableStateOf(false) }
 
+                    // Instant frame-0 GPU spring entrance at native 120Hz
                     LaunchedEffect(Unit) {
-                        visible = true
+                        launch {
+                            enterTranslation.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f)
+                            )
+                        }
+                        launch {
+                            enterScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(dampingRatio = 0.70f, stiffness = 540f)
+                            )
+                        }
+                        launch {
+                            enterAlpha.animateTo(1f, tween(130))
+                        }
                     }
 
                     fun closeWithSpring(action: OverlayAction?) {
@@ -205,36 +222,29 @@ class OverlayManager(
                         if (action != null) {
                             onActionSelected(screenshot, action)
                         }
-                        visible = false
-                        mainHandler.postDelayed({
+                        scope.launch {
+                            launch {
+                                enterTranslation.animateTo(
+                                    targetValue = if (isBottom) 160f else -160f,
+                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 560f)
+                                )
+                            }
+                            launch { enterScale.animateTo(0.92f, tween(140)) }
+                            launch { enterAlpha.animateTo(0f, tween(140)) }
+                            delay(150L)
                             dismissOverlay(notifyClosed = true)
-                        }, 260L)
+                        }
                     }
 
-                    AnimatedVisibility(
-                        visible = visible,
-                        enter = slideInVertically(
-                            initialOffsetY = { if (isBottom) it else -it },
-                            animationSpec = spring(
-                                dampingRatio = 0.68f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        ) + scaleIn(
-                            initialScale = 0.88f,
-                            animationSpec = spring(
-                                dampingRatio = 0.72f,
-                                stiffness = Spring.StiffnessMedium
-                            )
-                        ) + fadeIn(tween(180)),
-                        exit = slideOutVertically(
-                            targetOffsetY = { if (isBottom) it else -it },
-                            animationSpec = spring(
-                                dampingRatio = 0.85f,
-                                stiffness = Spring.StiffnessMedium
-                            )
-                        ) + scaleOut(targetScale = 0.92f) + fadeOut(tween(180))
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            translationY = enterTranslation.value
+                            scaleX = enterScale.value
+                            scaleY = enterScale.value
+                            alpha = enterAlpha.value
+                        }
                     ) {
-                        IconCaptureActionHud(
+                        NativeCaptureActionHud(
                             screenshot = screenshot,
                             isBottom = isBottom,
                             hapticsEnabled = settings.hapticsEnabled,
@@ -255,10 +265,17 @@ class OverlayManager(
         overlayView = composeView
         try {
             windowManager?.addView(composeView, params)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
             dismissOverlay(notifyClosed = true)
         }
+    }
+
+    private fun resolveMaxRefreshRate(): Float {
+        return runCatching {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return 60f
+            display.supportedModes.maxOfOrNull { it.refreshRate } ?: 60f
+        }.getOrDefault(60f)
     }
 
     fun dismissOverlay(notifyClosed: Boolean = false) {
@@ -281,7 +298,7 @@ class OverlayManager(
 }
 
 @Composable
-private fun IconCaptureActionHud(
+private fun NativeCaptureActionHud(
     screenshot: ScreenshotEntity,
     isBottom: Boolean,
     hapticsEnabled: Boolean,
@@ -295,18 +312,18 @@ private fun IconCaptureActionHud(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val extended = DarkroomTheme.colors
+    val semantic = AppTheme.semantic
     val scope = rememberCoroutineScope()
 
     var showTimerPicker by remember { mutableStateOf(false) }
     var copiedFeedback by remember { mutableStateOf(false) }
     val dragOffsetY = remember { Animatable(0f) }
 
-    // Auto-dismiss progress hairline (10s, pauses while user explores timer presets)
+    // Smooth GPU auto-dismiss bar (9s, pauses while user picks a timer)
     val autoDismissProgress = remember { Animatable(1f) }
     LaunchedEffect(showTimerPicker) {
         if (!showTimerPicker) {
-            val remainingMs = (autoDismissProgress.value * 10_000f).toInt().coerceAtLeast(1500)
+            val remainingMs = (autoDismissProgress.value * 9_000f).toInt().coerceAtLeast(1400)
             autoDismissProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing)
@@ -318,73 +335,68 @@ private fun IconCaptureActionHud(
     }
 
     var thumbnail by remember(screenshot.uriString) {
-        mutableStateOf(ThumbnailCache.getCached("${screenshot.uriString}|160|220"))
+        mutableStateOf(
+            if (screenshot.uriString.isNotBlank()) ThumbnailCache.getCached("${screenshot.uriString}|160|220") else null
+        )
     }
     LaunchedEffect(screenshot.uriString, screenshot.filePath) {
-        if (thumbnail == null) {
-            thumbnail = ThumbnailCache.loadThumbnail(
-                context = context,
-                uriString = screenshot.uriString,
-                filePath = screenshot.filePath,
-                reqWidth = 160,
-                reqHeight = 220
-            )
+        if (thumbnail == null && (screenshot.uriString.isNotBlank() || screenshot.filePath.isNotBlank())) {
+            // Brief retry in case MediaStore just flushed the file
+            for (attempt in 0 until 3) {
+                val bmp = ThumbnailCache.loadThumbnail(
+                    context = context,
+                    uriString = screenshot.uriString,
+                    filePath = screenshot.filePath,
+                    reqWidth = 160,
+                    reqHeight = 220
+                )
+                if (bmp != null) {
+                    thumbnail = bmp
+                    break
+                }
+                delay(70L)
+            }
         }
     }
-
-    val dragAlpha by animateFloatAsState(
-        targetValue = (1f - (kotlin.math.abs(dragOffsetY.value) / 260f)).coerceIn(0.35f, 1f),
-        label = "hud_drag_alpha"
-    )
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
-            .graphicsLayer { alpha = dragAlpha }
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .graphicsLayer {
+                translationY = dragOffsetY.value
+                alpha = (1f - (abs(dragOffsetY.value) / 250f)).coerceIn(0.35f, 1f)
+            }
             .pointerInput(isBottom) {
                 detectVerticalDragGestures(
                     onVerticalDrag = { _, dragAmount ->
                         scope.launch {
                             val next = dragOffsetY.value + dragAmount
-                            // Allow free swipe toward dismiss edge, soft rubber-band opposite direction
-                            val constrained = if (isBottom) {
-                                next.coerceIn(-36f, 240f)
-                            } else {
-                                next.coerceIn(-240f, 36f)
-                            }
+                            val constrained = if (isBottom) next.coerceIn(-30f, 240f) else next.coerceIn(-240f, 30f)
                             dragOffsetY.snapTo(constrained)
                         }
                     },
                     onDragEnd = {
-                        val shouldDismiss = if (isBottom) dragOffsetY.value > 78f else dragOffsetY.value < -78f
+                        val shouldDismiss = if (isBottom) dragOffsetY.value > 72f else dragOffsetY.value < -72f
                         if (shouldDismiss) {
                             onDismiss()
                         } else {
-                            scope.launch {
-                                dragOffsetY.animateTo(0f, ZenithSprings.FloatBouncy)
-                            }
+                            scope.launch { dragOffsetY.animateTo(0f, ZenithSprings.FloatBouncy) }
                         }
                     }
                 )
-            }
-            .viewfinderBrackets(
-                color = extended.signalVermilion.copy(alpha = 0.45f),
-                bracketLength = 8.dp,
-                inset = 6.dp
-            ),
-        shape = RoundedCornerShape(26.dp),
+            },
+        shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        border = BorderStroke(1.dp, extended.signalVermilion.copy(alpha = 0.55f)),
-        shadowElevation = 20.dp
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 16.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            // Subtle drag handle + auto-dismiss hairline
+            // GPU-scaled drag handle & auto-dismiss progress bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -393,17 +405,19 @@ private fun IconCaptureActionHud(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(44.dp)
+                        .width(42.dp)
                         .height(3.5.dp)
                         .clip(CircleShape)
-                        .background(extended.recessedSurface)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(autoDismissProgress.value)
-                            .height(3.5.dp)
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = autoDismissProgress.value.coerceIn(0f, 1f)
+                            }
                             .clip(CircleShape)
-                            .background(extended.signalVermilion)
+                            .background(MaterialTheme.colorScheme.primary)
                     )
                 }
             }
@@ -413,18 +427,18 @@ private fun IconCaptureActionHud(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Live Screenshot Thumbnail Pod (tap to inspect full-screen)
+                // Live thumbnail pod
                 Box(
                     modifier = Modifier
-                        .size(width = 50.dp, height = 64.dp)
+                        .size(width = 48.dp, height = 62.dp)
                         .zenithBounceClickable(
                             pressedScale = 0.90f,
                             hapticEnabled = hapticsEnabled,
                             onClick = onOpenViewer
                         )
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(extended.recessedSurface)
-                        .border(1.5.dp, extended.signalVermilion.copy(alpha = 0.6f), RoundedCornerShape(13.dp)),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     thumbnail?.let { bmp ->
@@ -442,20 +456,14 @@ private fun IconCaptureActionHud(
                     )
                 }
 
-                // Pure Icon-Only Action Dock that morphs smoothly into Timed Delete Presets
+                // Pure icon-only action dock morphing smoothly into timed presets
                 AnimatedContent(
                     targetState = showTimerPicker,
                     transitionSpec = {
-                        (scaleIn(
-                            initialScale = 0.90f,
-                            animationSpec = ZenithSprings.FloatBouncy
-                        ) + fadeIn(tween(150))) togetherWith
-                            (scaleOut(
-                                targetScale = 0.92f,
-                                animationSpec = ZenithSprings.FloatGentle
-                            ) + fadeOut(tween(120)))
+                        (scaleIn(initialScale = 0.90f, animationSpec = ZenithSprings.FloatBouncy) + fadeIn(tween(130))) togetherWith
+                            (scaleOut(targetScale = 0.92f, animationSpec = ZenithSprings.FloatGentle) + fadeOut(tween(110)))
                     },
-                    label = "hud_action_morph",
+                    label = "hud_morph",
                     modifier = Modifier.weight(1f)
                 ) { timerOpen ->
                     if (!timerOpen) {
@@ -464,72 +472,58 @@ private fun IconCaptureActionHud(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // 1. Delete Now
                             ZenithIconActionPod(
                                 icon = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete Now",
-                                containerColor = extended.signalCrimsonBg,
-                                iconTint = extended.signalCrimson,
-                                borderColor = extended.signalCrimson.copy(alpha = 0.35f),
+                                containerColor = semantic.crimsonBg,
+                                iconTint = semantic.crimson,
                                 size = 44.dp,
                                 iconSize = 20.dp,
-                                cornerRadius = 14.dp,
+                                cornerRadius = 15.dp,
                                 hapticEnabled = hapticsEnabled,
                                 onClick = onDeleteNow
                             )
-
-                            // 2. Delete in Time (morphs into inline timer dock)
                             ZenithIconActionPod(
                                 icon = Icons.Rounded.Timer,
                                 contentDescription = "Delete in Time",
-                                containerColor = extended.signalAmberBg,
-                                iconTint = extended.signalAmber,
-                                borderColor = extended.signalAmber.copy(alpha = 0.35f),
+                                containerColor = semantic.amberBg,
+                                iconTint = semantic.amber,
                                 size = 44.dp,
                                 iconSize = 20.dp,
-                                cornerRadius = 14.dp,
+                                cornerRadius = 15.dp,
                                 hapticEnabled = hapticsEnabled,
                                 onClick = { showTimerPicker = true }
                             )
-
-                            // 3. Share
                             ZenithIconActionPod(
                                 icon = Icons.Rounded.Share,
-                                contentDescription = "Share Screenshot",
-                                containerColor = extended.signalCyanBg,
-                                iconTint = extended.signalCyan,
-                                borderColor = extended.signalCyan.copy(alpha = 0.35f),
+                                contentDescription = "Share",
+                                containerColor = semantic.cyanBg,
+                                iconTint = semantic.cyan,
                                 size = 44.dp,
                                 iconSize = 19.dp,
-                                cornerRadius = 14.dp,
+                                cornerRadius = 15.dp,
                                 hapticEnabled = hapticsEnabled,
                                 onClick = onShare
                             )
-
-                            // 4. Edit / Markup
                             ZenithIconActionPod(
                                 icon = Icons.Rounded.Edit,
-                                contentDescription = "Edit Screenshot",
-                                containerColor = extended.signalVermilionBg,
-                                iconTint = extended.signalVermilion,
-                                borderColor = extended.signalVermilion.copy(alpha = 0.35f),
+                                contentDescription = "Edit",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 size = 44.dp,
                                 iconSize = 19.dp,
-                                cornerRadius = 14.dp,
+                                cornerRadius = 15.dp,
                                 hapticEnabled = hapticsEnabled,
                                 onClick = onEdit
                             )
-
-                            // 5. Copy Image to Clipboard (morphs to bouncing checkmark!)
                             ZenithIconActionPod(
                                 icon = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy to Clipboard",
-                                containerColor = if (copiedFeedback) extended.signalMint else extended.recessedSurface,
-                                iconTint = if (copiedFeedback) Color.White else MaterialTheme.colorScheme.onSurface,
-                                borderColor = extended.hairline,
+                                contentDescription = "Copy",
+                                containerColor = if (copiedFeedback) semantic.mintBg else MaterialTheme.colorScheme.surfaceVariant,
+                                iconTint = if (copiedFeedback) semantic.mint else MaterialTheme.colorScheme.onSurface,
                                 size = 44.dp,
                                 iconSize = 19.dp,
-                                cornerRadius = 14.dp,
+                                cornerRadius = 15.dp,
                                 hapticEnabled = hapticsEnabled,
                                 onClick = {
                                     onCopy()
@@ -540,23 +534,19 @@ private fun IconCaptureActionHud(
                                     }
                                 }
                             )
-
-                            // 6. Keep Forever
                             ZenithIconActionPod(
                                 icon = Icons.Rounded.BookmarkAdded,
                                 contentDescription = "Keep Forever",
-                                containerColor = extended.signalMintBg,
-                                iconTint = extended.signalMint,
-                                borderColor = extended.signalMint.copy(alpha = 0.35f),
+                                containerColor = semantic.mintBg,
+                                iconTint = semantic.mint,
                                 size = 44.dp,
                                 iconSize = 20.dp,
-                                cornerRadius = 14.dp,
+                                cornerRadius = 15.dp,
                                 hapticEnabled = hapticsEnabled,
                                 onClick = onKeep
                             )
                         }
                     } else {
-                        // Inline Morphed Auto-Delete Timer Bar
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -565,24 +555,15 @@ private fun IconCaptureActionHud(
                             ZenithIconActionPod(
                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back",
-                                containerColor = extended.recessedSurface,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 iconTint = MaterialTheme.colorScheme.onSurface,
-                                borderColor = extended.hairline,
                                 size = 42.dp,
                                 iconSize = 18.dp,
-                                cornerRadius = 13.dp,
+                                cornerRadius = 14.dp,
                                 hapticEnabled = hapticsEnabled,
                                 onClick = { showTimerPicker = false }
                             )
-
-                            val presets = listOf(
-                                1L to "1m",
-                                5L to "5m",
-                                15L to "15m",
-                                60L to "1h",
-                                1440L to "24h"
-                            )
-                            presets.forEach { (minutes, label) ->
+                            listOf(1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h").forEach { (mins, label) ->
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
@@ -590,18 +571,17 @@ private fun IconCaptureActionHud(
                                         .zenithBounceClickable(
                                             pressedScale = 0.88f,
                                             hapticEnabled = hapticsEnabled,
-                                            onClick = { onDeleteAfter(minutes) }
+                                            onClick = { onDeleteAfter(mins) }
                                         )
-                                        .clip(RoundedCornerShape(13.dp)),
-                                    shape = RoundedCornerShape(13.dp),
-                                    color = extended.signalAmberBg,
-                                    border = BorderStroke(1.dp, extended.signalAmber.copy(alpha = 0.4f))
+                                        .clip(RoundedCornerShape(14.dp)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = semantic.amberBg
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             text = label,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                            color = extended.signalAmber
+                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                                            color = semantic.amber
                                         )
                                     }
                                 }

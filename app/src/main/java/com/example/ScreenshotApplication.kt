@@ -20,7 +20,7 @@ class ScreenshotApplication : Application() {
     }
 
     val repository: ScreenshotRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        ScreenshotRepository(database.screenshotDao(), database.logDao())
+        ScreenshotRepository(database.screenshotDao())
     }
 
     val userPreferences: UserPreferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -31,7 +31,6 @@ class ScreenshotApplication : Application() {
         super.onCreate()
         createNotificationChannels()
 
-        // Ensure Zero-Battery OS watcher is armed automatically if enabled
         val settings = userPreferences.settings.value
         if (settings.monitorArmed && settings.engineMode == MonitorEngineMode.ZERO_BATTERY) {
             ZeroBatteryEngine.armZeroBatteryWatcher(this)
@@ -54,29 +53,27 @@ class ScreenshotApplication : Application() {
 
     private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
             val serviceChannel = NotificationChannel(
                 CHANNEL_SERVICE,
-                "Screenshot Monitor Service",
+                "Turbo Monitor",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Active only when Turbo Instant mode is enabled."
                 setShowBadge(false)
             }
 
             val alertChannel = NotificationChannel(
                 CHANNEL_ALERT,
-                "Screenshot Capture Alerts",
+                "Screenshot Actions",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Quick actions when a screenshot is captured."
                 enableVibration(false)
                 setShowBadge(true)
             }
 
-            notificationManager.createNotificationChannel(serviceChannel)
-            notificationManager.createNotificationChannel(alertChannel)
+            nm.createNotificationChannel(serviceChannel)
+            nm.createNotificationChannel(alertChannel)
         }
     }
 

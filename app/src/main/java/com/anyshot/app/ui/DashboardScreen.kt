@@ -60,10 +60,12 @@ import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
 import com.anyshot.app.ui.components.ZenithSprings
 import com.anyshot.app.ui.screens.ControlCenterScreen
+import com.anyshot.app.ui.screens.HudPositionPreviewScreen
 import com.anyshot.app.ui.screens.OnboardingSheet
 import com.anyshot.app.ui.screens.PermissionHealthStatus
 import com.anyshot.app.ui.screens.RulesScreen
 import com.anyshot.app.ui.screens.ScreenshotDetailModal
+import com.anyshot.app.ui.screens.SearchScreen
 import com.anyshot.app.ui.screens.VaultScreen
 
 @Composable
@@ -90,6 +92,7 @@ fun DashboardScreen(
     var openNewCollectionTrigger by remember { mutableIntStateOf(0) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
     var showSetupSheet by remember { mutableStateOf(false) }
+    var showHudPositionPreview by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -99,7 +102,7 @@ fun DashboardScreen(
 
     LaunchedEffect(initialFocusSearch, initialOpenScreenshotId, initialOpenNewCollection) {
         if (initialFocusSearch) {
-            selectedTab = AppTab.VAULT
+            selectedTab = AppTab.SEARCH
             focusSearchTrigger++
             onConsumeLaunchExtras()
         }
@@ -310,13 +313,9 @@ fun DashboardScreen(
                         when (tab) {
                             AppTab.VAULT -> VaultScreen(
                                 uiState = uiState,
-                                searchQuery = searchQuery,
-                                searchResults = searchResults,
-                                focusSearchTrigger = focusSearchTrigger,
                                 openNewCollectionTrigger = openNewCollectionTrigger,
                                 isPrivateUnlocked = isPrivateUnlocked,
                                 onRequestBiometricUnlock = { onUnlocked -> authenticatePrivateVault(onUnlocked) },
-                                onSearchQueryChange = viewModel::updateSearchQuery,
                                 onToggleMonitoringArmed = viewModel::setMonitoringArmed,
                                 onPreviewHud = viewModel::previewFloatingHud,
                                 onOpenDetail = { activeDetailId = it.id },
@@ -330,8 +329,22 @@ fun DashboardScreen(
                                 onTrashMultiple = viewModel::trashMultiple,
                                 onRestoreFromTrash = viewModel::restoreFromTrash,
                                 onEmptyTrash = viewModel::emptyTrash,
+                                onCleanExpiredScreenshots = viewModel::cleanExpiredScreenshots,
                                 onOpenSetup = { showSetupSheet = true },
                                 hasRequiredPermissions = permissions.allCoreReady
+                            )
+
+                            AppTab.SEARCH -> SearchScreen(
+                                uiState = uiState,
+                                searchQuery = searchQuery,
+                                searchResults = searchResults,
+                                focusSearchTrigger = focusSearchTrigger,
+                                onSearchQueryChange = viewModel::updateSearchQuery,
+                                onOpenDetail = { activeDetailId = it.id },
+                                onAssignCollectionMultiple = viewModel::assignCollection,
+                                onSetTimerMultiple = viewModel::scheduleDeleteMultiple,
+                                onShareMultiple = { viewModel.shareScreenshots(it, burnAfterShare = false) },
+                                onTrashMultiple = viewModel::trashMultiple
                             )
 
                             AppTab.RULES -> RulesScreen(
@@ -358,6 +371,7 @@ fun DashboardScreen(
                                 onSetOverlayEnabled = viewModel::setOverlayEnabled,
                                 onSetHudPosition = viewModel::setHudPosition,
                                 onSetHudTimeout = viewModel::setHudTimeoutSeconds,
+                                onOpenPositionAndSize = { showHudPositionPreview = true },
                                 onPreviewHud = viewModel::previewFloatingHud,
                                 onSetBiometricVault = { enabled ->
                                     viewModel.setBiometricVaultEnabled(enabled)
@@ -390,6 +404,7 @@ fun DashboardScreen(
             collections = uiState.collections,
             onDismiss = { activeDetailId = null },
             onKeep = { viewModel.keepScreenshot(activeDetailEntity) },
+            onSetTimer = { mins -> viewModel.scheduleDelete(activeDetailEntity, mins) },
             onTrash = { viewModel.trashScreenshot(activeDetailEntity) },
             onShare = { burn -> viewModel.shareScreenshots(listOf(activeDetailEntity), burnAfterShare = burn) },
             onPinToScreen = { viewModel.pinScreenshotToScreen(activeDetailEntity.id) },
@@ -398,6 +413,22 @@ fun DashboardScreen(
             onSaveNote = { note -> viewModel.updateNote(activeDetailEntity.id, note) },
             onSelectCollection = { colId -> viewModel.assignCollection(listOf(activeDetailEntity.id), colId) },
             onSetReminder = { ts, label -> viewModel.setReminder(activeDetailEntity.id, ts, label) }
+        )
+    }
+
+    if (showHudPositionPreview) {
+        HudPositionPreviewScreen(
+            settings = uiState.settings,
+            onSave = { scale, normX, normY ->
+                viewModel.setHudScale(scale)
+                if (normX != null && normY != null) {
+                    viewModel.setHudCustomPosition(normX, normY)
+                } else {
+                    viewModel.resetHudCustomPosition()
+                }
+                showHudPositionPreview = false
+            },
+            onDismiss = { showHudPositionPreview = false }
         )
     }
 

@@ -1,0 +1,443 @@
+package com.anyshot.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.anyshot.app.R
+import com.anyshot.app.data.AppSettings
+import com.anyshot.app.data.HudPosition
+import com.anyshot.app.data.UserPreferences
+import com.anyshot.app.ui.components.ExpressiveMorphChip
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private data class ScalePreset(val label: String, val scale: Float)
+
+private val HudScalePresets = listOf(
+    ScalePreset("Compact", 0.85f),
+    ScalePreset("Default", 1.00f),
+    ScalePreset("Large", 1.15f)
+)
+
+/**
+ * Interactive full-screen "Position & size" preview modal launched from Settings.
+ * Lets the user drag the floating triage bar to their exact preferred spot inside
+ * safe system insets and resize it in real time (0.80f..1.20f) before saving.
+ */
+@Composable
+fun HudPositionPreviewScreen(
+    settings: AppSettings,
+    onSave: (scale: Float, normX: Float?, normY: Float?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+
+    val isVertical = settings.hudPosition.isVertical
+    val initialNormX = if (settings.hasCustomHudPosition) {
+        settings.hudPosX.coerceIn(0f, 1f)
+    } else {
+        when (settings.hudPosition) {
+            HudPosition.RIGHT_VERTICAL -> 1f
+            else -> 0.5f
+        }
+    }
+    val initialNormY = if (settings.hasCustomHudPosition) {
+        settings.hudPosY.coerceIn(0f, 1f)
+    } else {
+        when (settings.hudPosition) {
+            HudPosition.TOP_ISLAND -> 0.06f
+            HudPosition.RIGHT_VERTICAL -> 0.55f
+            HudPosition.BOTTOM_DOCK -> 0.88f
+        }
+    }
+
+    var scale by remember { mutableFloatStateOf(settings.hudScale.coerceIn(UserPreferences.MIN_HUD_SCALE, UserPreferences.MAX_HUD_SCALE)) }
+    var normX by remember { mutableFloatStateOf(initialNormX) }
+    var normY by remember { mutableFloatStateOf(initialNormY) }
+    var hasCustomPlacement by remember { mutableStateOf(settings.hasCustomHudPosition) }
+    var barSize by remember { mutableStateOf(IntSize.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("hud_preview_close_btn")
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close")
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Position & size",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = "Drag the floating bar anywhere inside the safe frame",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Live interactive drag stage representing safe screen insets
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                ) {
+                    val density = LocalDensity.current
+                    val stageW = with(density) { maxWidth.toPx() }
+                    val stageH = with(density) { maxHeight.toPx() }
+                    val marginPx = with(density) { 12.dp.toPx() }
+                    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+                    val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+
+                    // Subtle safe-area dashed frame & alignment guides
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
+                        drawRoundRect(
+                            color = outlineColor.copy(alpha = 0.55f),
+                            topLeft = Offset(marginPx, marginPx),
+                            size = androidx.compose.ui.geometry.Size(
+                                (size.width - marginPx * 2).coerceAtLeast(1f),
+                                (size.height - marginPx * 2).coerceAtLeast(1f)
+                            ),
+                            cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
+                            style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash)
+                        )
+                        drawLine(
+                            color = guideColor,
+                            start = Offset(size.width / 2f, marginPx),
+                            end = Offset(size.width / 2f, size.height - marginPx),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = dash
+                        )
+                    }
+
+                    val availW = (stageW - marginPx * 2 - barSize.width).coerceAtLeast(1f)
+                    val availH = (stageH - marginPx * 2 - barSize.height).coerceAtLeast(1f)
+                    val offsetX = (marginPx + normX * availW).roundToInt()
+                    val offsetY = (marginPx + normY * availH).roundToInt()
+
+                    Text(
+                        text = if (hasCustomPlacement) {
+                            "Custom · ${(normX * 100).roundToInt()}%, ${(normY * 100).roundToInt()}%"
+                        } else {
+                            "Preset · ${settings.hudPosition.label}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 18.dp)
+                    )
+
+                    // Draggable Material 3 Expressive Floating Bar Replica
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(offsetX, offsetY) }
+                            .onSizeChanged { barSize = it }
+                            .pointerInput(availW, availH) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val curX = normX * availW + dragAmount.x
+                                    val curY = normY * availH + dragAmount.y
+                                    normX = (curX / availW).coerceIn(0f, 1f)
+                                    normY = (curY / availH).coerceIn(0f, 1f)
+                                    hasCustomPlacement = true
+                                }
+                            }
+                            .testTag("hud_preview_draggable_pill")
+                    ) {
+                        ExpressiveHudReplicaPill(
+                            scale = scale,
+                            isVertical = isVertical
+                        )
+                    }
+                }
+
+                // Controls Card
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Bar size", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${(scale * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HudScalePresets.forEach { preset ->
+                                ExpressiveMorphChip(
+                                    label = preset.label,
+                                    selected = abs(scale - preset.scale) < 0.025f,
+                                    onClick = { scale = preset.scale },
+                                    modifier = Modifier.testTag("hud_scale_preset_${preset.label.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Slider(
+                            value = scale,
+                            onValueChange = { scale = it.coerceIn(UserPreferences.MIN_HUD_SCALE, UserPreferences.MAX_HUD_SCALE) },
+                            valueRange = UserPreferences.MIN_HUD_SCALE..UserPreferences.MAX_HUD_SCALE,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("hud_scale_slider")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    scale = 1.0f
+                                    hasCustomPlacement = false
+                                    normX = if (isVertical) 1f else 0.5f
+                                    normY = when (settings.hudPosition) {
+                                        HudPosition.TOP_ISLAND -> 0.06f
+                                        HudPosition.RIGHT_VERTICAL -> 0.55f
+                                        HudPosition.BOTTOM_DOCK -> 0.88f
+                                    }
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(vertical = 12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("hud_preview_reset_btn")
+                            ) {
+                                Text("Reset")
+                            }
+                            Button(
+                                onClick = {
+                                    onSave(
+                                        scale,
+                                        if (hasCustomPlacement) normX else null,
+                                        if (hasCustomPlacement) normY else null
+                                    )
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(vertical = 12.dp),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .testTag("hud_preview_save_btn")
+                            ) {
+                                Text("Save")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpressiveHudReplicaPill(
+    scale: Float,
+    isVertical: Boolean
+) {
+    val pillCorner = (28f * scale).dp
+    val thumbCorner = (14f * scale).dp
+    val podSize = (42f * scale).dp
+    val iconSize = (19f * scale).dp
+    val padH = (10f * scale).dp
+    val padV = (9f * scale).dp
+
+    Surface(
+        shape = RoundedCornerShape(pillCorner),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = padH, vertical = padV),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy((6f * scale).dp)
+        ) {
+            if (isVertical) {
+                Box(
+                    modifier = Modifier
+                        .size(width = (42f * scale).dp, height = (46f * scale).dp)
+                        .clip(RoundedCornerShape(thumbCorner))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_hud_image),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+                ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = (42f * scale).dp, height = (46f * scale).dp)
+                            .clip(RoundedCornerShape(thumbCorner))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hud_image),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width((2f * scale).dp))
+                    ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
+                }
+            }
+
+            // Slim bottom auto-hide countdown hairline preview
+            Box(
+                modifier = Modifier
+                    .width(if (isVertical) (28f * scale).dp else (240f * scale).dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReplicaPod(
+    @DrawableRes iconRes: Int,
+    bg: Color,
+    fg: Color,
+    podSize: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    scale: Float
+) {
+    Box(
+        modifier = Modifier
+            .size(podSize)
+            .clip(RoundedCornerShape((15f * scale).dp))
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}

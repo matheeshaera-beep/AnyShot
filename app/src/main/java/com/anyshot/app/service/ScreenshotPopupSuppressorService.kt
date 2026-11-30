@@ -68,8 +68,40 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             "com.motorola.screenshot"
         )
 
+        private val IGNORED_FOREGROUND_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.google.android.apps.nexuslauncher",
+            "com.android.launcher",
+            "com.android.launcher2",
+            "com.android.launcher3",
+            "com.sec.android.app.launcher",
+            "com.miui.home",
+            "com.oppo.launcher",
+            "com.oneplus.launcher",
+            "com.huawei.android.launcher",
+            "com.hihonor.android.launcher",
+            "com.asus.launcher",
+            "com.motorola.launcher3",
+            "com.nothing.launcher",
+            "com.teslacoilsw.launcher",
+            "ch.deletescape.lawnchair",
+            "app.lawnchair",
+            "com.microsoft.launcher",
+            "bitpit.launcher",
+            "com.android.settings.intelligence",
+            "com.google.android.as",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller"
+        )
+
         private val IGNORED_FOREGROUND_KEYWORDS = listOf(
             "systemui",
+            "nexuslauncher",
+            "launcher",
+            "trebuchet",
+            "miui.home",
+            "quickstep",
+            "recents",
             "inputmethod",
             "gboard",
             "swiftkey",
@@ -95,6 +127,36 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         private val _isServiceConnected = MutableStateFlow(false)
         val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
 
+        @Volatile
+        private var cachedHomeLauncherPkg: String? = null
+
+        fun isIgnoredForegroundPackage(
+            packageName: String,
+            ownPackageName: String,
+            defaultLauncherPackage: String? = null
+        ): Boolean {
+            val lower = packageName.trim().lowercase()
+            if (lower.isBlank()) return true
+            if (lower == ownPackageName.lowercase()) return true
+            if (!defaultLauncherPackage.isNullOrBlank() && lower == defaultLauncherPackage.lowercase()) return true
+            if (lower in IGNORED_FOREGROUND_PACKAGES) return true
+            if (lower in SYSTEM_UI_PACKAGES) return true
+            return IGNORED_FOREGROUND_KEYWORDS.any { lower.contains(it) }
+        }
+
+        private fun resolveDefaultLauncherPackage(context: Context): String? {
+            cachedHomeLauncherPkg?.let { return it }
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val resolved = runCatching {
+                context.packageManager.resolveActivity(homeIntent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                    ?.activityInfo?.packageName
+            }.getOrNull()
+            if (!resolved.isNullOrBlank() && resolved != "android") {
+                cachedHomeLauncherPkg = resolved
+            }
+            return resolved
+        }
+
         fun isEnabledInSettings(context: Context): Boolean {
             if (_isServiceConnected.value) return true
             val enabled = runCatching {
@@ -117,18 +179,22 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
 
         fun getLastForegroundApp(context: Context): Pair<String, String>? {
             val pkg = lastForegroundPackage ?: return null
-            val label = lastForegroundAppLabel ?: resolveAppLabel(context, pkg)
+            val defaultLauncher = resolveDefaultLauncherPackage(context)
+            if (isIgnoredForegroundPackage(pkg, context.packageName, defaultLauncher)) return null
+            val label = lastForegroundAppLabel ?: resolveAppLabel(context, pkg) ?: return null
             return pkg to label
         }
 
-        fun resolveAppLabel(context: Context, packageName: String): String {
+        fun resolveAppLabel(context: Context, packageName: String): String? {
+            val defaultLauncher = resolveDefaultLauncherPackage(context)
+            if (isIgnoredForegroundPackage(packageName, context.packageName, defaultLauncher)) {
+                return null
+            }
             return runCatching {
                 val pm = context.packageManager
                 val appInfo = pm.getApplicationInfo(packageName, 0)
-                pm.getApplicationLabel(appInfo).toString()
-            }.getOrElse {
-                packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-            }
+                pm.getApplicationLabel(appInfo).toString().trim().takeIf { it.isNotBlank() && it != packageName }
+            }.getOrNull()
         }
     }
 
@@ -147,14 +213,16 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         val eventPkg = rawPkg.lowercase()
 
         // Track foreground user app on window state changes for per-app rules & source tagging
+        val defaultLauncher = resolveDefaultLauncherPackage(applicationContext)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            rawPkg.isNotBlank() &&
-            eventPkg != packageName.lowercase() &&
-            IGNORED_FOREGROUND_KEYWORDS.none { eventPkg.contains(it) }
+            !isIgnoredForegroundPackage(rawPkg, packageName, defaultLauncher)
         ) {
             if (lastForegroundPackage != rawPkg) {
-                lastForegroundPackage = rawPkg
-                lastForegroundAppLabel = resolveAppLabel(applicationContext, rawPkg)
+                val resolvedLabel = resolveAppLabel(applicationContext, rawPkg)
+                if (!resolvedLabel.isNullOrBlank()) {
+                    lastForegroundPackage = rawPkg
+                    lastForegroundAppLabel = resolvedLabel
+                }
             }
         }
 

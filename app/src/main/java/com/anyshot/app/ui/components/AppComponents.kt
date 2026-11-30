@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,7 +69,7 @@ import java.util.Locale
 import kotlin.math.max
 
 /**
- * 3-tab primary navigation for AnyShot: Vault, Rules, Settings.
+ * 4-tab primary navigation for AnyShot: Vault, Search, Rules, Settings.
  */
 enum class AppTab(
     @StringRes val labelRes: Int,
@@ -75,6 +77,7 @@ enum class AppTab(
     val testTag: String
 ) {
     VAULT(R.string.nav_vault, R.drawable.ic_ui_vault, "nav_tab_vault"),
+    SEARCH(R.string.nav_search, null, "nav_tab_search"),
     RULES(R.string.nav_rules, R.drawable.ic_ui_rules, "nav_tab_rules"),
     SETTINGS(R.string.nav_settings, null, "nav_tab_settings")
 }
@@ -88,15 +91,20 @@ private fun AppTabIcon(
     tint: Color,
     modifier: Modifier = Modifier
 ) {
-    if (tab.iconRes != null) {
-        Icon(
+    when {
+        tab.iconRes != null -> Icon(
             painter = painterResource(tab.iconRes),
             contentDescription = contentDescription,
             tint = tint,
             modifier = modifier
         )
-    } else {
-        Icon(
+        tab == AppTab.SEARCH -> Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier
+        )
+        else -> Icon(
             imageVector = Icons.Rounded.Settings,
             contentDescription = contentDescription,
             tint = tint,
@@ -106,7 +114,9 @@ private fun AppTabIcon(
 }
 
 /**
- * Zenith-style Floating Pill Navigation Bar.
+ * Zenith-style Floating Pill Navigation Bar with subtle bottom gradient scrim so scrolled
+ * cards never visually clash with the pill.
+ * Active tab expands into a tonal pill with icon + label; inactive tabs stay compact icon-only.
  */
 @Composable
 fun FloatingNavDock(
@@ -114,17 +124,29 @@ fun FloatingNavDock(
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val bgColor = MaterialTheme.colorScheme.background
+    val scrimBrush = remember(bgColor) {
+        Brush.verticalGradient(
+            0.0f to Color.Transparent,
+            0.35f to bgColor.copy(alpha = 0.72f),
+            0.78f to bgColor.copy(alpha = 0.94f),
+            1.0f to bgColor
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(scrimBrush)
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+            tonalElevation = 6.dp,
+            shadowElevation = 6.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         ) {
             Row(
@@ -153,7 +175,7 @@ fun FloatingNavDock(
 
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .drawBehind { drawRect(pillBgState.value) }
                             .testTag(tab.testTag)
@@ -161,7 +183,7 @@ fun FloatingNavDock(
                                 pressedScale = 0.93f,
                                 onClick = { if (!selected) onSelectTab(tab) }
                             )
-                            .padding(horizontal = if (selected) 20.dp else 16.dp, vertical = 12.dp),
+                            .padding(horizontal = if (selected) 16.dp else 13.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -190,7 +212,7 @@ fun FloatingNavDock(
                                 color = contentColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 8.dp)
+                                modifier = Modifier.padding(start = 7.dp)
                             )
                         }
                     }

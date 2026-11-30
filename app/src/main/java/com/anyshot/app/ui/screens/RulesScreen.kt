@@ -122,7 +122,7 @@ fun RulesScreen(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 116.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 132.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "rules_title", contentType = "header") {

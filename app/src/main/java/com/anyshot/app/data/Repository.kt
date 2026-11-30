@@ -202,9 +202,15 @@ class ScreenshotRepository(
     suspend fun deleteScreenshotPhysically(context: Context, screenshot: ScreenshotEntity): Boolean =
         withContext(Dispatchers.IO) {
             val outcome = DeletionStrategy.deletePermanently(context, listOf(screenshot))
-            ThumbnailCache.evict(screenshot.uriString)
-            screenshotDao.markDeleted(screenshot.id)
-            outcome is DeletionOutcome.Completed
+            if (outcome is DeletionOutcome.Completed) {
+                ThumbnailCache.evict(screenshot.uriString)
+                screenshotDao.markDeleted(screenshot.id)
+                true
+            } else {
+                // On Android 11+ scoped storage, background deletion cannot show MediaStore.createDeleteRequest().
+                // Keep the screenshot queued with its expired deletionTime so Vault displays the one-tap batch cleanup banner.
+                false
+            }
         }
 
     suspend fun moveToPrivateVault(context: Context, screenshot: ScreenshotEntity): Boolean =

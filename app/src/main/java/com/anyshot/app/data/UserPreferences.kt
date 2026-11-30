@@ -23,6 +23,9 @@ enum class AppThemeMode(val label: String) {
 data class AppSettings(
     val monitorArmed: Boolean = true,
     val hudPosition: HudPosition = HudPosition.BOTTOM_DOCK,
+    val hudScale: Float = 1.0f, // 0.80f..1.20f
+    val hudPosX: Float = -1f,   // Normalized 0f..1f inside safe bounds; <0f uses preset
+    val hudPosY: Float = -1f,   // Normalized 0f..1f inside safe bounds; <0f uses preset
     val suppressSystemPopup: Boolean = true,
     val defaultAutoDeleteMinutes: Long = 0L, // 0 = Ask each time
     val overlayEnabled: Boolean = true,
@@ -34,7 +37,10 @@ data class AppSettings(
     val autoDetectPiiBeforeShare: Boolean = false,
     val biometricVaultEnabled: Boolean = false,
     val onboardingCompleted: Boolean = false
-)
+) {
+    val hasCustomHudPosition: Boolean
+        get() = hudPosX in 0f..1f && hudPosY in 0f..1f
+}
 
 class UserPreferences(context: Context) {
 
@@ -63,9 +69,16 @@ class UserPreferences(context: Context) {
             legacyBurn
         }
 
+        val scale = prefs.getFloat(KEY_HUD_SCALE, 1.0f).coerceIn(MIN_HUD_SCALE, MAX_HUD_SCALE)
+        val posX = prefs.getFloat(KEY_HUD_POS_X, -1f)
+        val posY = prefs.getFloat(KEY_HUD_POS_Y, -1f)
+
         return AppSettings(
             monitorArmed = prefs.getBoolean(KEY_MONITOR_ARMED, true),
             hudPosition = hudPos,
+            hudScale = scale,
+            hudPosX = posX,
+            hudPosY = posY,
             suppressSystemPopup = prefs.getBoolean(KEY_SUPPRESS_POPUP, true),
             defaultAutoDeleteMinutes = prefs.getLong(KEY_DEFAULT_TIMER_MINUTES, 0L),
             overlayEnabled = prefs.getBoolean(KEY_OVERLAY_ENABLED, true),
@@ -81,7 +94,39 @@ class UserPreferences(context: Context) {
     }
 
     fun setMonitorArmed(armed: Boolean) = update(KEY_MONITOR_ARMED, armed)
-    fun setHudPosition(pos: HudPosition) = updateString(KEY_HUD_POSITION, pos.name)
+
+    fun setHudPosition(pos: HudPosition) {
+        prefs.edit()
+            .putString(KEY_HUD_POSITION, pos.name)
+            .putFloat(KEY_HUD_POS_X, -1f)
+            .putFloat(KEY_HUD_POS_Y, -1f)
+            .apply()
+        _settings.value = readSettings()
+    }
+
+    fun setHudScale(scale: Float) {
+        prefs.edit()
+            .putFloat(KEY_HUD_SCALE, scale.coerceIn(MIN_HUD_SCALE, MAX_HUD_SCALE))
+            .apply()
+        _settings.value = readSettings()
+    }
+
+    fun setHudCustomPosition(normX: Float, normY: Float) {
+        prefs.edit()
+            .putFloat(KEY_HUD_POS_X, normX.coerceIn(0f, 1f))
+            .putFloat(KEY_HUD_POS_Y, normY.coerceIn(0f, 1f))
+            .apply()
+        _settings.value = readSettings()
+    }
+
+    fun resetHudCustomPosition() {
+        prefs.edit()
+            .putFloat(KEY_HUD_POS_X, -1f)
+            .putFloat(KEY_HUD_POS_Y, -1f)
+            .apply()
+        _settings.value = readSettings()
+    }
+
     fun setSuppressSystemPopup(enabled: Boolean) = update(KEY_SUPPRESS_POPUP, enabled)
     fun setDefaultAutoDeleteMinutes(minutes: Long) {
         prefs.edit().putLong(KEY_DEFAULT_TIMER_MINUTES, minutes).apply()
@@ -114,9 +159,15 @@ class UserPreferences(context: Context) {
     }
 
     companion object {
+        const val MIN_HUD_SCALE = 0.80f
+        const val MAX_HUD_SCALE = 1.20f
+
         private const val PREFS_NAME = "anyshot_user_prefs"
         private const val KEY_MONITOR_ARMED = "monitor_armed"
         private const val KEY_HUD_POSITION = "hud_position"
+        private const val KEY_HUD_SCALE = "hud_scale"
+        private const val KEY_HUD_POS_X = "hud_pos_x"
+        private const val KEY_HUD_POS_Y = "hud_pos_y"
         private const val KEY_SUPPRESS_POPUP = "suppress_system_popup"
         private const val KEY_DEFAULT_TIMER_MINUTES = "default_timer_minutes"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"

@@ -12,7 +12,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,14 +27,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,11 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -112,13 +107,9 @@ private val BannerShape = RoundedCornerShape(22.dp)
 @Composable
 fun VaultScreen(
     uiState: DashboardUiState,
-    searchQuery: String,
-    searchResults: List<ScreenshotEntity>?,
-    focusSearchTrigger: Int,
     openNewCollectionTrigger: Int,
     isPrivateUnlocked: Boolean,
     onRequestBiometricUnlock: (onUnlocked: () -> Unit) -> Unit,
-    onSearchQueryChange: (String, Boolean) -> Unit,
     onToggleMonitoringArmed: (Boolean) -> Unit,
     onPreviewHud: () -> Unit,
     onOpenDetail: (ScreenshotEntity) -> Unit,
@@ -132,12 +123,12 @@ fun VaultScreen(
     onTrashMultiple: (List<ScreenshotEntity>) -> Unit,
     onRestoreFromTrash: (ScreenshotEntity) -> Unit,
     onEmptyTrash: () -> Unit,
+    onCleanExpiredScreenshots: () -> Unit,
     onOpenSetup: () -> Unit,
     hasRequiredPermissions: Boolean,
     modifier: Modifier = Modifier
 ) {
     val semantic = AppTheme.semantic
-    val focusRequester = remember { FocusRequester() }
 
     var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
@@ -147,12 +138,6 @@ fun VaultScreen(
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var showMoveCollectionDialog by remember { mutableStateOf(false) }
     var newCollectionName by remember { mutableStateOf("") }
-
-    LaunchedEffect(focusSearchTrigger) {
-        if (focusSearchTrigger > 0) {
-            runCatching { focusRequester.requestFocus() }
-        }
-    }
 
     LaunchedEffect(openNewCollectionTrigger) {
         if (openNewCollectionTrigger > 0) {
@@ -179,47 +164,40 @@ fun VaultScreen(
         activeFilter,
         selectedCollectionId,
         selectedAppLabel,
-        searchQuery,
-        searchResults,
         isPrivateUnlocked
     ) {
-        if (searchQuery.isNotBlank()) {
-            searchResults ?: emptyList()
-        } else {
-            when (activeFilter) {
-                VaultFilter.ALL -> uiState.publicScreenshots.filter { it.status != "TRASHED" }
-                VaultFilter.PENDING -> uiState.publicScreenshots.filter { it.status == "PENDING" }
-                VaultFilter.KEPT -> uiState.publicScreenshots.filter { it.status == "KEPT" }
-                VaultFilter.COLLECTIONS -> {
-                    val base = uiState.publicScreenshots.filter { it.status != "TRASHED" }
-                    if (selectedCollectionId != null) {
-                        base.filter { it.collectionId == selectedCollectionId }
-                    } else {
-                        base.filter { it.collectionId != null }
-                    }
+        when (activeFilter) {
+            VaultFilter.ALL -> uiState.publicScreenshots.filter { it.status != "TRASHED" }
+            VaultFilter.PENDING -> uiState.publicScreenshots.filter { it.status == "PENDING" }
+            VaultFilter.KEPT -> uiState.publicScreenshots.filter { it.status == "KEPT" }
+            VaultFilter.COLLECTIONS -> {
+                val base = uiState.publicScreenshots.filter { it.status != "TRASHED" }
+                if (selectedCollectionId != null) {
+                    base.filter { it.collectionId == selectedCollectionId }
+                } else {
+                    base.filter { it.collectionId != null }
                 }
-                VaultFilter.BY_APP -> {
-                    val base = uiState.publicScreenshots.filter { it.status != "TRASHED" }
-                    if (selectedAppLabel != null) {
-                        base.filter { it.sourceAppLabel == selectedAppLabel }
-                    } else {
-                        base.filter { !it.sourceAppLabel.isNullOrBlank() }
-                    }
+            }
+            VaultFilter.BY_APP -> {
+                val base = uiState.publicScreenshots.filter { it.status != "TRASHED" }
+                if (selectedAppLabel != null) {
+                    base.filter { it.sourceAppLabel == selectedAppLabel }
+                } else {
+                    base.filter { !it.sourceAppLabel.isNullOrBlank() }
                 }
-                VaultFilter.TRASH -> uiState.trashedScreenshots
-                VaultFilter.PRIVATE -> {
-                    if (!uiState.settings.biometricVaultEnabled || isPrivateUnlocked) {
-                        uiState.privateScreenshots
-                    } else {
-                        emptyList()
-                    }
+            }
+            VaultFilter.TRASH -> uiState.trashedScreenshots
+            VaultFilter.PRIVATE -> {
+                if (!uiState.settings.biometricVaultEnabled || isPrivateUnlocked) {
+                    uiState.privateScreenshots
+                } else {
+                    emptyList()
                 }
             }
         }
     }
 
-    val showSpotlight = searchQuery.isBlank() &&
-        selectedIds.isEmpty() &&
+    val showSpotlight = selectedIds.isEmpty() &&
         (activeFilter == VaultFilter.ALL || activeFilter == VaultFilter.PENDING) &&
         displayedItems.isNotEmpty()
     val spotlightItem = if (showSpotlight) displayedItems.first() else null
@@ -235,9 +213,7 @@ fun VaultScreen(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
+        modifier = modifier.fillMaxSize()
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -248,7 +224,8 @@ fun VaultScreen(
                 (fadeIn() + scaleIn(initialScale = 0.96f, animationSpec = ZenithSprings.ExpressiveFastSpatial)) togetherWith
                     (fadeOut() + scaleOut(targetScale = 0.96f))
             },
-            label = "vault_header_mode"
+            label = "vault_header_mode",
+            modifier = Modifier.padding(horizontal = 16.dp)
         ) { isSelecting ->
             if (isSelecting) {
                 Row(
@@ -369,83 +346,13 @@ fun VaultScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Borderless Pill Search Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Rounded.Search,
-                    contentDescription = "Search",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                if (searchQuery.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.vault_search_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = { q ->
-                        onSearchQueryChange(q, activeFilter == VaultFilter.PRIVATE && isPrivateUnlocked)
-                    },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                        .testTag("search_vault_input")
-                )
-            }
-            if (searchQuery.isNotEmpty()) {
-                IconButton(
-                    onClick = { onSearchQueryChange("", false) },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "Clear search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Calm Shape-Morphing Filter Rail (unified primary accent; amber for Timers, crimson for Trash)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        // Edge-to-edge Shape-Morphing Filter Rail with trailing horizontal contentPadding
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            VaultFilter.entries.forEach { filter ->
+            items(VaultFilter.entries, key = { it.name }) { filter ->
                 val isSelected = activeFilter == filter
                 val countSuffix = when (filter) {
                     VaultFilter.PENDING -> if (uiState.stats.activeTimerCount > 0) " ${uiState.stats.activeTimerCount}" else ""
@@ -483,48 +390,52 @@ fun VaultScreen(
         // Sub-row for Collections / By App / Trash
         if (activeFilter == VaultFilter.COLLECTIONS) {
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ExpressiveMorphChip(
-                    label = "All",
-                    selected = selectedCollectionId == null,
-                    onClick = { selectedCollectionId = null }
-                )
-                uiState.collections.forEach { col ->
+                item(key = "col_all") {
+                    ExpressiveMorphChip(
+                        label = "All",
+                        selected = selectedCollectionId == null,
+                        onClick = { selectedCollectionId = null }
+                    )
+                }
+                items(uiState.collections, key = { it.id }) { col ->
                     ExpressiveMorphChip(
                         label = col.name,
                         selected = selectedCollectionId == col.id,
                         onClick = { selectedCollectionId = col.id }
                     )
                 }
-                ExpressiveMorphChip(
-                    label = "New",
-                    selected = false,
-                    leadingIcon = Icons.Rounded.Add,
-                    unselectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    onClick = { showNewCollectionDialog = true },
-                    modifier = Modifier.testTag("vault_new_collection_chip")
-                )
+                item(key = "col_new") {
+                    ExpressiveMorphChip(
+                        label = "New",
+                        selected = false,
+                        leadingIcon = Icons.Rounded.Add,
+                        unselectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { showNewCollectionDialog = true },
+                        modifier = Modifier.testTag("vault_new_collection_chip")
+                    )
+                }
             }
         } else if (activeFilter == VaultFilter.BY_APP && appGroups.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ExpressiveMorphChip(
-                    label = "All Apps",
-                    selected = selectedAppLabel == null,
-                    onClick = { selectedAppLabel = null }
-                )
-                appGroups.forEach { (label, count) ->
+                item(key = "app_all") {
+                    ExpressiveMorphChip(
+                        label = "All Apps",
+                        selected = selectedAppLabel == null,
+                        onClick = { selectedAppLabel = null }
+                    )
+                }
+                items(appGroups, key = { it.key }) { (label, count) ->
                     ExpressiveMorphChip(
                         label = "$label ($count)",
                         selected = selectedAppLabel == label,
@@ -538,6 +449,7 @@ fun VaultScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -564,10 +476,57 @@ fun VaultScreen(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 158.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 116.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 132.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // One-tap batched cleanup banner for Android 11+ scoped storage expired screenshots
+            if (uiState.expiredPendingScreenshots.isNotEmpty()) {
+                item(key = "expired_clean_banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
+                    val count = uiState.expiredPendingScreenshots.size
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(BannerShape)
+                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .zenithBounceClickable(pressedScale = 0.98f, onClick = onCleanExpiredScreenshots)
+                            .padding(14.dp)
+                            .testTag("vault_expired_clean_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ExpressiveScallopBadge(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_hud_timer),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onError,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.vault_expired_banner_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = "$count expired screenshot${if (count == 1) "" else "s"} ready to remove in one tap",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        StatusPill(
+                            label = stringResource(R.string.vault_expired_banner_action),
+                            color = MaterialTheme.colorScheme.onError,
+                            bgColor = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
             // Clean guided setup prompt if essential permissions aren't granted yet
             if (!hasRequiredPermissions) {
                 item(key = "perm_banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
@@ -615,7 +574,7 @@ fun VaultScreen(
             }
 
             // Calm Single-Accent Hero Bento
-            if (searchQuery.isBlank() && activeFilter != VaultFilter.TRASH && activeFilter != VaultFilter.PRIVATE) {
+            if (activeFilter != VaultFilter.TRASH && activeFilter != VaultFilter.PRIVATE) {
                 item(key = "hero_bento", span = { GridItemSpan(maxLineSpan) }, contentType = "bento") {
                     VaultHeroBento(
                         totalBytesSaved = uiState.stats.totalBytesSaved,
@@ -681,12 +640,8 @@ fun VaultScreen(
                 item(key = "empty_vault", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                     ExpressiveEmptyVaultState(
                         activeFilter = activeFilter,
-                        searchQuery = searchQuery,
                         onPreviewHud = onPreviewHud,
-                        onResetFilter = {
-                            if (searchQuery.isNotBlank()) onSearchQueryChange("", false)
-                            else activeFilter = VaultFilter.ALL
-                        }
+                        onResetFilter = { activeFilter = VaultFilter.ALL }
                     )
                 }
             } else {
@@ -1117,7 +1072,6 @@ private fun SpotlightQuickPill(
 @Composable
 private fun ExpressiveEmptyVaultState(
     activeFilter: VaultFilter,
-    searchQuery: String,
     onPreviewHud: () -> Unit,
     onResetFilter: () -> Unit
 ) {
@@ -1136,29 +1090,19 @@ private fun ExpressiveEmptyVaultState(
             animateSpin = true,
             modifier = Modifier.size(84.dp)
         ) {
-            if (searchQuery.isNotBlank()) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(32.dp)
-                )
-            } else {
-                Icon(
-                    painter = painterResource(activeFilter.iconRes),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
+            Icon(
+                painter = painterResource(activeFilter.iconRes),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(32.dp)
+            )
         }
 
         Text(
-            text = when {
-                searchQuery.isNotBlank() -> "No matches for \"$searchQuery\""
-                activeFilter == VaultFilter.ALL -> stringResource(R.string.vault_empty_all_title)
-                activeFilter == VaultFilter.PENDING -> stringResource(R.string.vault_empty_pending_title)
-                activeFilter == VaultFilter.TRASH -> stringResource(R.string.vault_empty_trash_title)
+            text = when (activeFilter) {
+                VaultFilter.ALL -> stringResource(R.string.vault_empty_all_title)
+                VaultFilter.PENDING -> stringResource(R.string.vault_empty_pending_title)
+                VaultFilter.TRASH -> stringResource(R.string.vault_empty_trash_title)
                 else -> "Nothing in ${activeFilter.label} yet"
             },
             style = MaterialTheme.typography.headlineSmall,
@@ -1167,10 +1111,9 @@ private fun ExpressiveEmptyVaultState(
         )
 
         Text(
-            text = when {
-                searchQuery.isNotBlank() -> stringResource(R.string.vault_empty_search_body)
-                activeFilter == VaultFilter.PENDING -> stringResource(R.string.vault_empty_pending_body)
-                activeFilter == VaultFilter.TRASH -> stringResource(R.string.vault_empty_trash_body)
+            text = when (activeFilter) {
+                VaultFilter.PENDING -> stringResource(R.string.vault_empty_pending_body)
+                VaultFilter.TRASH -> stringResource(R.string.vault_empty_trash_body)
                 else -> stringResource(R.string.vault_empty_all_body)
             },
             style = MaterialTheme.typography.bodyMedium,
@@ -1180,13 +1123,13 @@ private fun ExpressiveEmptyVaultState(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        if (searchQuery.isNotBlank() || activeFilter != VaultFilter.ALL) {
+        if (activeFilter != VaultFilter.ALL) {
             Button(
                 onClick = onResetFilter,
                 shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)
             ) {
-                Text(if (searchQuery.isNotBlank()) "Clear search" else "Show all")
+                Text("Show all")
             }
         } else {
             Row(

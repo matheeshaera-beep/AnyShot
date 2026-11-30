@@ -89,6 +89,7 @@ fun ControlCenterScreen(
     onSetOverlayEnabled: (Boolean) -> Unit,
     onSetHudPosition: (HudPosition) -> Unit,
     onSetHudTimeout: (Int) -> Unit,
+    onOpenPositionAndSize: () -> Unit,
     onPreviewHud: () -> Unit,
     onSetBiometricVault: (Boolean) -> Unit,
     onExportZipBackup: () -> Unit,
@@ -107,7 +108,7 @@ fun ControlCenterScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 132.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         // Header
@@ -161,7 +162,7 @@ fun ControlCenterScreen(
                     onCheckedChange = onSetOverlayEnabled
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("Position", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Preset anchor", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.height(6.dp))
                 ZenithSlidingSegmentedControl(
                     items = HudPosition.entries,
@@ -186,17 +187,33 @@ fun ControlCenterScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = onPreviewHud,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(vertical = 11.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_preview_hud_btn")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_preview_overlay))
+                    Button(
+                        onClick = onOpenPositionAndSize,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(vertical = 11.dp, horizontal = 14.dp),
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .testTag("settings_position_size_btn")
+                    ) {
+                        val pct = (settings.hudScale * 100).toInt()
+                        Text("${stringResource(R.string.action_position_and_size)} · $pct%")
+                    }
+                    OutlinedButton(
+                        onClick = onPreviewHud,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(vertical = 11.dp, horizontal = 14.dp),
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .testTag("settings_preview_hud_btn")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Test live")
+                    }
                 }
             }
 

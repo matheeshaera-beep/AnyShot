@@ -60,6 +60,7 @@ data class DashboardUiState(
     val publicScreenshots: List<ScreenshotEntity> = emptyList(),
     val privateScreenshots: List<ScreenshotEntity> = emptyList(),
     val trashedScreenshots: List<ScreenshotEntity> = emptyList(),
+    val expiredPendingScreenshots: List<ScreenshotEntity> = emptyList(),
     val collections: List<CollectionEntity> = emptyList(),
     val appRules: List<AppRuleEntity> = emptyList(),
     val stats: VaultStats = VaultStats()
@@ -146,6 +147,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         listsFlow,
         statsFlow
     ) { engine, lists, stats ->
+        val now = System.currentTimeMillis()
+        val expiredPending = lists.publicShots.filter { shot ->
+            shot.status == "PENDING" && shot.deletionTime in 1L..now
+        }
         DashboardUiState(
             isZeroBatteryArmed = engine.zbArmed,
             isSuppressorEnabled = engine.suppressor,
@@ -153,6 +158,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             publicScreenshots = lists.publicShots,
             privateScreenshots = lists.privateShots,
             trashedScreenshots = lists.trashed,
+            expiredPendingScreenshots = expiredPending,
             collections = lists.collections,
             appRules = lists.rules,
             stats = stats
@@ -212,6 +218,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setHudPosition(pos: HudPosition) = userPreferences.setHudPosition(pos)
+    fun setHudScale(scale: Float) = userPreferences.setHudScale(scale)
+    fun setHudCustomPosition(normX: Float, normY: Float) = userPreferences.setHudCustomPosition(normX, normY)
+    fun resetHudCustomPosition() = userPreferences.resetHudCustomPosition()
     fun setSuppressSystemPopup(enabled: Boolean) = userPreferences.setSuppressSystemPopup(enabled)
     fun setDefaultTimerMinutes(minutes: Long) = userPreferences.setDefaultAutoDeleteMinutes(minutes)
     fun setOverlayEnabled(enabled: Boolean) = userPreferences.setOverlayEnabled(enabled)
@@ -273,6 +282,51 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.updateStatus(item.id, "KEPT", -1L)
             }
             postStatus("Kept ${items.size} screenshot(s)")
+        }
+    }
+
+    /**
+     * Always computes the new expiry timestamp from System.currentTimeMillis() + selectedDuration
+     * (never capturedTime + selectedDuration) so older screenshots are not deleted immediately.
+     */
+    fun scheduleDelete(item: ScreenshotEntity, durationMinutes: Long) {
+        if (durationMinutes <= 0L) {
+            keepScreenshot(item)
+            return
+        }
+        viewModelScope.launch {
+            val expiryAt = computeExpiryTimestamp(durationMinutes)
+            repository.updateStatus(item.id, "PENDING", expiryAt)
+            ZeroBatteryEngine.scheduleDeletionAlarm(getApplication(), item.id, expiryAt)
+            postStatus("Timer set for ${com.anyshot.app.ui.components.formatTimerPresetLabel(durationMinutes)} from now")
+        }
+    }
+
+    fun scheduleDeleteMultiple(items: List<ScreenshotEntity>, durationMinutes: Long) {
+        if (items.isEmpty() || durationMinutes <= 0L) return
+        viewModelScope.launch {
+            val expiryAt = computeExpiryTimestamp(durationMinutes)
+            items.forEach { item ->
+                repository.updateStatus(item.id, "PENDING", expiryAt)
+                ZeroBatteryEngine.scheduleDeletionAlarm(getApplication(), item.id, expiryAt)
+            }
+            postStatus("Set ${com.anyshot.app.ui.components.formatTimerPresetLabel(durationMinutes)} timer on ${items.size} screenshot(s)")
+        }
+    }
+
+    fun cleanExpiredScreenshots() {
+        val expired = uiState.value.expiredPendingScreenshots
+        if (expired.isEmpty()) return
+        deletePermanently(expired)
+    }
+
+    companion object {
+        fun computeExpiryTimestamp(
+            durationMinutes: Long,
+            nowMillis: Long = System.currentTimeMillis()
+        ): Long {
+            require(durationMinutes > 0L) { "Duration must be positive" }
+            return nowMillis + (durationMinutes * 60_000L)
         }
     }
 

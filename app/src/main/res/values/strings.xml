@@ -3,6 +3,7 @@
 
     <!-- Navigation -->
     <string name="nav_vault">Vault</string>
+    <string name="nav_search">Search</string>
     <string name="nav_rules">Rules</string>
     <string name="nav_settings">Settings</string>
 
@@ -11,15 +12,17 @@
     <string name="vault_status_paused">Auto-capture paused</string>
     <string name="vault_badge_active">Active</string>
     <string name="vault_badge_paused">Paused</string>
-    <string name="vault_search_hint">Search text, notes, or apps…</string>
+    <string name="vault_search_hint">Search screenshots…</string>
     <string name="vault_storage_reclaimed">Space saved</string>
+    <string name="vault_expired_banner_title">Expired screenshots ready to clean</string>
+    <string name="vault_expired_banner_action">Clean now</string>
     <string name="vault_empty_all_title">Your vault is clear</string>
     <string name="vault_empty_all_body">Take a screenshot anywhere on your phone to triage it in one tap, or preview the floating bar below.</string>
     <string name="vault_empty_pending_title">No active timers</string>
     <string name="vault_empty_pending_body">Screenshots with an auto-delete timer appear here so you can keep or clear them early.</string>
     <string name="vault_empty_trash_title">Trash is empty</string>
     <string name="vault_empty_trash_body">Deleted screenshots rest here until they expire automatically.</string>
-    <string name="vault_empty_search_body">Try searching words inside a screenshot, personal notes, or app names.</string>
+    <string name="vault_empty_search_body">Try searching words inside a screenshot, personal notes, collections, or app names.</string>
     <string name="vault_private_locked_title">Private vault locked</string>
     <string name="vault_private_locked_body">Hidden on your device and excluded from your system gallery.</string>
     <string name="vault_unlock_action">Unlock</string>
@@ -42,12 +45,14 @@
     <string name="action_close">Close</string>
     <string name="action_empty_trash">Empty</string>
     <string name="action_preview_overlay">Preview floating bar</string>
+    <string name="action_position_and_size">Position &amp; size</string>
     <string name="action_clear_history">Clear history</string>
 
     <!-- Detail & Editor -->
     <string name="editor_title">Edit Screenshot</string>
     <string name="detail_missing_image">This screenshot was moved or deleted from your device.</string>
     <string name="detail_more_options">More actions</string>
+    <string name="detail_details_handle">Details · Collection, Note &amp; Text</string>
     <string name="detail_note_placeholder">Add a searchable note…</string>
     <string name="detail_ocr_empty">Scan this screenshot to extract and copy text or QR codes.</string>
 

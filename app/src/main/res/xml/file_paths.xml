@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="shared_cache" path="." />
-    <files-path name="app_internal_files" path="." />
-    <external-path name="external_files" path="." />
-    <external-files-path name="app_external_files" path="." />
+    <cache-path name="sanitized_share" path="sanitized_share/" />
+    <files-path name="private_vault" path="private_vault/" />
+    <files-path name="anyshot_trash" path="anyshot_trash/" />
+    <external-path name="screenshots" path="Pictures/Screenshots/" />
 </paths>

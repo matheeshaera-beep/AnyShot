@@ -2,10 +2,8 @@ package com.anyshot.app.service
 
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -38,7 +36,6 @@ class ScreenshotMonitorService : Service() {
     private lateinit var userPreferences: UserPreferences
     private var overlayManager: OverlayManager? = null
     private var pinnedOverlay: PinnedScreenshotOverlay? = null
-    private var receiverRegistered = false
 
     companion object {
         const val NOTIFICATION_ID_ALERT_PREFIX = 2000
@@ -62,8 +59,8 @@ class ScreenshotMonitorService : Service() {
             fun actionPendingIntent(action: String, reqOffset: Int) = PendingIntent.getBroadcast(
                 context,
                 screenshot.id.toInt() * 10 + reqOffset,
-                Intent(action).apply {
-                    setPackage(context.packageName)
+                Intent(context, NotificationActionReceiver::class.java).apply {
+                    this.action = action
                     putExtra(EXTRA_SCREENSHOT_ID, screenshot.id)
                     putExtra(EXTRA_NOTIFICATION_ID, notificationId)
                 },
@@ -132,19 +129,6 @@ class ScreenshotMonitorService : Service() {
                 maybeStopTransientService()
             }
         )
-
-        val filter = IntentFilter().apply {
-            addAction(ACTION_NOTIFICATION_KEEP)
-            addAction(ACTION_NOTIFICATION_DELETE_NOW)
-            addAction(ACTION_NOTIFICATION_DELETE_1M)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(actionReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(actionReceiver, filter)
-        }
-        receiverRegistered = true
     }
 
     private fun maybeStopTransientService() {
@@ -253,7 +237,12 @@ class ScreenshotMonitorService : Service() {
                     }
                     val toCopy = scan.bestClipboardText
                     if (toCopy.isNotBlank()) {
-                        ScreenshotActions.copyTextToClipboard(this@ScreenshotMonitorService, "AnyShot", toCopy)
+                        ScreenshotActions.copyTextToClipboard(
+                            context = this@ScreenshotMonitorService,
+                            label = "AnyShot",
+                            text = toCopy,
+                            isSensitive = !scan.detectedOtp.isNullOrBlank()
+                        )
                         if (settings.burnAfterUseEnabled) {
                             val outcome = repository.moveToTrash(this@ScreenshotMonitorService, screenshot, settings.trashRetentionDays)
                             val toastMsg = if (outcome is com.anyshot.app.data.DeletionOutcome.Completed) {
@@ -422,10 +411,14 @@ class ScreenshotMonitorService : Service() {
     }
 
     private fun shareAndMaybeBurn(screenshot: ScreenshotEntity, stripExif: Boolean, burnAfter: Boolean) {
-        val shared = ScreenshotActions.shareScreenshot(this, screenshot, stripExif = stripExif)
-        if (burnAfter && screenshot.id > 0L && shared) {
-            Toast.makeText(this, "Auto-deleting shortly after share", Toast.LENGTH_SHORT).show()
-            serviceScope.launch {
+        serviceScope.launch {
+            val shared = ScreenshotActions.shareScreenshot(
+                this@ScreenshotMonitorService,
+                screenshot,
+                stripExif = stripExif
+            )
+            if (burnAfter && screenshot.id > 0L && shared) {
+                Toast.makeText(this@ScreenshotMonitorService, "Auto-deleting shortly after share", Toast.LENGTH_SHORT).show()
                 NotificationManagerCompat.from(this@ScreenshotMonitorService)
                     .cancel(NOTIFICATION_ID_ALERT_PREFIX + screenshot.id.toInt())
                 val burnAt = System.currentTimeMillis() + BURN_AFTER_SHARE_DELAY_MS
@@ -446,55 +439,11 @@ class ScreenshotMonitorService : Service() {
     }
 
     override fun onDestroy() {
-        overlayManager?.dismissOverlay()
+        overlayManager?.destroy()
         pinnedOverlay?.dismiss(notify = false)
-        if (receiverRegistered) {
-            runCatching { unregisterReceiver(actionReceiver) }
-            receiverRegistered = false
-        }
         serviceJob.cancel()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    private val actionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val action = intent?.action ?: return
-            val screenshotId = intent.getLongExtra(EXTRA_SCREENSHOT_ID, -1L)
-            val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
-            if (screenshotId <= 0L) return
-
-            if (notificationId != -1 && context != null) {
-                NotificationManagerCompat.from(context).cancel(notificationId)
-            }
-
-            serviceScope.launch {
-                val screenshot = repository.getScreenshotById(screenshotId) ?: return@launch
-                when (action) {
-                    ACTION_NOTIFICATION_KEEP -> {
-                        ZeroBatteryEngine.cancelDeletionAlarm(this@ScreenshotMonitorService, screenshotId)
-                        repository.updateStatus(screenshotId, "KEPT", -1L)
-                        indexOcrLazily(screenshot)
-                        overlayManager?.dismissOverlay()
-                    }
-                    ACTION_NOTIFICATION_DELETE_NOW -> {
-                        ZeroBatteryEngine.cancelDeletionAlarm(this@ScreenshotMonitorService, screenshotId)
-                        repository.moveToTrash(
-                            this@ScreenshotMonitorService,
-                            screenshot,
-                            userPreferences.settings.value.trashRetentionDays
-                        )
-                        overlayManager?.dismissOverlay()
-                    }
-                    ACTION_NOTIFICATION_DELETE_1M -> {
-                        val deletionTime = System.currentTimeMillis() + 60_000L
-                        repository.updateStatus(screenshotId, "PENDING", deletionTime)
-                        ZeroBatteryEngine.scheduleDeletionAlarm(this@ScreenshotMonitorService, screenshotId, deletionTime)
-                        overlayManager?.dismissOverlay()
-                    }
-                }
-            }
-        }
-    }
 }

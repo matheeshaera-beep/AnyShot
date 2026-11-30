@@ -88,8 +88,6 @@ fun RulesScreen(
     onSetBurnAfterUse: (Boolean) -> Unit,
     onSaveAppRule: (AppRuleEntity) -> Unit,
     onDeleteAppRule: (String) -> Unit,
-    onSetStripExif: (Boolean) -> Unit,
-    onSetAutoDetectPii: (Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -341,35 +339,6 @@ fun RulesScreen(
                             }
                         }
                     }
-                }
-            }
-        }
-
-        // 3. Privacy
-        item(key = "rules_privacy", contentType = "section") {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                NativeSectionLabel(stringResource(R.string.rules_section_privacy))
-
-                ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
-                    RuleToggleRow(
-                        iconRes = R.drawable.ic_ui_photo_meta,
-                        title = "Strip photo metadata before share",
-                        subtitle = "Removes location, device model, and timestamps from shared copies.",
-                        checked = settings.stripExifOnShare,
-                        testTag = "toggle_strip_exif",
-                        onCheckedChange = onSetStripExif
-                    )
-                }
-
-                ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
-                    RuleToggleRow(
-                        iconRes = R.drawable.ic_hud_blur,
-                        title = "Check for sensitive info before share",
-                        subtitle = "Scans for emails, phone numbers, card digits, and codes so you can redact them first.",
-                        checked = settings.autoDetectPiiBeforeShare,
-                        testTag = "toggle_auto_pii",
-                        onCheckedChange = onSetAutoDetectPii
-                    )
                 }
             }
         }

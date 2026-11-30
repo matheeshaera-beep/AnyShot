@@ -23,7 +23,8 @@ sealed class DeletionOutcome {
     data class RequiresUserConfirmation(
         val intentSender: IntentSender,
         val screenshotIds: List<Long>,
-        val operation: PendingMediaOperation
+        val operation: PendingMediaOperation,
+        val alreadyCompletedIds: List<Long> = emptyList()
     ) : DeletionOutcome()
     data class Failed(val message: String) : DeletionOutcome()
 }
@@ -31,7 +32,8 @@ sealed class DeletionOutcome {
 enum class PendingMediaOperation {
     TRASH,
     RESTORE,
-    DELETE_PERMANENT
+    DELETE_PERMANENT,
+    DELETE_ORIGINAL_AFTER_VAULT
 }
 
 /**
@@ -79,13 +81,16 @@ object DeletionStrategy {
     ): Pair<DeletionOutcome, String?> = withContext(Dispatchers.IO) {
         if (screenshot.isPrivateVault) {
             val file = File(screenshot.filePath)
-            if (file.exists()) {
-                val dest = File(getTrashStagingDir(context), "${screenshot.id}_${screenshot.fileName}")
-                runCatching { file.copyTo(dest, overwrite = true) }
-                runCatching { file.delete() }
-                return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to dest.absolutePath
+            if (!file.exists()) {
+                return@withContext DeletionOutcome.Failed("Private screenshot file is missing") to null
             }
-            return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to screenshot.filePath
+            val dest = File(getTrashStagingDir(context), "${screenshot.id}_${screenshot.fileName.ifBlank { "shot.png" }}")
+            val copied = runCatching { file.copyTo(dest, overwrite = true); true }.getOrDefault(false)
+            if (!copied || !dest.exists()) {
+                return@withContext DeletionOutcome.Failed("Could not move private screenshot to trash") to null
+            }
+            runCatching { file.delete() }
+            return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to dest.absolutePath
         }
 
         if (hasLegacyDirectStorageAccess(context)) {
@@ -95,7 +100,7 @@ object DeletionStrategy {
                 deleteExternalMediaDirectly(context, screenshot)
                 return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to dest.absolutePath
             }
-            return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to screenshot.filePath
+            return@withContext DeletionOutcome.Failed("Could not move screenshot to trash") to null
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -114,7 +119,7 @@ object DeletionStrategy {
             }
         }
 
-        DeletionOutcome.Completed(listOf(screenshot.id)) to screenshot.filePath
+        DeletionOutcome.Failed("Could not move screenshot to trash") to null
     }
 
     suspend fun stageMultipleToSoftTrash(
@@ -125,12 +130,15 @@ object DeletionStrategy {
 
         val completedPaths = mutableMapOf<Long, String>()
         val externalPromptItems = mutableListOf<ScreenshotEntity>()
+        var anyFailed = false
 
         for (shot in screenshots) {
             if (shot.isPrivateVault || hasLegacyDirectStorageAccess(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                 val (res, updatedPath) = stageToSoftTrash(context, shot)
                 if (res is DeletionOutcome.Completed) {
                     completedPaths[shot.id] = updatedPath ?: shot.filePath
+                } else {
+                    anyFailed = true
                 }
             } else {
                 externalPromptItems.add(shot)
@@ -149,12 +157,17 @@ object DeletionStrategy {
                     return@withContext DeletionOutcome.RequiresUserConfirmation(
                         intentSender = intentSender,
                         screenshotIds = externalPromptItems.map { it.id },
-                        operation = PendingMediaOperation.TRASH
+                        operation = PendingMediaOperation.TRASH,
+                        alreadyCompletedIds = completedPaths.keys.toList()
                     ) to completedPaths
                 }
             }
+            return@withContext DeletionOutcome.Failed("Could not request trash confirmation for selected screenshots") to completedPaths
         }
 
+        if (completedPaths.isEmpty() && anyFailed) {
+            return@withContext DeletionOutcome.Failed("Could not move screenshots to trash") to completedPaths
+        }
         DeletionOutcome.Completed(completedPaths.keys.toList()) to completedPaths
     }
 
@@ -174,6 +187,11 @@ object DeletionStrategy {
                     restored.second
                 )
             }
+            return@withContext Triple(
+                DeletionOutcome.Failed("Could not restore screenshot to gallery"),
+                screenshot.uriString,
+                screenshot.filePath
+            )
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -197,7 +215,7 @@ object DeletionStrategy {
         }
 
         Triple(
-            DeletionOutcome.Completed(listOf(screenshot.id)),
+            DeletionOutcome.Failed("Could not restore screenshot from trash"),
             screenshot.uriString,
             screenshot.filePath
         )
@@ -218,12 +236,20 @@ object DeletionStrategy {
             if (isAppOwned) internalFiles.add(item) else externalItems.add(item)
         }
 
+        val deletedInternalIds = mutableListOf<Long>()
         internalFiles.forEach { item ->
-            runCatching { File(item.filePath).delete() }
+            val file = File(item.filePath)
+            if (!file.exists() || runCatching { file.delete() }.getOrDefault(false)) {
+                deletedInternalIds.add(item.id)
+            }
         }
 
         if (externalItems.isEmpty()) {
-            return@withContext DeletionOutcome.Completed(screenshots.map { it.id })
+            return@withContext if (deletedInternalIds.isNotEmpty() || internalFiles.isEmpty()) {
+                DeletionOutcome.Completed(deletedInternalIds)
+            } else {
+                DeletionOutcome.Failed("Could not delete internal files")
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
@@ -238,14 +264,63 @@ object DeletionStrategy {
                     return@withContext DeletionOutcome.RequiresUserConfirmation(
                         intentSender = sender,
                         screenshotIds = externalItems.map { it.id },
-                        operation = PendingMediaOperation.DELETE_PERMANENT
+                        operation = PendingMediaOperation.DELETE_PERMANENT,
+                        alreadyCompletedIds = deletedInternalIds
+                    )
+                }
+            }
+            return@withContext DeletionOutcome.Failed("Permission required to delete screenshot")
+        }
+
+        val deletedExternalIds = mutableListOf<Long>()
+        externalItems.forEach { item ->
+            val missingOnDisk = item.filePath.isNotBlank() && !File(item.filePath).exists()
+            if (deleteExternalMediaDirectly(context, item) || missingOnDisk) {
+                deletedExternalIds.add(item.id)
+            }
+        }
+        val allCompleted = deletedInternalIds + deletedExternalIds
+        if (allCompleted.isEmpty()) {
+            DeletionOutcome.Failed("Could not delete screenshot")
+        } else {
+            DeletionOutcome.Completed(allCompleted)
+        }
+    }
+
+    /**
+     * Removes the original public gallery screenshot after it has been copied into the Private Vault.
+     * On Android 11+ without MANAGE_EXTERNAL_STORAGE, returns a MediaStore delete confirmation prompt
+     * so the original does not silently stay visible in the public Gallery.
+     */
+    suspend fun requestDeleteExternalOriginal(
+        context: Context,
+        screenshot: ScreenshotEntity
+    ): DeletionOutcome = withContext(Dispatchers.IO) {
+        if (hasLegacyDirectStorageAccess(context)) {
+            return@withContext if (deleteExternalMediaDirectly(context, screenshot)) {
+                DeletionOutcome.Completed(listOf(screenshot.id))
+            } else {
+                DeletionOutcome.Failed("Copied to Private Vault, but original remains in Gallery")
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val uri = runCatching { Uri.parse(screenshot.uriString) }.getOrNull()
+            if (uri != null && uri.scheme == "content") {
+                val sender = runCatching {
+                    MediaStore.createDeleteRequest(context.contentResolver, listOf(uri)).intentSender
+                }.getOrNull()
+                if (sender != null) {
+                    return@withContext DeletionOutcome.RequiresUserConfirmation(
+                        intentSender = sender,
+                        screenshotIds = listOf(screenshot.id),
+                        operation = PendingMediaOperation.DELETE_ORIGINAL_AFTER_VAULT
                     )
                 }
             }
         }
 
-        externalItems.forEach { deleteExternalMediaDirectly(context, it) }
-        DeletionOutcome.Completed(screenshots.map { it.id })
+        DeletionOutcome.Failed("Copied to Private Vault, but original could not be removed from Gallery")
     }
 
     fun deleteExternalMediaDirectly(context: Context, screenshot: ScreenshotEntity): Boolean {

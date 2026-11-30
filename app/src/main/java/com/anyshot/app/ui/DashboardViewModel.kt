@@ -433,7 +433,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     fun onMediaConfirmationResult(approved: Boolean) {
         val req = _pendingMediaConfirmation.value ?: return
         _pendingMediaConfirmation.value = null
-        if (!approved) return
+        if (!approved) {
+            if (req.operation == PendingMediaOperation.DELETE_ORIGINAL_AFTER_VAULT) {
+                postStatus("Saved in Private Vault · Original remains in Gallery")
+            }
+            return
+        }
 
         viewModelScope.launch {
             val retention = userPreferences.settings.value.trashRetentionDays
@@ -453,6 +458,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 PendingMediaOperation.DELETE_PERMANENT -> {
                     req.screenshotIds.forEach { repository.markDeleted(it) }
                     postStatus("Deleted permanently")
+                }
+                PendingMediaOperation.DELETE_ORIGINAL_AFTER_VAULT -> {
+                    postStatus("Moved to Private Vault")
                 }
             }
         }
@@ -512,37 +520,37 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun togglePrivateVault(item: ScreenshotEntity) {
         viewModelScope.launch {
-            val ok = if (item.isPrivateVault) {
-                repository.removeFromPrivateVault(getApplication(), item)
+            if (item.isPrivateVault) {
+                val ok = repository.removeFromPrivateVault(getApplication(), item)
+                postStatus(if (ok) "Restored from Private Vault" else "Could not restore screenshot")
             } else {
                 ZeroBatteryEngine.cancelDeletionAlarm(getApplication(), item.id)
-                repository.moveToPrivateVault(getApplication(), item)
-            }
-            postStatus(
-                when {
-                    !ok -> "Could not move screenshot"
-                    item.isPrivateVault -> "Restored from Private Vault"
-                    else -> "Moved to Private Vault"
+                when (val outcome = repository.moveToPrivateVault(getApplication(), item)) {
+                    is DeletionOutcome.Completed -> postStatus("Moved to Private Vault")
+                    is DeletionOutcome.RequiresUserConfirmation -> {
+                        _pendingMediaConfirmation.value = outcome
+                    }
+                    is DeletionOutcome.Failed -> postStatus(outcome.message)
                 }
-            )
+            }
         }
     }
 
     fun shareScreenshots(items: List<ScreenshotEntity>, burnAfterShare: Boolean = false) {
         val stripExif = userPreferences.settings.value.stripExifOnShare
-        if (items.size == 1) {
-            val shot = items.first()
-            ScreenshotActions.shareScreenshot(getApplication(), shot, stripExif)
-            if (burnAfterShare) {
-                viewModelScope.launch {
+        viewModelScope.launch {
+            if (items.size == 1) {
+                val shot = items.first()
+                val shared = ScreenshotActions.shareScreenshot(getApplication(), shot, stripExif)
+                if (burnAfterShare && shared) {
                     val burnAt = System.currentTimeMillis() + ScreenshotMonitorService.BURN_AFTER_SHARE_DELAY_MS
                     repository.updateStatus(shot.id, "PENDING", burnAt)
                     ZeroBatteryEngine.scheduleDeletionAlarm(getApplication(), shot.id, burnAt)
                     postStatus("Will clean up right after sharing")
                 }
+            } else if (items.size > 1) {
+                ScreenshotActions.shareMultipleScreenshots(getApplication(), items, stripExif)
             }
-        } else if (items.size > 1) {
-            ScreenshotActions.shareMultipleScreenshots(getApplication(), items, stripExif)
         }
     }
 

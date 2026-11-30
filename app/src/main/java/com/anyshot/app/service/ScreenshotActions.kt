@@ -1,22 +1,29 @@
 package com.anyshot.app.service
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.anyshot.app.data.DeletionStrategy
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.ui.editor.EditorActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Pure offline share, EXIF-stripping, clipboard, editor launch, and viewer utilities.
+ * Pure offline share, EXIF/chunk-stripping, sensitive-aware clipboard, editor launch, and viewer utilities.
+ * Disk I/O, EXIF scrubbing, and PNG encoding run exclusively on Dispatchers.IO.
  */
 object ScreenshotActions {
 
@@ -74,66 +81,112 @@ object ScreenshotActions {
             val ext = screenshot.fileName.substringAfterLast('.', "png").lowercase().takeIf {
                 it in setOf("png", "jpg", "jpeg", "webp")
             } ?: "png"
-            val dest = File(shareDir, "anyshot_share_${System.currentTimeMillis()}.$ext")
+            val dest = File(shareDir, "anyshot_share_${System.currentTimeMillis()}_${screenshot.id}.$ext")
             if (!DeletionStrategy.copyScreenshotToFile(context, screenshot, dest)) return@runCatching null
 
-            runCatching {
-                val exif = ExifInterface(dest.absolutePath)
-                EXIF_TAGS_TO_STRIP.forEach { tag -> exif.setAttribute(tag, null) }
-                exif.saveAttributes()
+            // ExifInterface does not strip PNG tEXt/iTXt/zTXt chunks and can fail on some formats.
+            // Re-encode clean pixels whenever the file is PNG or EXIF stripping fails.
+            val exifOk = if (ext == "jpg" || ext == "jpeg") {
+                runCatching {
+                    val exif = ExifInterface(dest.absolutePath)
+                    EXIF_TAGS_TO_STRIP.forEach { tag -> exif.setAttribute(tag, null) }
+                    exif.saveAttributes()
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
             }
+
+            if (!exifOk) {
+                reencodeCleanPixels(dest, ext)
+            }
+
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dest)
         }.getOrNull()
     }
 
-    fun shareScreenshot(
+    private fun reencodeCleanPixels(file: File, ext: String) {
+        val bitmap = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() ?: return
+        try {
+            val format = when (ext) {
+                "jpg", "jpeg" -> Bitmap.CompressFormat.JPEG
+                else -> Bitmap.CompressFormat.PNG
+            }
+            val quality = if (format == Bitmap.CompressFormat.JPEG) 95 else 100
+            FileOutputStream(file).use { fos ->
+                bitmap.compress(format, quality, fos)
+            }
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    suspend fun shareScreenshot(
         context: Context,
         screenshot: ScreenshotEntity,
         stripExif: Boolean = true
     ): Boolean {
-        val uri = resolveShareableUri(context, screenshot, stripExif)
-        if (uri == null) {
-            Toast.makeText(context, "Screenshot file unavailable", Toast.LENGTH_SHORT).show()
-            return false
+        val uri = withContext(Dispatchers.IO) {
+            resolveShareableUri(context, screenshot, stripExif)
         }
-        return shareUri(context, uri, "image/*", "Share screenshot")
+        return withContext(Dispatchers.Main) {
+            if (uri == null) {
+                Toast.makeText(context, "Screenshot file unavailable", Toast.LENGTH_SHORT).show()
+                return@withContext false
+            }
+            shareUri(context, uri, "image/*", "Share screenshot")
+        }
     }
 
-    fun shareMultipleScreenshots(
+    suspend fun shareMultipleScreenshots(
         context: Context,
         screenshots: List<ScreenshotEntity>,
         stripExif: Boolean = true
     ): Boolean {
-        val uris = ArrayList(screenshots.mapNotNull { resolveShareableUri(context, it, stripExif) })
+        val uris = withContext(Dispatchers.IO) {
+            ArrayList(screenshots.mapNotNull { resolveShareableUri(context, it, stripExif) })
+        }
         if (uris.isEmpty()) return false
-        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "image/*"
-            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return withContext(Dispatchers.Main) {
+            val clip = ClipData.newUri(context.contentResolver, "AnyShot", uris.first()).apply {
+                for (i in 1 until uris.size) {
+                    addItem(ClipData.Item(uris[i]))
+                }
+            }
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = clip
+            }
+            val chooser = Intent.createChooser(intent, "Share ${uris.size} screenshots").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                context.startActivity(chooser)
+                true
+            }.getOrDefault(false)
         }
-        val chooser = Intent.createChooser(intent, "Share ${uris.size} screenshots").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return runCatching {
-            context.startActivity(chooser)
-            true
-        }.getOrDefault(false)
     }
 
-    fun shareBitmap(
+    suspend fun shareBitmap(
         context: Context,
         bitmap: Bitmap,
         fileNamePrefix: String = "AnyShot_Export"
     ): Boolean {
-        return runCatching {
-            val outDir = File(context.cacheDir, "sanitized_share").apply { if (!exists()) mkdirs() }
-            val file = File(outDir, "${fileNamePrefix}_${System.currentTimeMillis()}.png")
-            FileOutputStream(file).use { fos ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
-            }
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val uri = withContext(Dispatchers.IO) {
+            runCatching {
+                val outDir = File(context.cacheDir, "sanitized_share").apply { if (!exists()) mkdirs() }
+                val file = File(outDir, "${fileNamePrefix}_${System.currentTimeMillis()}.png")
+                FileOutputStream(file).use { fos ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrNull()
+        } ?: return false
+        return withContext(Dispatchers.Main) {
             shareUri(context, uri, "image/png", "Share image")
-        }.getOrDefault(false)
+        }
     }
 
     fun shareUri(
@@ -170,10 +223,21 @@ object ScreenshotActions {
         runCatching { context.startActivity(intent) }
     }
 
-    fun copyTextToClipboard(context: Context, label: String, text: String): Boolean {
+    fun copyTextToClipboard(
+        context: Context,
+        label: String,
+        text: String,
+        isSensitive: Boolean = false
+    ): Boolean {
         return runCatching {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+            val clip = ClipData.newPlainText(label, text)
+            if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboard.setPrimaryClip(clip)
             true
         }.getOrDefault(false)
     }

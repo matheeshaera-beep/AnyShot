@@ -6,18 +6,23 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Fts4
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Immutable
-@Entity(tableName = "screenshots")
+@Entity(
+    tableName = "screenshots",
+    indices = [Index(value = ["uriString"], unique = true)]
+)
 data class ScreenshotEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val uriString: String,
@@ -212,7 +217,7 @@ interface ScreenshotDao {
         JOIN screenshots_fts ON screenshots.id = screenshots_fts.docid
         WHERE screenshots_fts MATCH :ftsQuery
           AND screenshots.status NOT IN ('DELETED', 'TRASHED')
-          AND screenshots.isPrivateVault = :includePrivate
+          AND (:includePrivate = 1 OR screenshots.isPrivateVault = 0)
         ORDER BY screenshots.capturedTime DESC
         """
     )
@@ -223,7 +228,7 @@ interface ScreenshotDao {
         SELECT DISTINCT screenshots.* FROM screenshots
         LEFT JOIN collections ON screenshots.collectionId = collections.id
         WHERE screenshots.status NOT IN ('DELETED', 'TRASHED')
-          AND screenshots.isPrivateVault = :includePrivate
+          AND (:includePrivate = 1 OR screenshots.isPrivateVault = 0)
           AND (
             screenshots.fileName LIKE :likeQuery
             OR screenshots.ocrText LIKE :likeQuery
@@ -236,7 +241,7 @@ interface ScreenshotDao {
     )
     suspend fun searchByMetadataLike(likeQuery: String, includePrivate: Boolean = false): List<ScreenshotEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(screenshot: ScreenshotEntity): Long
 
     @Query("UPDATE screenshots SET status = :status, deletionTime = :deletionTime, trashedAtMillis = NULL WHERE id = :id")
@@ -308,8 +313,21 @@ interface CollectionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(collection: CollectionEntity): Long
 
+    @Query("UPDATE screenshots SET collectionId = NULL WHERE collectionId = :id")
+    suspend fun clearScreenshotsCollection(id: Long)
+
+    @Query("UPDATE app_rules SET collectionId = NULL WHERE collectionId = :id")
+    suspend fun clearRulesCollection(id: Long)
+
     @Query("DELETE FROM collections WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Transaction
+    suspend fun deleteCollectionAndClearRefs(id: Long) {
+        clearScreenshotsCollection(id)
+        clearRulesCollection(id)
+        deleteById(id)
+    }
 }
 
 @Dao
@@ -337,7 +355,7 @@ interface AppRuleDao {
         CollectionEntity::class,
         AppRuleEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -436,6 +454,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Keep the newest row per uriString before adding the unique index
+                db.execSQL(
+                    """
+                    DELETE FROM screenshots
+                    WHERE id NOT IN (
+                        SELECT MAX(id) FROM screenshots GROUP BY uriString
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_screenshots_uriString` ON `screenshots` (`uriString`)"
+                )
+            }
+        }
+
         val DEFAULT_COLLECTIONS = listOf(
             CollectionEntity(name = "Receipts", iconName = "receipt", colorToken = "mint"),
             CollectionEntity(name = "Tickets", iconName = "ticket", colorToken = "amber"),
@@ -450,8 +485,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "anyshot_vault_db"
                 )
-                    .addMigrations(MIGRATION_3_4)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                 INSTANCE = instance
                 instance

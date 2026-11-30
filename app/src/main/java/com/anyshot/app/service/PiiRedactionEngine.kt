@@ -71,10 +71,10 @@ object PiiRedactionEngine {
             addMatch(PiiKind.EMAIL, m.value, m.range)
         }
 
-        // 2. Payment cards (13-19 digits, ignoring formatting spaces/hyphens)
+        // 2. Payment cards (13-19 digits passing Luhn checksum, ignoring spaces/hyphens)
         CARD_REGEX.findAll(text).forEach { m ->
             val digitsOnly = m.value.filter { it.isDigit() }
-            if (digitsOnly.length in 13..19) {
+            if (digitsOnly.length in 13..19 && isValidLuhn(digitsOnly)) {
                 addMatch(PiiKind.PAYMENT_CARD, m.value.trim(), m.range)
             }
         }
@@ -151,13 +151,30 @@ object PiiRedactionEngine {
         return regions
     }
 
+    internal fun isValidLuhn(digits: String): Boolean {
+        if (digits.length < 13 || digits.any { !it.isDigit() }) return false
+        var sum = 0
+        var doubleDigit = false
+        for (i in digits.length - 1 downTo 0) {
+            var d = digits[i] - '0'
+            if (doubleDigit) {
+                d *= 2
+                if (d > 9) d -= 9
+            }
+            sum += d
+            doubleDigit = !doubleDigit
+        }
+        return sum % 10 == 0
+    }
+
     /**
-     * Applies permanent pixelation (mosaic) or blackout boxes to a mutable copy of [source].
+     * Applies permanent blackout or pixelation (mosaic) boxes to a mutable copy of [source].
+     * Defaults to BLACKOUT because pixelation on small fonts/OTPs can be partially reversible.
      */
     fun applyPermanentRedaction(
         source: Bitmap,
         regions: List<Rect>,
-        style: RedactionStyle = RedactionStyle.PIXELATE
+        style: RedactionStyle = RedactionStyle.BLACKOUT
     ): Bitmap {
         val out = source.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)

@@ -119,6 +119,11 @@
             android:name=".service.ReminderAlarmReceiver"
             android:exported="false" />
 
+        <!-- Heads-up Capture Notification Quick Actions (Keep, Delete, 1m) -->
+        <receiver
+            android:name=".service.NotificationActionReceiver"
+            android:exported="false" />
+
         <!-- Re-arm watcher, timers, and reminders after device reboot -->
         <receiver
             android:name=".service.BootCompletedReceiver"

@@ -22,8 +22,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -60,7 +58,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anyshot.app.ui.components.AdaptiveNavRail
 import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
-import com.anyshot.app.ui.components.ZenithSprings
 import com.anyshot.app.ui.screens.ControlCenterScreen
 import com.anyshot.app.ui.screens.HudPositionPreviewScreen
 import com.anyshot.app.ui.screens.OnboardingSheet
@@ -180,9 +177,16 @@ fun DashboardScreen(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                permissionRefreshTick++
-                viewModel.refreshSystemState()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    permissionRefreshTick++
+                    viewModel.refreshSystemState()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    // Always re-lock Private Vault when leaving the app or turning off screen
+                    isPrivateUnlocked = false
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -267,22 +271,18 @@ fun DashboardScreen(
                 pendingPrivateUnlockCallback = onUnlocked
                 runCatching { credentialFallbackLauncher.launch(intent) }.onFailure {
                     pendingPrivateUnlockCallback = null
-                    isPrivateUnlocked = true
-                    onUnlocked()
+                    Toast.makeText(activity, "Authentication unavailable", Toast.LENGTH_SHORT).show()
                 }
                 return
             }
         }
-        Toast.makeText(activity, "Device lock not configured — unlocked locally", Toast.LENGTH_SHORT).show()
-        isPrivateUnlocked = true
-        onUnlocked()
+        Toast.makeText(activity, "Set a device PIN or screen lock to protect Private Vault", Toast.LENGTH_SHORT).show()
     }
 
     fun authenticatePrivateVault(onUnlocked: () -> Unit) {
         val activity = findFragmentActivity(context)
         if (activity == null) {
-            isPrivateUnlocked = true
-            onUnlocked()
+            Toast.makeText(context, "Authentication unavailable", Toast.LENGTH_SHORT).show()
             return
         }
         val bm = BiometricManager.from(activity)
@@ -332,11 +332,42 @@ fun DashboardScreen(
         }
     }
 
-    val activeDetailEntity = remember(activeDetailId, uiState.publicScreenshots, uiState.privateScreenshots, uiState.trashedScreenshots) {
+    val rawDetailEntity = remember(activeDetailId, uiState.publicScreenshots, uiState.privateScreenshots, uiState.trashedScreenshots) {
         val id = activeDetailId ?: return@remember null
         uiState.publicScreenshots.firstOrNull { it.id == id }
             ?: uiState.privateScreenshots.firstOrNull { it.id == id }
             ?: uiState.trashedScreenshots.firstOrNull { it.id == id }
+    }
+
+    val isPrivateDetailBlocked = rawDetailEntity != null &&
+        rawDetailEntity.isPrivateVault &&
+        uiState.settings.biometricVaultEnabled &&
+        !isPrivateUnlocked
+
+    LaunchedEffect(activeDetailId, isPrivateDetailBlocked) {
+        if (isPrivateDetailBlocked) {
+            val requestedId = activeDetailId
+            authenticatePrivateVault(
+                onUnlocked = {
+                    activeDetailId = requestedId
+                }
+            )
+        }
+    }
+
+    val activeDetailEntity = if (isPrivateDetailBlocked) null else rawDetailEntity
+    val activeDetailSiblings = remember(
+        activeDetailEntity,
+        uiState.publicScreenshots,
+        uiState.privateScreenshots,
+        uiState.trashedScreenshots
+    ) {
+        val entity = activeDetailEntity ?: return@remember emptyList()
+        when {
+            entity.isPrivateVault -> uiState.privateScreenshots
+            entity.status == "TRASHED" -> uiState.trashedScreenshots
+            else -> uiState.publicScreenshots
+        }.ifEmpty { listOf(entity) }
     }
 
     Scaffold(
@@ -373,13 +404,9 @@ fun DashboardScreen(
                     AnimatedContent(
                         targetState = selectedTab,
                         transitionSpec = {
-                            val forward = targetState.ordinal > initialState.ordinal
-                            val dir = if (forward) 1 else -1
-                            (slideInHorizontally(animationSpec = ZenithSprings.ExpressiveIntOffset) { dir * (it / 8) } +
-                                fadeIn(animationSpec = tween(200)) +
-                                scaleIn(initialScale = 0.98f, animationSpec = ZenithSprings.ExpressiveDefaultSpatial)) togetherWith
-                                (slideOutHorizontally(animationSpec = ZenithSprings.ExpressiveIntOffset) { -dir * (it / 10) } +
-                                    fadeOut(animationSpec = tween(140)))
+                            (fadeIn(animationSpec = tween(190)) +
+                                scaleIn(initialScale = 0.97f, animationSpec = tween(190))) togetherWith
+                                fadeOut(animationSpec = tween(120))
                         },
                         label = "main_tab_motion"
                     ) { tab ->
@@ -436,8 +463,6 @@ fun DashboardScreen(
                                 onSetBurnAfterUse = viewModel::setBurnAfterUseEnabled,
                                 onSaveAppRule = viewModel::saveAppRule,
                                 onDeleteAppRule = viewModel::removeAppRule,
-                                onSetStripExif = viewModel::setStripExifOnShare,
-                                onSetAutoDetectPii = viewModel::setAutoDetectPiiBeforeShare,
                                 onOpenAccessibilitySettings = ::openAccessibilitySettings
                             )
 
@@ -454,9 +479,17 @@ fun DashboardScreen(
                                 onOpenPositionAndSize = { showHudPositionPreview = true },
                                 onPreviewHud = viewModel::previewFloatingHud,
                                 onSetBiometricVault = { enabled ->
-                                    viewModel.setBiometricVaultEnabled(enabled)
-                                    if (enabled) isPrivateUnlocked = false
+                                    if (!enabled && uiState.settings.biometricVaultEnabled) {
+                                        authenticatePrivateVault {
+                                            viewModel.setBiometricVaultEnabled(false)
+                                        }
+                                    } else {
+                                        viewModel.setBiometricVaultEnabled(enabled)
+                                        if (enabled) isPrivateUnlocked = false
+                                    }
                                 },
+                                onSetStripExif = viewModel::setStripExifOnShare,
+                                onSetAutoDetectPii = viewModel::setAutoDetectPiiBeforeShare,
                                 onExportZipBackup = { exportZipLauncher.launch("AnyShot_Backup.zip") },
                                 onRestoreZipBackup = { restoreZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                                 onSetThemeMode = viewModel::setThemeMode,
@@ -481,8 +514,13 @@ fun DashboardScreen(
     if (activeDetailEntity != null) {
         ScreenshotDetailModal(
             screenshot = activeDetailEntity,
+            siblings = activeDetailSiblings,
             collections = uiState.collections,
             initialOpenReminder = openDetailReminder,
+            onSelectScreenshotId = { nextId ->
+                activeDetailId = nextId
+                openDetailReminder = false
+            },
             onDismiss = {
                 activeDetailId = null
                 openDetailReminder = false

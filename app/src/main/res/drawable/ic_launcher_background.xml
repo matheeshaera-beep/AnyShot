@@ -1,15 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Deep tonal ocean teal backdrop -->
-    <path
-        android:fillColor="#0B2D36"
-        android:pathData="M0,0h108v108h-108z" />
-    <!-- Subtle inner tonal radial-like soft disc for depth -->
-    <path
-        android:fillColor="#113F4B"
-        android:pathData="M54,14a40,40 0 1,0 0,80a40,40 0 1,0 0,-80z" />
-</vector>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#1346D3" />
+</shape>

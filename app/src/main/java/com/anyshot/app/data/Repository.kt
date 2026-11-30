@@ -36,7 +36,7 @@ class ScreenshotRepository(
 
     suspend fun getAllCollectionsList(): List<CollectionEntity> = collectionDao.getAllCollectionsList()
     suspend fun insertCollection(collection: CollectionEntity): Long = collectionDao.insert(collection)
-    suspend fun deleteCollection(id: Long) = collectionDao.deleteById(id)
+    suspend fun deleteCollection(id: Long) = collectionDao.deleteCollectionAndClearRefs(id)
 
     suspend fun getAllAppRulesList(): List<AppRuleEntity> = appRuleDao.getAllRulesList()
     suspend fun getAppRule(packageName: String): AppRuleEntity? = appRuleDao.getRuleForPackage(packageName)
@@ -207,12 +207,23 @@ class ScreenshotRepository(
         context: Context,
         screenshots: List<ScreenshotEntity>
     ): DeletionOutcome = withContext(Dispatchers.IO) {
+        val byId = screenshots.associateBy { it.id }
         val outcome = DeletionStrategy.deletePermanently(context, screenshots)
-        if (outcome is DeletionOutcome.Completed) {
-            screenshots.forEach { shot ->
-                ThumbnailCache.evict(shot.uriString)
-                screenshotDao.markDeleted(shot.id)
+        when (outcome) {
+            is DeletionOutcome.Completed -> {
+                outcome.affectedIds.forEach { id ->
+                    byId[id]?.let { ThumbnailCache.evict(it.uriString) }
+                    screenshotDao.markDeleted(id)
+                }
             }
+            is DeletionOutcome.RequiresUserConfirmation -> {
+                // Immediately mark internal app-owned files that were already deleted from disk
+                outcome.alreadyCompletedIds.forEach { id ->
+                    byId[id]?.let { ThumbnailCache.evict(it.uriString) }
+                    screenshotDao.markDeleted(id)
+                }
+            }
+            is DeletionOutcome.Failed -> Unit
         }
         outcome
     }
@@ -231,18 +242,19 @@ class ScreenshotRepository(
             }
         }
 
-    suspend fun moveToPrivateVault(context: Context, screenshot: ScreenshotEntity): Boolean =
+    suspend fun moveToPrivateVault(context: Context, screenshot: ScreenshotEntity): DeletionOutcome =
         withContext(Dispatchers.IO) {
-            val moved = BackupSyncManager.moveToPrivateVault(context, screenshot) ?: return@withContext false
+            val moved = BackupSyncManager.moveToPrivateVault(context, screenshot)
+                ?: return@withContext DeletionOutcome.Failed("Could not copy screenshot to Private Vault")
             screenshotDao.updatePrivateVaultState(
                 id = screenshot.id,
                 isPrivate = true,
-                filePath = moved.second,
-                uriString = moved.first,
+                filePath = moved.internalPath,
+                uriString = moved.providerUri,
                 status = "KEPT"
             )
             ThumbnailCache.evict(screenshot.uriString)
-            true
+            moved.originalDeletionOutcome
         }
 
     suspend fun removeFromPrivateVault(context: Context, screenshot: ScreenshotEntity): Boolean =

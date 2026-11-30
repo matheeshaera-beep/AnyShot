@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,6 +68,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +92,8 @@ import com.anyshot.app.R
 import com.anyshot.app.data.CollectionEntity
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
+import com.anyshot.app.service.PiiKind
+import com.anyshot.app.service.PiiRedactionEngine
 import com.anyshot.app.service.ScreenshotActions
 import com.anyshot.app.ui.components.ExpressiveGroupedCard
 import com.anyshot.app.ui.components.ExpressiveMorphChip
@@ -100,7 +105,35 @@ import com.anyshot.app.ui.components.formatTimestamp
 import com.anyshot.app.ui.components.zenithBounceClickable
 import com.anyshot.app.ui.editor.EditorActivity
 import com.anyshot.app.ui.theme.AppTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Calendar
+
+private val DetailUrlRegex = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+
+private data class InlineSmartAction(
+    val label: String,
+    val copyValue: String,
+    val isSensitive: Boolean
+)
+
+private fun extractInlineSmartAction(ocrText: String?): InlineSmartAction? {
+    val clean = ocrText?.trim().orEmpty()
+    if (clean.isBlank()) return null
+    val otp = PiiRedactionEngine.detectPiiMatches(clean)
+        .firstOrNull { it.kind == PiiKind.OTP_CODE }
+        ?.value
+    if (!otp.isNullOrBlank()) {
+        return InlineSmartAction(label = "Copy code $otp", copyValue = otp, isSensitive = true)
+    }
+    val url = DetailUrlRegex.find(clean)?.value
+    if (!url.isNullOrBlank()) {
+        val display = url.removePrefix("https://").removePrefix("http://").take(26)
+        return InlineSmartAction(label = "Copy $display", copyValue = url, isSensitive = false)
+    }
+    val preview = clean.replace(Regex("\\s+"), " ").take(28)
+    val ellipsis = if (clean.length > 28) "…" else ""
+    return InlineSmartAction(label = "Copy \"$preview$ellipsis\"", copyValue = clean, isSensitive = false)
+}
 
 private val DetailTimerPresets = listOf(
     1L to "1m",
@@ -122,7 +155,9 @@ private val DetailTimerPresets = listOf(
 fun ScreenshotDetailModal(
     screenshot: ScreenshotEntity,
     collections: List<CollectionEntity>,
+    siblings: List<ScreenshotEntity> = listOf(screenshot),
     initialOpenReminder: Boolean = false,
+    onSelectScreenshotId: (Long) -> Unit = {},
     onDismiss: () -> Unit,
     onKeep: () -> Unit,
     onSetTimer: (minutes: Long) -> Unit,
@@ -138,29 +173,43 @@ fun ScreenshotDetailModal(
     val context = LocalContext.current
     val semantic = AppTheme.semantic
 
-    var fullBitmap by remember(screenshot.id, screenshot.filePath) { mutableStateOf<Bitmap?>(null) }
-    var isLoadingImg by remember(screenshot.id) { mutableStateOf(true) }
-    var zoomScale by remember(screenshot.id) { mutableFloatStateOf(1f) }
-    var zoomOffset by remember(screenshot.id) { mutableStateOf(Offset.Zero) }
+    val pagerItems = remember(siblings, screenshot) {
+        if (siblings.any { it.id == screenshot.id }) siblings else listOf(screenshot)
+    }
+    val currentIdx = remember(pagerItems, screenshot.id) {
+        pagerItems.indexOfFirst { it.id == screenshot.id }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(initialPage = currentIdx) { pagerItems.size }
 
+    var activeZoomScale by remember(screenshot.id) { mutableFloatStateOf(1f) }
     var noteText by remember(screenshot.id, screenshot.note) { mutableStateOf(screenshot.note.orEmpty()) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showDetailsSheet by remember { mutableStateOf(false) }
     var showReminderSheet by remember(screenshot.id, initialOpenReminder) { mutableStateOf(initialOpenReminder) }
 
+    LaunchedEffect(currentIdx) {
+        if (pagerState.currentPage != currentIdx && currentIdx in pagerItems.indices) {
+            pagerState.scrollToPage(currentIdx)
+        }
+    }
+
+    LaunchedEffect(pagerState, pagerItems) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val target = pagerItems.getOrNull(page)
+                if (target != null && target.id != screenshot.id) {
+                    activeZoomScale = 1f
+                    onSelectScreenshotId(target.id)
+                }
+            }
+    }
+
     val collectionName = remember(screenshot.collectionId, collections) {
         collections.firstOrNull { it.id == screenshot.collectionId }?.name
     }
-
-    LaunchedEffect(screenshot.id, screenshot.filePath) {
-        isLoadingImg = true
-        fullBitmap = ThumbnailCache.loadFullBitmap(
-            context = context,
-            uriString = screenshot.uriString,
-            filePath = screenshot.filePath,
-            maxEdgePx = 2048
-        )
-        isLoadingImg = false
+    val inlineSmartAction = remember(screenshot.ocrText) {
+        extractInlineSmartAction(screenshot.ocrText)
     }
 
     BackHandler(onBack = onDismiss)
@@ -295,66 +344,30 @@ fun ScreenshotDetailModal(
                     }
                 }
 
-                // Expansive Zoomable Viewer
+                // Expansive Swipeable Zoomable Viewer
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                        .pointerInput(screenshot.id) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    zoomScale = if (zoomScale > 1.2f) 1f else 2.4f
-                                    zoomOffset = Offset.Zero
-                                }
-                            )
-                        }
-                        .pointerInput(screenshot.id) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
-                                zoomScale = nextScale
-                                zoomOffset = if (nextScale > 1f) zoomOffset + pan else Offset.Zero
-                            }
-                        },
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest),
                     contentAlignment = Alignment.Center
                 ) {
-                    val bmp = fullBitmap
-                    if (isLoadingImg) {
-                        CircularProgressIndicator()
-                    } else if (bmp != null) {
-                        Image(
-                            bitmap = remember(bmp) { bmp.asImageBitmap() },
-                            contentDescription = screenshot.fileName,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = zoomScale
-                                    scaleY = zoomScale
-                                    translationX = zoomOffset.x
-                                    translationY = zoomOffset.y
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = activeZoomScale <= 1.05f,
+                        key = { idx -> pagerItems.getOrNull(idx)?.id ?: idx.toLong() },
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        val pageItem = pagerItems[page]
+                        ZoomableScreenshotPage(
+                            screenshot = pageItem,
+                            onZoomChanged = { scale ->
+                                if (pageItem.id == screenshot.id) {
+                                    activeZoomScale = scale
                                 }
+                            }
                         )
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_hud_image),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.detail_missing_image),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
                     }
 
                     Row(
@@ -388,6 +401,50 @@ fun ScreenshotDetailModal(
                                 label = "Private",
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 bgColor = MaterialTheme.colorScheme.primaryContainer
+                            )
+                        }
+                    }
+
+                    if (inlineSmartAction != null) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(12.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f))
+                                .zenithBounceClickable(
+                                    pressedScale = 0.94f,
+                                    onClick = {
+                                        ScreenshotActions.copyTextToClipboard(
+                                            context = context,
+                                            label = "AnyShot",
+                                            text = inlineSmartAction.copyValue,
+                                            isSensitive = inlineSmartAction.isSensitive
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            if (inlineSmartAction.isSensitive) "Code copied securely" else "Copied to clipboard",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .testTag("detail_inline_smart_copy_pill"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_hud_copy),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = inlineSmartAction.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -806,5 +863,92 @@ private fun DetailBottomDrawableAction(
     ) {
         Icon(painter = painterResource(iconRes), contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ZoomableScreenshotPage(
+    screenshot: ScreenshotEntity,
+    onZoomChanged: (Float) -> Unit
+) {
+    val context = LocalContext.current
+    var fullBitmap by remember(screenshot.id, screenshot.filePath) { mutableStateOf<Bitmap?>(null) }
+    var isLoadingImg by remember(screenshot.id) { mutableStateOf(true) }
+    var zoomScale by remember(screenshot.id) { mutableFloatStateOf(1f) }
+    var zoomOffset by remember(screenshot.id) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(screenshot.id, screenshot.filePath) {
+        isLoadingImg = true
+        fullBitmap = ThumbnailCache.loadFullBitmap(
+            context = context,
+            uriString = screenshot.uriString,
+            filePath = screenshot.filePath,
+            maxEdgePx = 2048
+        )
+        isLoadingImg = false
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(screenshot.id) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        val next = if (zoomScale > 1.2f) 1f else 2.4f
+                        zoomScale = next
+                        zoomOffset = Offset.Zero
+                        onZoomChanged(next)
+                    }
+                )
+            }
+            .pointerInput(screenshot.id) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    if (zoom != 1f || zoomScale > 1.05f) {
+                        val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                        zoomScale = nextScale
+                        zoomOffset = if (nextScale > 1f) zoomOffset + pan else Offset.Zero
+                        onZoomChanged(nextScale)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = fullBitmap
+        if (isLoadingImg) {
+            CircularProgressIndicator()
+        } else if (bmp != null) {
+            Image(
+                bitmap = remember(bmp) { bmp.asImageBitmap() },
+                contentDescription = screenshot.fileName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                        translationX = zoomOffset.x
+                        translationY = zoomOffset.y
+                    }
+            )
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(24.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_hud_image),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(40.dp)
+                )
+                Text(
+                    text = stringResource(R.string.detail_missing_image),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
     }
 }

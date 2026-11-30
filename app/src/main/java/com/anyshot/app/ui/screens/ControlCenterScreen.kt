@@ -1,6 +1,7 @@
 package com.anyshot.app.ui.screens
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -41,8 +43,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.BuildConfig
@@ -93,6 +98,8 @@ fun ControlCenterScreen(
     onOpenPositionAndSize: () -> Unit,
     onPreviewHud: () -> Unit,
     onSetBiometricVault: (Boolean) -> Unit,
+    onSetStripExif: (Boolean) -> Unit,
+    onSetAutoDetectPii: (Boolean) -> Unit,
     onExportZipBackup: () -> Unit,
     onRestoreZipBackup: () -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
@@ -118,17 +125,30 @@ fun ControlCenterScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_anyshot_logo),
+                    contentDescription = stringResource(R.string.app_name),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
-                Text(
-                    text = stringResource(R.string.settings_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             StatusPill(
                 label = "v${BuildConfig.VERSION_NAME}",
@@ -295,6 +315,28 @@ fun ControlCenterScreen(
                         modifier = Modifier.testTag("settings_biometric_vault_switch")
                     )
                 }
+            }
+
+            ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                SettingToggleRow(
+                    iconRes = R.drawable.ic_ui_photo_meta,
+                    title = "Strip photo metadata before share",
+                    subtitle = "Removes EXIF, PNG metadata chunks, location, and timestamps from shared copies",
+                    checked = settings.stripExifOnShare,
+                    testTag = "toggle_strip_exif",
+                    onCheckedChange = onSetStripExif
+                )
+            }
+
+            ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                SettingToggleRow(
+                    iconRes = R.drawable.ic_hud_blur,
+                    title = "Check for sensitive info before share",
+                    subtitle = "Scans for emails, phone numbers, card digits, and OTPs so you can redact them first",
+                    checked = settings.autoDetectPiiBeforeShare,
+                    testTag = "toggle_auto_pii",
+                    onCheckedChange = onSetAutoDetectPii
+                )
             }
 
             ExpressiveGroupedCard(

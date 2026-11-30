@@ -9,9 +9,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -22,31 +25,84 @@ data class BackupResult(
     val message: String
 )
 
+data class PrivateVaultMoveResult(
+    val providerUri: String,
+    val internalPath: String,
+    val originalDeletionOutcome: DeletionOutcome
+)
+
 /**
- * Local Private Vault storage and offline ZIP Backup/Restore.
+ * Local Private Vault storage and offline ZIP Backup/Restore with strict
+ * canonical path confinement and zip-bomb resource limits.
  */
 object BackupSyncManager {
+
+    internal const val MAX_RESTORE_ENTRIES = 5_000
+    internal const val MAX_METADATA_BYTES = 10L * 1024 * 1024 // 10 MB
+    internal const val MAX_ENTRY_BYTES = 50L * 1024 * 1024 // 50 MB per image
+    internal const val MAX_TOTAL_RESTORE_BYTES = 512L * 1024 * 1024 // 512 MB total
+
+    /**
+     * Resolves [relativeName] strictly inside [baseDir] using canonical paths so
+     * path traversal (`..`, leading `/`, symlink escapes) can never read or write outside [baseDir].
+     */
+    internal fun resolveConfinedFile(baseDir: File, relativeName: String): File {
+        require(relativeName.isNotBlank()) { "Empty archive entry" }
+        require(!relativeName.startsWith("/") && !relativeName.startsWith("\\")) {
+            "Absolute archive path rejected"
+        }
+        val canonicalBase = baseDir.canonicalFile
+        val target = File(canonicalBase, relativeName).canonicalFile
+        require(target.path.startsWith(canonicalBase.path + File.separator)) {
+            "Invalid archive entry"
+        }
+        return target
+    }
+
+    private fun copyBounded(
+        input: InputStream,
+        output: OutputStream,
+        maxEntryBytes: Long,
+        remainingTotalBytes: Long
+    ): Long {
+        val buffer = ByteArray(8192)
+        var written = 0L
+        val limit = minOf(maxEntryBytes, remainingTotalBytes)
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            written += read
+            if (written > limit) {
+                throw SecurityException("Archive exceeds safe size limit")
+            }
+            output.write(buffer, 0, read)
+        }
+        return written
+    }
 
     suspend fun moveToPrivateVault(
         context: Context,
         screenshot: ScreenshotEntity
-    ): Pair<String, String>? = withContext(Dispatchers.IO) {
+    ): PrivateVaultMoveResult? = withContext(Dispatchers.IO) {
         val vaultDir = DeletionStrategy.getPrivateVaultDir(context)
-        val safeName = "vault_${screenshot.id}_${screenshot.fileName.ifBlank { "shot.png" }}"
-        val destFile = File(vaultDir, safeName)
+        val rawName = screenshot.fileName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "shot.png" }
+        val safeName = "vault_${screenshot.id}_$rawName"
+        val destFile = resolveConfinedFile(vaultDir, safeName)
         val copied = DeletionStrategy.copyScreenshotToFile(context, screenshot, destFile)
         if (!copied) return@withContext null
 
-        if (DeletionStrategy.hasLegacyDirectStorageAccess(context)) {
-            DeletionStrategy.deleteExternalMediaDirectly(context, screenshot)
-        }
-
+        val originalOutcome = DeletionStrategy.requestDeleteExternalOriginal(context, screenshot)
         val providerUri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
             destFile
         ).toString()
-        providerUri to destFile.absolutePath
+
+        PrivateVaultMoveResult(
+            providerUri = providerUri,
+            internalPath = destFile.absolutePath,
+            originalDeletionOutcome = originalOutcome
+        )
     }
 
     suspend fun removeFromPrivateVault(
@@ -71,6 +127,10 @@ object BackupSyncManager {
         collections: List<CollectionEntity>,
         appRules: List<AppRuleEntity>
     ): BackupResult = withContext(Dispatchers.IO) {
+        val tempDir = File(context.cacheDir, "zip_stage").apply {
+            if (exists()) deleteRecursively()
+            mkdirs()
+        }
         try {
             val rootJson = JSONObject()
             rootJson.put("formatVersion", 2)
@@ -105,17 +165,16 @@ object BackupSyncManager {
             rootJson.put("appRules", ruleArr)
 
             val shotsArr = JSONArray()
-            val tempDir = File(context.cacheDir, "zip_stage").apply {
-                if (exists()) deleteRecursively()
-                mkdirs()
-            }
-
             var exportedImages = 0
             context.contentResolver.openOutputStream(destUri)?.use { os ->
                 ZipOutputStream(BufferedOutputStream(os)).use { zos ->
                     keptScreenshots.forEachIndexed { idx, shot ->
-                        val entryFileName = "${idx}_${shot.fileName.ifBlank { "shot_$idx.png" }}"
-                        val staged = File(tempDir, entryFileName)
+                        val cleanLeaf = shot.fileName
+                            .substringAfterLast('/')
+                            .substringAfterLast('\\')
+                            .ifBlank { "shot_$idx.png" }
+                        val entryFileName = "${idx}_$cleanLeaf"
+                        val staged = resolveConfinedFile(tempDir, entryFileName)
                         val copied = DeletionStrategy.copyScreenshotToFile(context, shot, staged)
                         if (copied && staged.exists()) {
                             zos.putNextEntry(ZipEntry("images/$entryFileName"))
@@ -128,7 +187,7 @@ object BackupSyncManager {
                         shotsArr.put(
                             JSONObject().apply {
                                 put("entryFileName", entryFileName)
-                                put("fileName", shot.fileName)
+                                put("fileName", cleanLeaf)
                                 put("capturedTime", shot.capturedTime)
                                 put("fileSizeBytes", shot.fileSizeBytes)
                                 put("ocrText", shot.ocrText ?: JSONObject.NULL)
@@ -147,10 +206,11 @@ object BackupSyncManager {
                 }
             } ?: return@withContext BackupResult(false, 0, "Could not save backup to that location")
 
-            tempDir.deleteRecursively()
             BackupResult(true, exportedImages, "Backed up $exportedImages kept screenshots")
         } catch (_: Exception) {
             BackupResult(false, 0, "Backup couldn't be created right now")
+        } finally {
+            tempDir.deleteRecursively()
         }
     }
 
@@ -159,33 +219,78 @@ object BackupSyncManager {
         sourceUri: Uri,
         repository: ScreenshotRepository
     ): BackupResult = withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openInputStream(sourceUri)
+            ?: return@withContext BackupResult(false, 0, "Couldn't open that backup file")
+        stream.use { restoreFromInputStream(context, it, repository) }
+    }
+
+    internal suspend fun restoreFromInputStream(
+        context: Context,
+        input: InputStream,
+        repository: ScreenshotRepository,
+        maxEntries: Int = MAX_RESTORE_ENTRIES,
+        maxEntryBytes: Long = MAX_ENTRY_BYTES,
+        maxTotalBytes: Long = MAX_TOTAL_RESTORE_BYTES,
+        galleryWriter: (File, String) -> Pair<String, String>? = { file, name ->
+            DeletionStrategy.writeFileBackToScreenshotsGallery(context, file, name)
+        }
+    ): BackupResult = withContext(Dispatchers.IO) {
         val extractDir = File(context.cacheDir, "zip_restore").apply {
             if (exists()) deleteRecursively()
             mkdirs()
         }
         try {
             var metadataText: String? = null
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                ZipInputStream(BufferedInputStream(input)).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        val name = entry.name
-                        if (!name.contains("..")) {
-                            if (name == "metadata.json") {
-                                metadataText = zis.readBytes().toString(Charsets.UTF_8)
-                            } else if (name.startsWith("images/") && !entry.isDirectory) {
-                                val outFile = File(extractDir, name.removePrefix("images/"))
-                                outFile.parentFile?.mkdirs()
-                                FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            } ?: return@withContext BackupResult(false, 0, "Couldn't open that backup file")
+            var entryCount = 0
+            var totalUncompressedBytes = 0L
 
-            val json = JSONObject(metadataText ?: return@withContext BackupResult(false, 0, "That file isn't a valid AnyShot backup"))
+            ZipInputStream(BufferedInputStream(input)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    entryCount++
+                    if (entryCount > maxEntries) {
+                        throw SecurityException("Archive contains too many entries")
+                    }
+
+                    val name = entry.name
+                    if (!entry.isDirectory) {
+                        val remaining = maxTotalBytes - totalUncompressedBytes
+                        if (name == "metadata.json") {
+                            val baos = ByteArrayOutputStream()
+                            val bytes = copyBounded(
+                                input = zis,
+                                output = baos,
+                                maxEntryBytes = minOf(MAX_METADATA_BYTES, maxEntryBytes),
+                                remainingTotalBytes = remaining
+                            )
+                            totalUncompressedBytes += bytes
+                            metadataText = baos.toString(Charsets.UTF_8.name())
+                        } else if (name.startsWith("images/")) {
+                            val relName = name.removePrefix("images/")
+                            val outFile = resolveConfinedFile(extractDir, relName)
+                            outFile.parentFile?.mkdirs()
+                            val bytes = FileOutputStream(outFile).use { fos ->
+                                copyBounded(
+                                    input = zis,
+                                    output = fos,
+                                    maxEntryBytes = maxEntryBytes,
+                                    remainingTotalBytes = remaining
+                                )
+                            }
+                            totalUncompressedBytes += bytes
+                        } else {
+                            // Still validate non-image entry names so traversal entries are rejected outright
+                            resolveConfinedFile(extractDir, name)
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+
+            val json = JSONObject(
+                metadataText ?: return@withContext BackupResult(false, 0, "That file isn't a valid AnyShot backup")
+            )
             val collectionIdMap = mutableMapOf<Long, Long>()
 
             val colArr = json.optJSONArray("collections")
@@ -232,21 +337,21 @@ object BackupSyncManager {
                 for (i in 0 until shotsArr.length()) {
                     val obj = shotsArr.getJSONObject(i)
                     val entryName = obj.optString("entryFileName")
-                    val imgFile = File(extractDir, entryName)
-                    if (!imgFile.exists()) continue
+                    val imgFile = resolveConfinedFile(extractDir, entryName)
+                    if (!imgFile.exists() || !imgFile.isFile) continue
 
-                    val restored = DeletionStrategy.writeFileBackToScreenshotsGallery(
-                        context = context,
-                        sourceFile = imgFile,
-                        displayName = obj.optString("fileName", imgFile.name)
-                    ) ?: continue
+                    val displayName = obj.optString("fileName", imgFile.name)
+                        .substringAfterLast('/')
+                        .substringAfterLast('\\')
+                        .ifBlank { imgFile.name }
+                    val restored = galleryWriter(imgFile, displayName) ?: continue
 
                     val mappedCol = if (obj.isNull("collectionId")) null else collectionIdMap[obj.optLong("collectionId")]
                     repository.insertScreenshot(
                         ScreenshotEntity(
                             uriString = restored.first,
                             filePath = restored.second,
-                            fileName = obj.optString("fileName", imgFile.name),
+                            fileName = displayName,
                             capturedTime = obj.optLong("capturedTime", System.currentTimeMillis()),
                             deletionTime = -1L,
                             status = "KEPT",
@@ -263,6 +368,10 @@ object BackupSyncManager {
             }
 
             BackupResult(true, restoredShots, "Restored $restoredShots screenshots and rules")
+        } catch (_: SecurityException) {
+            BackupResult(false, 0, "Backup archive failed safety verification")
+        } catch (_: IllegalArgumentException) {
+            BackupResult(false, 0, "Backup archive contains invalid file paths")
         } catch (_: Exception) {
             BackupResult(false, 0, "Couldn't restore from that archive")
         } finally {

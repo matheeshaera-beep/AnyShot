@@ -1,57 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- All geometry strictly inside the 66dp adaptive safe zone (x,y in 24..84) -->
-
-    <!-- Bold rounded viewfinder corner brackets (light cyan #80DEEA) -->
-    <!-- Top-left bracket -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#80DEEA"
-        android:strokeWidth="5.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M29,43 L29,34 Q29,29 34,29 L43,29" />
-
-    <!-- Top-right bracket -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#80DEEA"
-        android:strokeWidth="5.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M65,29 L74,29 Q79,29 79,34 L79,43" />
-
-    <!-- Bottom-left bracket -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#80DEEA"
-        android:strokeWidth="5.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M29,65 L29,74 Q29,79 34,79 L43,79" />
-
-    <!-- Bottom-right bracket -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#80DEEA"
-        android:strokeWidth="5.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M65,79 L74,79 Q79,79 79,74 L79,65" />
-
-    <!-- Centered aperture ring (light cyan #80DEEA) -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#80DEEA"
-        android:strokeWidth="4.4"
-        android:pathData="M54,40 A14,14 0 1,0 54,68 A14,14 0 1,0 54,40 Z" />
-
-    <!-- Warm amber (#FFB74D) shutter aperture core -->
-    <path
-        android:fillColor="#FFB74D"
-        android:pathData="M54,46.8 A7.2,7.2 0 1,0 54,61.2 A7.2,7.2 0 1,0 54,46.8 Z" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="72dp"
+        android:height="72dp"
+        android:drawable="@drawable/ic_launcher_logo_fg"
+        android:gravity="center" />
+</layer-list>

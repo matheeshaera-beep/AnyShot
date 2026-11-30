@@ -37,7 +37,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        consumeIntent(intent)
+        if (savedInstanceState == null) {
+            consumeIntent(intent)
+        }
 
         setContent {
             val viewModel: DashboardViewModel = viewModel()

@@ -299,7 +299,8 @@ fun StatusPill(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = if (mono) JetBrainsMonoFamily else MaterialTheme.typography.labelSmall.fontFamily,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = if (mono) "tnum" else null
             ),
             color = color,
             maxLines = 1,

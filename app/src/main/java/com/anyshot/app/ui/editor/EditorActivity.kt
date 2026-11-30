@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -135,6 +136,15 @@ private sealed class MarkupItem {
     data class BlurBox(val topLeft: Offset, val bottomRight: Offset) : MarkupItem()
 }
 
+private data class EditorSnapshot(
+    val cropLeft: Float,
+    val cropTop: Float,
+    val cropRight: Float,
+    val cropBottom: Float,
+    val markups: List<MarkupItem>,
+    val piiEnabledMap: Map<Int, Boolean>
+)
+
 private fun computeFittedImageRect(containerSize: IntSize, bmpW: Int, bmpH: Int): ComposeRect {
     if (containerSize.width <= 0 || containerSize.height <= 0 || bmpW <= 0 || bmpH <= 0) {
         return ComposeRect.Zero
@@ -159,6 +169,16 @@ class EditorActivity : ComponentActivity() {
         const val EXTRA_START_MODE = "extra_editor_start_mode"
         const val MODE_CROP_MARKUP = "CROP_MARKUP"
         const val MODE_SMART_REDACT = "SMART_REDACT"
+    }
+
+    private val ownedBitmaps = mutableListOf<Bitmap>()
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ownedBitmaps.forEach { bmp ->
+            if (!bmp.isRecycled) runCatching { bmp.recycle() }
+        }
+        ownedBitmaps.clear()
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -203,7 +223,7 @@ class EditorActivity : ComponentActivity() {
         var showResetConfirmDialog by remember { mutableStateOf(false) }
 
         var activeTool by remember { mutableStateOf(initialTool) }
-        var redactionStyle by remember { mutableStateOf(RedactionStyle.PIXELATE) }
+        var redactionStyle by remember { mutableStateOf(RedactionStyle.BLACKOUT) }
 
         var cropLeft by remember { mutableFloatStateOf(0f) }
         var cropTop by remember { mutableFloatStateOf(0f) }
@@ -212,16 +232,63 @@ class EditorActivity : ComponentActivity() {
 
         val markups = remember { mutableStateListOf<MarkupItem>() }
         val piiRegions = remember { mutableStateListOf<SensitiveRegion>() }
+        val undoStack = remember { mutableStateListOf<EditorSnapshot>() }
+        val redoStack = remember { mutableStateListOf<EditorSnapshot>() }
 
         var dragStartNorm by remember { mutableStateOf<Offset?>(null) }
         var dragCurrentNorm by remember { mutableStateOf<Offset?>(null) }
         var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
+        fun captureSnapshot(): EditorSnapshot = EditorSnapshot(
+            cropLeft = cropLeft,
+            cropTop = cropTop,
+            cropRight = cropRight,
+            cropBottom = cropBottom,
+            markups = markups.toList(),
+            piiEnabledMap = piiRegions.associate { it.id to it.enabled }
+        )
+
+        fun applySnapshot(snapshot: EditorSnapshot) {
+            cropLeft = snapshot.cropLeft
+            cropTop = snapshot.cropTop
+            cropRight = snapshot.cropRight
+            cropBottom = snapshot.cropBottom
+            markups.clear()
+            markups.addAll(snapshot.markups)
+            for (i in piiRegions.indices) {
+                val region = piiRegions[i]
+                snapshot.piiEnabledMap[region.id]?.let { enabled ->
+                    piiRegions[i] = region.copy(enabled = enabled)
+                }
+            }
+        }
+
+        fun pushUndoSnapshot() {
+            if (undoStack.size >= 40) undoStack.removeAt(0)
+            undoStack.add(captureSnapshot())
+            redoStack.clear()
+        }
+
+        fun performUndo() {
+            if (undoStack.isEmpty()) return
+            redoStack.add(captureSnapshot())
+            val prev = undoStack.removeAt(undoStack.lastIndex)
+            applySnapshot(prev)
+        }
+
+        fun performRedo() {
+            if (redoStack.isEmpty()) return
+            undoStack.add(captureSnapshot())
+            val next = redoStack.removeAt(redoStack.lastIndex)
+            applySnapshot(next)
+        }
+
         val hasEdits = cropLeft > 0.001f ||
             cropTop > 0.001f ||
             cropRight < 0.999f ||
             cropBottom < 0.999f ||
-            markups.isNotEmpty()
+            markups.isNotEmpty() ||
+            piiRegions.any { it.enabled }
 
         fun runSmartPiiScan(bmp: Bitmap) {
             scope.launch {
@@ -254,6 +321,9 @@ class EditorActivity : ComponentActivity() {
                     filePath = entity.filePath,
                     maxEdgePx = 2048
                 )
+                if (bmp != null) {
+                    ownedBitmaps.add(bmp)
+                }
                 baseBitmap = bmp
                 if (bmp != null && initialTool == EditorTool.SMART_REDACT) {
                     runSmartPiiScan(bmp)
@@ -349,11 +419,34 @@ class EditorActivity : ComponentActivity() {
                 } else {
                     val saved = withContext(Dispatchers.IO) {
                         val tmp = File(cacheDir, "edited_${System.currentTimeMillis()}.png")
-                        FileOutputStream(tmp).use { fos -> rendered.compress(Bitmap.CompressFormat.PNG, 100, fos) }
-                        val name = "AnyShot_Edited_${System.currentTimeMillis()}.png"
-                        val result = DeletionStrategy.writeFileBackToScreenshotsGallery(this@EditorActivity, tmp, name)
-                        tmp.delete()
-                        result
+                        try {
+                            FileOutputStream(tmp).use { fos -> rendered.compress(Bitmap.CompressFormat.PNG, 100, fos) }
+                            val fileSize = tmp.length()
+                            val now = System.currentTimeMillis()
+                            val name = "AnyShot_Edited_$now.png"
+                            val written = DeletionStrategy.writeFileBackToScreenshotsGallery(this@EditorActivity, tmp, name)
+                            if (written != null) {
+                                val src = screenshot
+                                app.repository.insertScreenshot(
+                                    ScreenshotEntity(
+                                        uriString = written.first,
+                                        filePath = written.second,
+                                        fileName = name,
+                                        capturedTime = now,
+                                        deletionTime = -1L,
+                                        status = "KEPT",
+                                        fileSizeBytes = fileSize,
+                                        sourcePackage = src?.sourcePackage,
+                                        sourceAppLabel = src?.sourceAppLabel,
+                                        collectionId = src?.collectionId,
+                                        note = src?.note
+                                    )
+                                )
+                            }
+                            written
+                        } finally {
+                            tmp.delete()
+                        }
                     }
                     rendered.recycle()
                     if (saved != null) {
@@ -386,12 +479,24 @@ class EditorActivity : ComponentActivity() {
                         }
                     },
                     actions = {
-                        if (markups.isNotEmpty() && saveState == EditorSaveState.IDLE) {
+                        if (undoStack.isNotEmpty() && saveState == EditorSaveState.IDLE) {
                             IconButton(
-                                onClick = { markups.removeAt(markups.lastIndex) },
+                                onClick = { performUndo() },
                                 modifier = Modifier.testTag("editor_undo_btn")
                             ) {
                                 Icon(painterResource(R.drawable.ic_hud_undo), contentDescription = stringResource(R.string.action_undo))
+                            }
+                        }
+                        if (redoStack.isNotEmpty() && saveState == EditorSaveState.IDLE) {
+                            IconButton(
+                                onClick = { performRedo() },
+                                modifier = Modifier.testTag("editor_redo_btn")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_hud_undo),
+                                    contentDescription = "Redo",
+                                    modifier = Modifier.graphicsLayer(scaleX = -1f)
+                                )
                             }
                         }
                         if (hasEdits && saveState == EditorSaveState.IDLE) {
@@ -514,6 +619,7 @@ class EditorActivity : ComponentActivity() {
                                             val iy = (ny * bmp.height).roundToInt()
                                             val idx = piiRegions.indexOfFirst { it.bounds.contains(ix, iy) }
                                             if (idx >= 0) {
+                                                pushUndoSnapshot()
                                                 val cur = piiRegions[idx]
                                                 piiRegions[idx] = cur.copy(enabled = !cur.enabled)
                                             }
@@ -545,6 +651,9 @@ class EditorActivity : ComponentActivity() {
                                                     abs(pos.y - cb) <= hitR && pos.x in (cl - hitR)..(cr + hitR) -> CropDragHandle.BOTTOM
                                                     pos.x in cl..cr && pos.y in ct..cb -> CropDragHandle.MOVE
                                                     else -> CropDragHandle.NONE
+                                                }
+                                                if (activeHandle != CropDragHandle.NONE) {
+                                                    pushUndoSnapshot()
                                                 }
                                             },
                                             onDrag = { change, dragAmount ->
@@ -605,6 +714,7 @@ class EditorActivity : ComponentActivity() {
                                                 val s = dragStartNorm
                                                 val e = dragCurrentNorm
                                                 if (s != null && e != null) {
+                                                    pushUndoSnapshot()
                                                     when (activeTool) {
                                                         EditorTool.ARROW -> markups.add(MarkupItem.Arrow(s, e, Color(0xFFEF4444)))
                                                         EditorTool.HIGHLIGHT -> markups.add(MarkupItem.Highlight(s, e, Color(0xFFFACC15)))
@@ -909,6 +1019,7 @@ class EditorActivity : ComponentActivity() {
                 confirmButton = {
                     Button(
                         onClick = {
+                            pushUndoSnapshot()
                             cropLeft = 0f
                             cropTop = 0f
                             cropRight = 1f

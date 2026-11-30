@@ -11,6 +11,7 @@ import com.anyshot.app.data.AppRuleResolver
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.data.UserPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +43,30 @@ object ScreenshotDetector {
             }
         }
     )
+
+    private val inFlightUris: MutableSet<String> = HashSet()
+
+    internal fun claimUriInFlight(uriString: String): Boolean = synchronized(recentProcessedUris) {
+        if (recentProcessedUris.containsKey(uriString) || !inFlightUris.add(uriString)) {
+            false
+        } else {
+            true
+        }
+    }
+
+    internal fun markUriProcessed(uriString: String) = synchronized(recentProcessedUris) {
+        recentProcessedUris[uriString] = System.currentTimeMillis()
+        inFlightUris.remove(uriString)
+    }
+
+    internal fun releaseUriInFlight(uriString: String) = synchronized(recentProcessedUris) {
+        inFlightUris.remove(uriString)
+    }
+
+    internal fun resetDeduplicationForTesting() = synchronized(recentProcessedUris) {
+        recentProcessedUris.clear()
+        inFlightUris.clear()
+    }
 
     private val retryDelaysMs = longArrayOf(40L, 65L, 95L)
 
@@ -79,64 +104,75 @@ object ScreenshotDetector {
                 val ageMillis = abs(System.currentTimeMillis() - candidate.dateAddedMillis)
                 if (ageMillis > 25_000L) return@withContext null
 
-                synchronized(recentProcessedUris) {
-                    if (recentProcessedUris.containsKey(candidate.uriString)) {
-                        return@withContext null
-                    }
-                }
-
-                if (repository.getScreenshotByUri(candidate.uriString) != null) {
-                    recentProcessedUris[candidate.uriString] = System.currentTimeMillis()
+                if (!claimUriInFlight(candidate.uriString)) {
                     return@withContext null
                 }
 
-                recentProcessedUris[candidate.uriString] = System.currentTimeMillis()
+                var processed = false
+                try {
+                    if (repository.getScreenshotByUri(candidate.uriString) != null) {
+                        markUriProcessed(candidate.uriString)
+                        processed = true
+                        return@withContext null
+                    }
 
-                val now = System.currentTimeMillis()
-                val settings = userPreferences.settings.value
-                val foregroundApp = ScreenshotPopupSuppressorService.getLastForegroundApp(context)
-                val sourcePkg = foregroundApp?.first
-                val sourceLabel = foregroundApp?.second
-                val appRule = sourcePkg?.let { repository.getAppRule(it) }
+                    val now = System.currentTimeMillis()
+                    val settings = userPreferences.settings.value
+                    val foregroundApp = ScreenshotPopupSuppressorService.getLastForegroundApp(context)
+                    val sourcePkg = foregroundApp?.first
+                    val sourceLabel = foregroundApp?.second
+                    val appRule = sourcePkg?.let { repository.getAppRule(it) }
 
-                val resolved = AppRuleResolver.resolve(
-                    rule = appRule,
-                    defaultAutoDeleteMinutes = settings.defaultAutoDeleteMinutes,
-                    nowMillis = now
-                )
+                    val resolved = AppRuleResolver.resolve(
+                        rule = appRule,
+                        defaultAutoDeleteMinutes = settings.defaultAutoDeleteMinutes,
+                        nowMillis = now
+                    )
 
-                val entity = ScreenshotEntity(
-                    uriString = candidate.uriString,
-                    filePath = candidate.filePath,
-                    fileName = candidate.fileName.ifBlank { "Screenshot_${now % 100000}.png" },
-                    capturedTime = now,
-                    deletionTime = resolved.deletionTime,
-                    status = resolved.status,
-                    fileSizeBytes = candidate.fileSize,
-                    sourcePackage = sourcePkg,
-                    sourceAppLabel = sourceLabel,
-                    collectionId = resolved.collectionId
-                )
+                    val entity = ScreenshotEntity(
+                        uriString = candidate.uriString,
+                        filePath = candidate.filePath,
+                        fileName = candidate.fileName.ifBlank { "Screenshot_${now % 100000}.png" },
+                        capturedTime = now,
+                        deletionTime = resolved.deletionTime,
+                        status = resolved.status,
+                        fileSizeBytes = candidate.fileSize,
+                        sourcePackage = sourcePkg,
+                        sourceAppLabel = sourceLabel,
+                        collectionId = resolved.collectionId
+                    )
 
-                val rowId = repository.insertScreenshot(entity)
-                val saved = entity.copy(id = rowId)
+                    val rowId = repository.insertScreenshot(entity)
+                    markUriProcessed(candidate.uriString)
+                    processed = true
+                    if (rowId <= 0L) {
+                        return@withContext null
+                    }
+                    val saved = entity.copy(id = rowId)
 
-                if (resolved.deletionTime > 0L) {
-                    ZeroBatteryEngine.scheduleDeletionAlarm(context, rowId, resolved.deletionTime)
-                }
+                    if (resolved.deletionTime > 0L) {
+                        ZeroBatteryEngine.scheduleDeletionAlarm(context, rowId, resolved.deletionTime)
+                    }
 
-                if (resolved.shouldAutoIndexOcr) {
-                    backgroundIndexScope.launch {
-                        val scan = OcrAndBarcodeEngine.scanScreenshot(context, saved)
-                        if (scan.fullText.isNotBlank()) {
-                            repository.updateOcrText(rowId, scan.fullText)
+                    if (resolved.shouldAutoIndexOcr) {
+                        backgroundIndexScope.launch {
+                            val scan = OcrAndBarcodeEngine.scanScreenshot(context, saved)
+                            if (scan.fullText.isNotBlank()) {
+                                repository.updateOcrText(rowId, scan.fullText)
+                            }
                         }
                     }
-                }
 
-                return@withContext DetectedScreenshot(saved, resolved.shouldShowHud)
+                    return@withContext DetectedScreenshot(saved, resolved.shouldShowHud)
+                } finally {
+                    if (!processed) {
+                        releaseUriInFlight(candidate.uriString)
+                    }
+                }
             }
             null
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             null
         }

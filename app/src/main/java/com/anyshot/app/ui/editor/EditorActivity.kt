@@ -107,9 +107,13 @@ private enum class EditorTool(val label: String, @DrawableRes val iconRes: Int) 
     SMART_REDACT("Smart Redact", R.drawable.ic_ui_shield)
 }
 
+private enum class CropDragHandle {
+    NONE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, LEFT, RIGHT, TOP, BOTTOM, MOVE
+}
+
 private sealed class MarkupItem {
     data class Arrow(val start: Offset, val end: Offset, val color: Color) : MarkupItem()
-    data class Highlight(val points: List<Offset>, val color: Color) : MarkupItem()
+    data class Highlight(val topLeft: Offset, val bottomRight: Offset, val color: Color) : MarkupItem()
     data class BlurBox(val topLeft: Offset, val bottomRight: Offset) : MarkupItem()
 }
 
@@ -276,22 +280,16 @@ class EditorActivity : ComponentActivity() {
                         canvas.drawLine(ex, ey, x2, y2, p)
                     }
                     is MarkupItem.Highlight -> {
-                        if (item.points.size >= 2) {
-                            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = item.color.copy(alpha = 0.42f).toArgb()
-                                strokeWidth = 34f * strokeScale
-                                style = Paint.Style.STROKE
-                                strokeCap = Paint.Cap.ROUND
-                                strokeJoin = Paint.Join.ROUND
-                            }
-                            val path = Path().apply {
-                                moveTo(item.points.first().x * src.width, item.points.first().y * src.height)
-                                item.points.drop(1).forEach { pt ->
-                                    lineTo(pt.x * src.width, pt.y * src.height)
-                                }
-                            }
-                            canvas.drawPath(path, p)
+                        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = item.color.copy(alpha = 0.38f).toArgb()
+                            style = Paint.Style.FILL
                         }
+                        val l = min(item.topLeft.x, item.bottomRight.x) * src.width
+                        val t = min(item.topLeft.y, item.bottomRight.y) * src.height
+                        val r = max(item.topLeft.x, item.bottomRight.x) * src.width
+                        val b = max(item.topLeft.y, item.bottomRight.y) * src.height
+                        val rad = 10f * strokeScale
+                        canvas.drawRoundRect(l, t, r, b, rad, rad, p)
                     }
                     is MarkupItem.BlurBox -> Unit
                 }
@@ -455,23 +453,85 @@ class EditorActivity : ComponentActivity() {
                                     }
                                 }
                                 .pointerInput(activeTool, imageRect) {
-                                    if (activeTool in setOf(EditorTool.ARROW, EditorTool.HIGHLIGHT, EditorTool.BLUR_BRUSH)) {
+                                    if (activeTool == EditorTool.CROP) {
+                                        var activeHandle = CropDragHandle.NONE
+                                        val hitR = 40.dp.toPx()
+                                        val minFrac = 0.12f
+                                        detectDragGestures(
+                                            onDragStart = { pos ->
+                                                if (imageRect.width <= 1f || imageRect.height <= 1f) return@detectDragGestures
+                                                val cl = imageRect.left + cropLeft * imageRect.width
+                                                val ct = imageRect.top + cropTop * imageRect.height
+                                                val cr = imageRect.left + cropRight * imageRect.width
+                                                val cb = imageRect.top + cropBottom * imageRect.height
+                                                fun near(ax: Float, ay: Float): Boolean =
+                                                    abs(pos.x - ax) <= hitR && abs(pos.y - ay) <= hitR
+                                                activeHandle = when {
+                                                    near(cl, ct) -> CropDragHandle.TOP_LEFT
+                                                    near(cr, ct) -> CropDragHandle.TOP_RIGHT
+                                                    near(cl, cb) -> CropDragHandle.BOTTOM_LEFT
+                                                    near(cr, cb) -> CropDragHandle.BOTTOM_RIGHT
+                                                    abs(pos.x - cl) <= hitR && pos.y in (ct - hitR)..(cb + hitR) -> CropDragHandle.LEFT
+                                                    abs(pos.x - cr) <= hitR && pos.y in (ct - hitR)..(cb + hitR) -> CropDragHandle.RIGHT
+                                                    abs(pos.y - ct) <= hitR && pos.x in (cl - hitR)..(cr + hitR) -> CropDragHandle.TOP
+                                                    abs(pos.y - cb) <= hitR && pos.x in (cl - hitR)..(cr + hitR) -> CropDragHandle.BOTTOM
+                                                    pos.x in cl..cr && pos.y in ct..cb -> CropDragHandle.MOVE
+                                                    else -> CropDragHandle.NONE
+                                                }
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                if (activeHandle == CropDragHandle.NONE || imageRect.width <= 1f || imageRect.height <= 1f) return@detectDragGestures
+                                                change.consume()
+                                                val dx = dragAmount.x / imageRect.width
+                                                val dy = dragAmount.y / imageRect.height
+                                                when (activeHandle) {
+                                                    CropDragHandle.TOP_LEFT -> {
+                                                        cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minFrac)
+                                                        cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minFrac)
+                                                    }
+                                                    CropDragHandle.TOP_RIGHT -> {
+                                                        cropRight = (cropRight + dx).coerceIn(cropLeft + minFrac, 1f)
+                                                        cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minFrac)
+                                                    }
+                                                    CropDragHandle.BOTTOM_LEFT -> {
+                                                        cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minFrac)
+                                                        cropBottom = (cropBottom + dy).coerceIn(cropTop + minFrac, 1f)
+                                                    }
+                                                    CropDragHandle.BOTTOM_RIGHT -> {
+                                                        cropRight = (cropRight + dx).coerceIn(cropLeft + minFrac, 1f)
+                                                        cropBottom = (cropBottom + dy).coerceIn(cropTop + minFrac, 1f)
+                                                    }
+                                                    CropDragHandle.LEFT -> cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minFrac)
+                                                    CropDragHandle.RIGHT -> cropRight = (cropRight + dx).coerceIn(cropLeft + minFrac, 1f)
+                                                    CropDragHandle.TOP -> cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minFrac)
+                                                    CropDragHandle.BOTTOM -> cropBottom = (cropBottom + dy).coerceIn(cropTop + minFrac, 1f)
+                                                    CropDragHandle.MOVE -> {
+                                                        val w = cropRight - cropLeft
+                                                        val h = cropBottom - cropTop
+                                                        val nl = (cropLeft + dx).coerceIn(0f, 1f - w)
+                                                        val nt = (cropTop + dy).coerceIn(0f, 1f - h)
+                                                        cropLeft = nl
+                                                        cropRight = nl + w
+                                                        cropTop = nt
+                                                        cropBottom = nt + h
+                                                    }
+                                                    CropDragHandle.NONE -> Unit
+                                                }
+                                            },
+                                            onDragEnd = { activeHandle = CropDragHandle.NONE },
+                                            onDragCancel = { activeHandle = CropDragHandle.NONE }
+                                        )
+                                    } else if (activeTool in setOf(EditorTool.ARROW, EditorTool.HIGHLIGHT, EditorTool.BLUR_BRUSH)) {
                                         detectDragGestures(
                                             onDragStart = { offset ->
                                                 val norm = pointToNormalized(offset) ?: return@detectDragGestures
                                                 dragStartNorm = norm
                                                 dragCurrentNorm = norm
-                                                if (activeTool == EditorTool.HIGHLIGHT) {
-                                                    activeHighlightPoints = listOf(norm)
-                                                }
                                             },
                                             onDrag = { change, _ ->
                                                 change.consume()
                                                 val norm = pointToNormalized(change.position) ?: return@detectDragGestures
                                                 dragCurrentNorm = norm
-                                                if (activeTool == EditorTool.HIGHLIGHT) {
-                                                    activeHighlightPoints = activeHighlightPoints + norm
-                                                }
                                             },
                                             onDragEnd = {
                                                 val s = dragStartNorm
@@ -479,14 +539,13 @@ class EditorActivity : ComponentActivity() {
                                                 if (s != null && e != null) {
                                                     when (activeTool) {
                                                         EditorTool.ARROW -> markups.add(MarkupItem.Arrow(s, e, Color(0xFFEF4444)))
-                                                        EditorTool.HIGHLIGHT -> markups.add(MarkupItem.Highlight(activeHighlightPoints, Color(0xFFFACC15)))
+                                                        EditorTool.HIGHLIGHT -> markups.add(MarkupItem.Highlight(s, e, Color(0xFFFACC15)))
                                                         EditorTool.BLUR_BRUSH -> markups.add(MarkupItem.BlurBox(s, e))
                                                         else -> Unit
                                                     }
                                                 }
                                                 dragStartNorm = null
                                                 dragCurrentNorm = null
-                                                activeHighlightPoints = emptyList()
                                             }
                                         )
                                     }
@@ -539,27 +598,38 @@ class EditorActivity : ComponentActivity() {
                                     }
                                 }
 
+                                fun drawCanvasArrow(startPt: Offset, endPt: Offset, color: Color) {
+                                    val strokeW = 4.dp.toPx()
+                                    drawLine(color, startPt, endPt, strokeWidth = strokeW, cap = StrokeCap.Round)
+                                    val angle = atan2((endPt.y - startPt.y).toDouble(), (endPt.x - startPt.x).toDouble())
+                                    val headLen = 18.dp.toPx()
+                                    val p1 = Offset(
+                                        endPt.x - (headLen * cos(angle - Math.PI / 6)).toFloat(),
+                                        endPt.y - (headLen * sin(angle - Math.PI / 6)).toFloat()
+                                    )
+                                    val p2 = Offset(
+                                        endPt.x - (headLen * cos(angle + Math.PI / 6)).toFloat(),
+                                        endPt.y - (headLen * sin(angle + Math.PI / 6)).toFloat()
+                                    )
+                                    drawLine(color, endPt, p1, strokeWidth = strokeW, cap = StrokeCap.Round)
+                                    drawLine(color, endPt, p2, strokeWidth = strokeW, cap = StrokeCap.Round)
+                                }
+
                                 markups.forEach { item ->
                                     when (item) {
                                         is MarkupItem.Arrow -> {
-                                            drawLine(
-                                                item.color,
-                                                toCanvas(item.start),
-                                                toCanvas(item.end),
-                                                strokeWidth = 4.dp.toPx(),
-                                                cap = StrokeCap.Round
-                                            )
+                                            drawCanvasArrow(toCanvas(item.start), toCanvas(item.end), item.color)
                                         }
                                         is MarkupItem.Highlight -> {
-                                            for (i in 0 until item.points.lastIndex) {
-                                                drawLine(
-                                                    item.color.copy(alpha = 0.45f),
-                                                    toCanvas(item.points[i]),
-                                                    toCanvas(item.points[i + 1]),
-                                                    strokeWidth = 14.dp.toPx(),
-                                                    cap = StrokeCap.Round
-                                                )
-                                            }
+                                            val l = fit.left + min(item.topLeft.x, item.bottomRight.x) * fit.width
+                                            val t = fit.top + min(item.topLeft.y, item.bottomRight.y) * fit.height
+                                            val bw = abs(item.bottomRight.x - item.topLeft.x) * fit.width
+                                            val bh = abs(item.bottomRight.y - item.topLeft.y) * fit.height
+                                            drawRect(
+                                                color = item.color.copy(alpha = 0.38f),
+                                                topLeft = Offset(l, t),
+                                                size = Size(bw, bh)
+                                            )
                                         }
                                         is MarkupItem.BlurBox -> {
                                             val l = fit.left + min(item.topLeft.x, item.bottomRight.x) * fit.width
@@ -580,23 +650,15 @@ class EditorActivity : ComponentActivity() {
                                 val dc = dragCurrentNorm
                                 if (ds != null && dc != null) {
                                     when (activeTool) {
-                                        EditorTool.ARROW -> drawLine(
-                                            Color(0xFFEF4444),
-                                            toCanvas(ds),
-                                            toCanvas(dc),
-                                            strokeWidth = 4.dp.toPx(),
-                                            cap = StrokeCap.Round
-                                        )
+                                        EditorTool.ARROW -> drawCanvasArrow(toCanvas(ds), toCanvas(dc), Color(0xFFEF4444))
                                         EditorTool.HIGHLIGHT -> {
-                                            for (i in 0 until activeHighlightPoints.lastIndex) {
-                                                drawLine(
-                                                    Color(0xFFFACC15).copy(alpha = 0.45f),
-                                                    toCanvas(activeHighlightPoints[i]),
-                                                    toCanvas(activeHighlightPoints[i + 1]),
-                                                    strokeWidth = 14.dp.toPx(),
-                                                    cap = StrokeCap.Round
-                                                )
-                                            }
+                                            val l = fit.left + min(ds.x, dc.x) * fit.width
+                                            val t = fit.top + min(ds.y, dc.y) * fit.height
+                                            drawRect(
+                                                color = Color(0xFFFACC15).copy(alpha = 0.38f),
+                                                topLeft = Offset(l, t),
+                                                size = Size(abs(dc.x - ds.x) * fit.width, abs(dc.y - ds.y) * fit.height)
+                                            )
                                         }
                                         EditorTool.BLUR_BRUSH -> {
                                             val l = fit.left + min(ds.x, dc.x) * fit.width
@@ -616,12 +678,53 @@ class EditorActivity : ComponentActivity() {
                                     val ct = fit.top + cropTop * fit.height
                                     val cr = fit.left + cropRight * fit.width
                                     val cb = fit.top + cropBottom * fit.height
+                                    val cw = (cr - cl).coerceAtLeast(1f)
+                                    val ch = (cb - ct).coerceAtLeast(1f)
+                                    val scrim = Color.Black.copy(alpha = 0.52f)
+                                    // Dimmed regions outside the crop frame
+                                    if (ct > fit.top) drawRect(scrim, Offset(fit.left, fit.top), Size(fit.width, ct - fit.top))
+                                    if (cb < fit.bottom) drawRect(scrim, Offset(fit.left, cb), Size(fit.width, fit.bottom - cb))
+                                    if (cl > fit.left) drawRect(scrim, Offset(fit.left, ct), Size(cl - fit.left, ch))
+                                    if (cr < fit.right) drawRect(scrim, Offset(cr, ct), Size(fit.right - cr, ch))
+                                    // Rule-of-thirds grid inside crop frame
+                                    val gridColor = Color.White.copy(alpha = 0.35f)
+                                    for (i in 1..2) {
+                                        val gx = cl + cw * (i / 3f)
+                                        val gy = ct + ch * (i / 3f)
+                                        drawLine(gridColor, Offset(gx, ct), Offset(gx, cb), strokeWidth = 1.dp.toPx())
+                                        drawLine(gridColor, Offset(cl, gy), Offset(cr, gy), strokeWidth = 1.dp.toPx())
+                                    }
+                                    // Outer border
                                     drawRect(
-                                        color = primaryColor,
+                                        color = Color.White.copy(alpha = 0.9f),
                                         topLeft = Offset(cl, ct),
-                                        size = Size(cr - cl, cb - ct),
-                                        style = Stroke(width = 2.5.dp.toPx())
+                                        size = Size(cw, ch),
+                                        style = Stroke(width = 1.5.dp.toPx())
                                     )
+                                    // Bold L-shaped corner brackets + edge midpoint bars
+                                    val arm = 22.dp.toPx().coerceAtMost(min(cw, ch) * 0.35f)
+                                    val handleW = 4.5.dp.toPx()
+                                    val handleColor = primaryColor
+                                    // Top-Left
+                                    drawLine(handleColor, Offset(cl, ct), Offset(cl + arm, ct), handleW, StrokeCap.Round)
+                                    drawLine(handleColor, Offset(cl, ct), Offset(cl, ct + arm), handleW, StrokeCap.Round)
+                                    // Top-Right
+                                    drawLine(handleColor, Offset(cr, ct), Offset(cr - arm, ct), handleW, StrokeCap.Round)
+                                    drawLine(handleColor, Offset(cr, ct), Offset(cr, ct + arm), handleW, StrokeCap.Round)
+                                    // Bottom-Left
+                                    drawLine(handleColor, Offset(cl, cb), Offset(cl + arm, cb), handleW, StrokeCap.Round)
+                                    drawLine(handleColor, Offset(cl, cb), Offset(cl, cb - arm), handleW, StrokeCap.Round)
+                                    // Bottom-Right
+                                    drawLine(handleColor, Offset(cr, cb), Offset(cr - arm, cb), handleW, StrokeCap.Round)
+                                    drawLine(handleColor, Offset(cr, cb), Offset(cr, cb - arm), handleW, StrokeCap.Round)
+                                    // Edge midpoint pills
+                                    val midBar = 18.dp.toPx()
+                                    val mx = (cl + cr) / 2f
+                                    val my = (ct + cb) / 2f
+                                    drawLine(handleColor, Offset(mx - midBar / 2f, ct), Offset(mx + midBar / 2f, ct), handleW, StrokeCap.Round)
+                                    drawLine(handleColor, Offset(mx - midBar / 2f, cb), Offset(mx + midBar / 2f, cb), handleW, StrokeCap.Round)
+                                    drawLine(handleColor, Offset(cl, my - midBar / 2f), Offset(cl, my + midBar / 2f), handleW, StrokeCap.Round)
+                                    drawLine(handleColor, Offset(cr, my - midBar / 2f), Offset(cr, my + midBar / 2f), handleW, StrokeCap.Round)
                                 }
                             }
                         }
@@ -645,21 +748,26 @@ class EditorActivity : ComponentActivity() {
                     ) {
                         when (activeTool) {
                             EditorTool.CROP -> {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Top", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(56.dp))
-                                    Slider(
-                                        value = cropTop,
-                                        onValueChange = { cropTop = it.coerceAtMost(cropBottom - 0.15f) },
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Drag corners, edges, or inside the frame to crop.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)
                                     )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Bottom", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(56.dp))
-                                    Slider(
-                                        value = cropBottom,
-                                        onValueChange = { cropBottom = it.coerceAtLeast(cropTop + 0.15f) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    if (cropLeft > 0f || cropTop > 0f || cropRight < 1f || cropBottom < 1f) {
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = {
+                                                cropLeft = 0f; cropTop = 0f; cropRight = 1f; cropBottom = 1f
+                                            },
+                                            label = { Text("Reset") }
+                                        )
+                                    }
                                 }
                             }
                             EditorTool.SMART_REDACT -> {
@@ -698,7 +806,7 @@ class EditorActivity : ComponentActivity() {
                                 Text(
                                     text = when (activeTool) {
                                         EditorTool.ARROW -> "Drag across the screenshot to draw an arrow."
-                                        EditorTool.HIGHLIGHT -> "Drag across text to highlight it."
+                                        EditorTool.HIGHLIGHT -> "Drag a box over any area to highlight it."
                                         EditorTool.BLUR_BRUSH -> "Drag over any area to permanently obscure it."
                                         else -> ""
                                     },

@@ -147,6 +147,24 @@ class ScreenshotRepository(
         outcome
     }
 
+    suspend fun moveMultipleToTrash(
+        context: Context,
+        screenshots: List<ScreenshotEntity>,
+        retentionDays: Int
+    ): DeletionOutcome = withContext(Dispatchers.IO) {
+        if (retentionDays <= 0) {
+            return@withContext deleteScreenshotsPermanently(context, screenshots)
+        }
+        val now = System.currentTimeMillis()
+        val purgeAt = now + retentionDays.toLong() * 24L * 60L * 60L * 1000L
+        val (outcome, completedPaths) = DeletionStrategy.stageMultipleToSoftTrash(context, screenshots)
+        completedPaths.forEach { (id, updatedPath) ->
+            screenshotDao.moveToTrash(id, purgeAt, now, updatedPath)
+        }
+        screenshots.filter { it.id in completedPaths }.forEach { ThumbnailCache.evict(it.uriString) }
+        outcome
+    }
+
     suspend fun markTrashedAfterConfirmation(
         screenshotIds: List<Long>,
         retentionDays: Int

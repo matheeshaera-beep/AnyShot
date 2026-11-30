@@ -5,7 +5,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import com.anyshot.app.ui.components.ZenithSlidingSegmentedControl
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,12 +86,13 @@ private val HudScalePresets = listOf(
 @Composable
 fun HudPositionPreviewScreen(
     settings: AppSettings,
-    onSave: (scale: Float, normX: Float?, normY: Float?) -> Unit,
+    onSave: (position: HudPosition, scale: Float, normX: Float?, normY: Float?) -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
 
-    val isVertical = settings.hudPosition.isVertical
+    var hudPosition by remember { mutableStateOf(settings.hudPosition) }
+    val isVertical = hudPosition.isVertical
     val initialNormX = if (settings.hasCustomHudPosition) {
         settings.hudPosX.coerceIn(0f, 1f)
     } else {
@@ -115,13 +117,7 @@ fun HudPositionPreviewScreen(
     var hasCustomPlacement by remember { mutableStateOf(settings.hasCustomHudPosition) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background
@@ -150,7 +146,7 @@ fun HudPositionPreviewScreen(
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            text = "Drag the floating bar anywhere inside the safe frame",
+                            text = "Drag to move · Pinch with two fingers to resize",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -204,7 +200,7 @@ fun HudPositionPreviewScreen(
                         text = if (hasCustomPlacement) {
                             "Custom · ${(normX * 100).roundToInt()}%, ${(normY * 100).roundToInt()}%"
                         } else {
-                            "Preset · ${settings.hudPosition.label}"
+                            "Preset · ${hudPosition.label}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -213,19 +209,26 @@ fun HudPositionPreviewScreen(
                             .padding(top = 18.dp)
                     )
 
-                    // Draggable Material 3 Expressive Floating Bar Replica
+                    // Draggable & Pinch-Resizable Material 3 Expressive Floating Bar Replica
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(offsetX, offsetY) }
                             .onSizeChanged { barSize = it }
                             .pointerInput(availW, availH) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val curX = normX * availW + dragAmount.x
-                                    val curY = normY * availH + dragAmount.y
-                                    normX = (curX / availW).coerceIn(0f, 1f)
-                                    normY = (curY / availH).coerceIn(0f, 1f)
-                                    hasCustomPlacement = true
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    if (zoom != 1f) {
+                                        scale = (scale * zoom).coerceIn(
+                                            UserPreferences.MIN_HUD_SCALE,
+                                            UserPreferences.MAX_HUD_SCALE
+                                        )
+                                    }
+                                    if (pan != Offset.Zero) {
+                                        val curX = normX * availW + pan.x
+                                        val curY = normY * availH + pan.y
+                                        normX = (curX / availW).coerceIn(0f, 1f)
+                                        normY = (curY / availH).coerceIn(0f, 1f)
+                                        hasCustomPlacement = true
+                                    }
                                 }
                             }
                             .testTag("hud_preview_draggable_pill")
@@ -251,6 +254,23 @@ fun HudPositionPreviewScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        ZenithSlidingSegmentedControl(
+                            items = HudPosition.entries,
+                            selectedItem = hudPosition,
+                            onSelect = { nextPos ->
+                                hudPosition = nextPos
+                                hasCustomPlacement = false
+                                normX = if (nextPos.isVertical) 1f else 0.5f
+                                normY = when (nextPos) {
+                                    HudPosition.TOP_ISLAND -> 0.06f
+                                    HudPosition.RIGHT_VERTICAL -> 0.55f
+                                    HudPosition.BOTTOM_DOCK -> 0.88f
+                                }
+                            },
+                            labelProvider = { it.label },
+                            testTagProvider = { "hud_preview_pos_${it.name.lowercase()}" }
+                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -296,7 +316,7 @@ fun HudPositionPreviewScreen(
                                     scale = 1.0f
                                     hasCustomPlacement = false
                                     normX = if (isVertical) 1f else 0.5f
-                                    normY = when (settings.hudPosition) {
+                                    normY = when (hudPosition) {
                                         HudPosition.TOP_ISLAND -> 0.06f
                                         HudPosition.RIGHT_VERTICAL -> 0.55f
                                         HudPosition.BOTTOM_DOCK -> 0.88f
@@ -313,6 +333,7 @@ fun HudPositionPreviewScreen(
                             Button(
                                 onClick = {
                                     onSave(
+                                        hudPosition,
                                         scale,
                                         if (hasCustomPlacement) normX else null,
                                         if (hasCustomPlacement) normY else null
@@ -339,12 +360,14 @@ private fun ExpressiveHudReplicaPill(
     scale: Float,
     isVertical: Boolean
 ) {
-    val pillCorner = (28f * scale).dp
-    val thumbCorner = (14f * scale).dp
-    val podSize = (42f * scale).dp
-    val iconSize = (19f * scale).dp
-    val padH = (10f * scale).dp
-    val padV = (9f * scale).dp
+    val pad = (9f * scale).dp
+    val podCorner = (15f * scale).dp
+    val pillCorner = podCorner + pad
+    val thumbCorner = podCorner
+    val podSize = (40f * scale).dp
+    val iconSize = (18f * scale).dp
+    val padH = pad
+    val padV = pad
 
     Surface(
         shape = RoundedCornerShape(pillCorner),
@@ -377,6 +400,7 @@ private fun ExpressiveHudReplicaPill(
                 ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
                 ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
                 ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -384,7 +408,7 @@ private fun ExpressiveHudReplicaPill(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = (42f * scale).dp, height = (46f * scale).dp)
+                            .size(podSize)
                             .clip(RoundedCornerShape(thumbCorner))
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center
@@ -396,12 +420,12 @@ private fun ExpressiveHudReplicaPill(
                             modifier = Modifier.size(iconSize)
                         )
                     }
-                    Spacer(modifier = Modifier.width((2f * scale).dp))
                     ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
                     ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
                     ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
                     ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
                     ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
                 }
             }
 

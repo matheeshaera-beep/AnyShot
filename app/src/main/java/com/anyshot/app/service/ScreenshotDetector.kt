@@ -247,6 +247,10 @@ object ScreenshotDetector {
         bucket: String,
         relativePath: String
     ): Boolean {
+        val lowerName = name.lowercase()
+        if (lowerName.startsWith("anyshot_edited_") || lowerName.startsWith("anyshot_restored_")) {
+            return false
+        }
         val combined = "$name|$path|$bucket|$relativePath".lowercase()
         return combined.contains("screenshot") ||
             combined.contains("screen_shot") ||

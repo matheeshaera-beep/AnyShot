@@ -43,11 +43,13 @@ enum class PendingMediaOperation {
 object DeletionStrategy {
 
     fun hasLegacyDirectStorageAccess(context: Context): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager()
+        }
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     fun getTrashStagingDir(context: Context): File {
@@ -113,6 +115,47 @@ object DeletionStrategy {
         }
 
         DeletionOutcome.Completed(listOf(screenshot.id)) to screenshot.filePath
+    }
+
+    suspend fun stageMultipleToSoftTrash(
+        context: Context,
+        screenshots: List<ScreenshotEntity>
+    ): Pair<DeletionOutcome, Map<Long, String>> = withContext(Dispatchers.IO) {
+        if (screenshots.isEmpty()) return@withContext DeletionOutcome.Completed(emptyList()) to emptyMap()
+
+        val completedPaths = mutableMapOf<Long, String>()
+        val externalPromptItems = mutableListOf<ScreenshotEntity>()
+
+        for (shot in screenshots) {
+            if (shot.isPrivateVault || hasLegacyDirectStorageAccess(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                val (res, updatedPath) = stageToSoftTrash(context, shot)
+                if (res is DeletionOutcome.Completed) {
+                    completedPaths[shot.id] = updatedPath ?: shot.filePath
+                }
+            } else {
+                externalPromptItems.add(shot)
+            }
+        }
+
+        if (externalPromptItems.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val uris = externalPromptItems.mapNotNull { item ->
+                runCatching { Uri.parse(item.uriString) }.getOrNull()?.takeIf { it.scheme == "content" }
+            }
+            if (uris.isNotEmpty()) {
+                val intentSender = runCatching {
+                    MediaStore.createTrashRequest(context.contentResolver, uris, true).intentSender
+                }.getOrNull()
+                if (intentSender != null) {
+                    return@withContext DeletionOutcome.RequiresUserConfirmation(
+                        intentSender = intentSender,
+                        screenshotIds = externalPromptItems.map { it.id },
+                        operation = PendingMediaOperation.TRASH
+                    ) to completedPaths
+                }
+            }
+        }
+
+        DeletionOutcome.Completed(completedPaths.keys.toList()) to completedPaths
     }
 
     suspend fun restoreFromSoftTrash(
@@ -183,7 +226,7 @@ object DeletionStrategy {
             return@withContext DeletionOutcome.Completed(screenshots.map { it.id })
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             val uris = externalItems.mapNotNull { item ->
                 runCatching { Uri.parse(item.uriString) }.getOrNull()?.takeIf { it.scheme == "content" }
             }

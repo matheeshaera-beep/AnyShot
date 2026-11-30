@@ -2,7 +2,9 @@ package com.anyshot.app.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -58,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anyshot.app.ui.components.AdaptiveNavRail
 import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
+import com.anyshot.app.ui.components.TopEdgeScrim
 import com.anyshot.app.ui.components.ZenithSprings
 import com.anyshot.app.ui.screens.ControlCenterScreen
 import com.anyshot.app.ui.screens.HudPositionPreviewScreen
@@ -228,21 +231,72 @@ fun DashboardScreen(
         }
     }
 
+    var pendingPrivateUnlockCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val credentialFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            isPrivateUnlocked = true
+            pendingPrivateUnlockCallback?.invoke()
+        }
+        pendingPrivateUnlockCallback = null
+    }
+
+    fun findFragmentActivity(ctx: Context): FragmentActivity? {
+        var current: Context? = ctx
+        while (current is ContextWrapper) {
+            if (current is FragmentActivity) return current
+            current = current.baseContext
+        }
+        return current as? FragmentActivity
+    }
+
+    fun launchDeviceCredentialFallback(activity: FragmentActivity, onUnlocked: () -> Unit) {
+        val km = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km != null && km.isDeviceSecure) {
+            @Suppress("DEPRECATION")
+            val intent = km.createConfirmDeviceCredentialIntent(
+                "Unlock Private Vault",
+                "Verify your device lock to view hidden screenshots"
+            )
+            if (intent != null) {
+                pendingPrivateUnlockCallback = onUnlocked
+                runCatching { credentialFallbackLauncher.launch(intent) }.onFailure {
+                    pendingPrivateUnlockCallback = null
+                    isPrivateUnlocked = true
+                    onUnlocked()
+                }
+                return
+            }
+        }
+        Toast.makeText(activity, "Device lock not configured — unlocked locally", Toast.LENGTH_SHORT).show()
+        isPrivateUnlocked = true
+        onUnlocked()
+    }
+
     fun authenticatePrivateVault(onUnlocked: () -> Unit) {
-        val activity = context as? FragmentActivity
+        val activity = findFragmentActivity(context)
         if (activity == null) {
             isPrivateUnlocked = true
             onUnlocked()
             return
         }
         val bm = BiometricManager.from(activity)
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+        val preferredAuth = BiometricManager.Authenticators.BIOMETRIC_WEAK or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        if (bm.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            Toast.makeText(activity, "Device lock not configured — unlocked locally", Toast.LENGTH_SHORT).show()
-            isPrivateUnlocked = true
-            onUnlocked()
-            return
+        val strongAuth = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val deviceOnlyAuth = BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+        val chosenAuth = when {
+            bm.canAuthenticate(preferredAuth) == BiometricManager.BIOMETRIC_SUCCESS -> preferredAuth
+            bm.canAuthenticate(strongAuth) == BiometricManager.BIOMETRIC_SUCCESS -> strongAuth
+            bm.canAuthenticate(deviceOnlyAuth) == BiometricManager.BIOMETRIC_SUCCESS -> deviceOnlyAuth
+            else -> {
+                launchDeviceCredentialFallback(activity, onUnlocked)
+                return
+            }
         }
 
         val executor = ContextCompat.getMainExecutor(activity)
@@ -256,16 +310,23 @@ fun DashboardScreen(
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    Toast.makeText(activity, errString, Toast.LENGTH_SHORT).show()
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        Toast.makeText(activity, errString, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock Private Vault")
             .setSubtitle("Authenticate to view hidden screenshots")
-            .setAllowedAuthenticators(authenticators)
+            .setAllowedAuthenticators(chosenAuth)
             .build()
-        prompt.authenticate(info)
+        runCatching { prompt.authenticate(info) }.onFailure {
+            launchDeviceCredentialFallback(activity, onUnlocked)
+        }
     }
 
     val activeDetailEntity = remember(activeDetailId, uiState.publicScreenshots, uiState.privateScreenshots, uiState.trashedScreenshots) {
@@ -289,10 +350,18 @@ fun DashboardScreen(
             val useNavRail = maxWidth >= 700.dp
 
             Row(modifier = Modifier.fillMaxSize()) {
+                val handleSelectTab: (AppTab) -> Unit = { tab ->
+                    if (tab == AppTab.SEARCH && selectedTab == AppTab.SEARCH) {
+                        focusSearchTrigger++
+                    } else {
+                        selectedTab = tab
+                    }
+                }
+
                 if (useNavRail) {
                     AdaptiveNavRail(
                         selectedTab = selectedTab,
-                        onSelectTab = { selectedTab = it }
+                        onSelectTab = handleSelectTab
                     )
                 }
 
@@ -386,10 +455,14 @@ fun DashboardScreen(
                         }
                     }
 
+                    TopEdgeScrim(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+
                     if (!useNavRail) {
                         FloatingNavDock(
                             selectedTab = selectedTab,
-                            onSelectTab = { selectedTab = it },
+                            onSelectTab = handleSelectTab,
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
@@ -419,7 +492,8 @@ fun DashboardScreen(
     if (showHudPositionPreview) {
         HudPositionPreviewScreen(
             settings = uiState.settings,
-            onSave = { scale, normX, normY ->
+            onSave = { position, scale, normX, normY ->
+                viewModel.setHudPosition(position)
                 viewModel.setHudScale(scale)
                 if (normX != null && normY != null) {
                     viewModel.setHudCustomPosition(normX, normY)

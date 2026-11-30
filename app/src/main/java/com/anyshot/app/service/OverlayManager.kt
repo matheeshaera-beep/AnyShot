@@ -23,6 +23,7 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -86,6 +87,10 @@ class OverlayManager(
         data object MoveToTrash : OverlayAction()
         data object UndoTrash : OverlayAction()
         data object OpenViewer : OverlayAction()
+        data object PinToScreen : OverlayAction()
+        data object OpenEditor : OverlayAction()
+        data object OpenSmartRedact : OverlayAction()
+        data object ShareAndBurn : OverlayAction()
         data object Dismiss : OverlayAction()
     }
 
@@ -170,28 +175,30 @@ class OverlayManager(
         val maxSafeBottom = metrics.safeBottom - safeMarginPx
         val maxAvailableWidth = (maxSafeRight - minSafeX).coerceAtLeast(dp(260f, density))
 
-        val pillCornerPx = 28f * scaledDensity
-        val thumbCornerPx = 14f * scaledDensity
-        val podCornerPx = 16f * scaledDensity
+        val outerPad = dp(9f, scaledDensity)
+        val podCornerPx = 15f * scaledDensity
+        val thumbCornerPx = podCornerPx
+        // True concentric outer corner radius: inner corner radius + equal outer padding
+        val pillCornerPx = podCornerPx + outerPad.toFloat()
         val rimStrokePx = dp(1f, density).coerceAtLeast(1)
 
-        val thumbW = dp(44f, scaledDensity)
-        val thumbH = dp(48f, scaledDensity)
-        val thumbGap = dp(8f, scaledDensity)
+        val thumbW = dp(42f, scaledDensity)
+        val thumbH = dp(42f, scaledDensity)
+        val thumbGap = dp(6f, scaledDensity)
         val podGap = dp(5f, scaledDensity)
-        val outerPadH = dp(10f, scaledDensity)
-        val outerPadTop = dp(9f, scaledDensity)
-        val outerPadBottom = dp(7f, scaledDensity)
+        val outerPadH = outerPad
+        val outerPadTop = outerPad
+        val outerPadBottom = outerPad
 
-        val desiredHorizontalWidth = dp(352f, scaledDensity)
+        val desiredHorizontalWidth = dp(364f, scaledDensity)
         val horizontalBarWidthPx = desiredHorizontalWidth.coerceIn(
-            dp(272f, density).coerceAtMost(maxAvailableWidth),
+            dp(290f, density).coerceAtMost(maxAvailableWidth),
             maxAvailableWidth
         )
         val horizontalInnerWidth = horizontalBarWidthPx - (outerPadH * 2)
         val horizontalPodSize = (
-            (horizontalInnerWidth - thumbW - thumbGap - (podGap * 4)) / 5
-        ).coerceIn(dp(36f, density), dp(54f, scaledDensity))
+            (horizontalInnerWidth - thumbW - thumbGap - (podGap * 5)) / 6
+        ).coerceIn(dp(34f, density), dp(50f, scaledDensity))
 
         val podSize = if (isVertical) dp(44f, scaledDensity) else horizontalPodSize
         val iconSize = (podSize * 0.46f).roundToInt().coerceIn(dp(16f, density), dp(25f, density))
@@ -339,11 +346,32 @@ class OverlayManager(
             }
         }
 
+        var pendingPinchScale = scale
+        var pinchHostRef: View? = null
+
         val root = DraggableOverlayContainer(
             context = themedContext,
             density = density,
             onTouchActiveChange = { active ->
                 if (active) pauseAutoHide() else resumeAutoHide()
+            },
+            onPinchScale = { factor ->
+                pendingPinchScale = (pendingPinchScale * factor).coerceIn(
+                    UserPreferences.MIN_HUD_SCALE,
+                    UserPreferences.MAX_HUD_SCALE
+                )
+                val ratio = (pendingPinchScale / scale).coerceIn(0.75f, 1.35f)
+                pinchHostRef?.scaleX = ratio
+                pinchHostRef?.scaleY = ratio
+            },
+            onPinchEnd = {
+                if (abs(pendingPinchScale - scale) > 0.02f) {
+                    userPreferences.setHudScale(pendingPinchScale)
+                    mainHandler.post { showOverlay(screenshot) }
+                } else {
+                    pinchHostRef?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120L)?.start()
+                    resumeAutoHide()
+                }
             },
             onDragStart = {
                 performHaptic(dialog.window?.decorView, HapticFeedbackConstants.CLOCK_TICK)
@@ -447,6 +475,7 @@ class OverlayManager(
 
         lateinit var mainActionsView: LinearLayout
         lateinit var timerActionsView: LinearLayout
+        lateinit var moreActionsView: LinearLayout
         lateinit var ocrResultActionsView: LinearLayout
         lateinit var undoActionsView: LinearLayout
         lateinit var ocrResultTextView: TextView
@@ -513,7 +542,7 @@ class OverlayManager(
             if (active) {
                 showOnlySlot(undoActionsView, pauseTimer = false)
                 onActionSelected(screenshot, OverlayAction.MoveToTrash)
-                startCountdown(3_500L)
+                startCountdown(1_000L)
             } else {
                 onActionSelected(screenshot, OverlayAction.UndoTrash)
                 showOnlySlot(mainActionsView, pauseTimer = false)
@@ -639,6 +668,15 @@ class OverlayManager(
                 tintColor = palette.onErrorContainer
             ) { _, _ ->
                 enterUndoTrashMode(true)
+            },
+            // 6. More tools (3-dot menu: Pin, Edit, Smart Redact, Share & Burn)
+            buildPod(
+                iconRes = R.drawable.ic_hud_more,
+                desc = "More tools",
+                bgColor = palette.surfaceContainerHighest,
+                tintColor = palette.onSurfaceVariant
+            ) { _, _ ->
+                showOnlySlot(moreActionsView, pauseTimer = true)
             }
         )
 
@@ -736,8 +774,25 @@ class OverlayManager(
                 addView(undoPod, LinearLayout.LayoutParams(podSize, podSize))
             }
 
+            moreActionsView = LinearLayout(themedContext).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                visibility = View.GONE
+                val extraPods = listOf(
+                    buildPod(R.drawable.ic_hud_pin, "Pin to screen", palette.primaryContainer, palette.onPrimaryContainer) { _, _ -> closeWithAnimation(OverlayAction.PinToScreen) },
+                    buildPod(R.drawable.ic_hud_edit, "Crop & markup", palette.surfaceContainerHighest, palette.onSurface) { _, _ -> closeWithAnimation(OverlayAction.OpenEditor) },
+                    buildPod(R.drawable.ic_hud_blur, "Smart redact", palette.tertiaryContainer, palette.onTertiaryContainer) { _, _ -> closeWithAnimation(OverlayAction.OpenSmartRedact) },
+                    buildPod(R.drawable.ic_hud_burn_share, "Share & delete", palette.errorContainer, palette.onErrorContainer) { _, _ -> closeWithAnimation(OverlayAction.ShareAndBurn) },
+                    buildPod(R.drawable.ic_hud_back, "Back", palette.surfaceContainerHighest, palette.onSurface) { _, _ -> showOnlySlot(mainActionsView, pauseTimer = false) }
+                )
+                extraPods.forEachIndexed { idx, pod ->
+                    addView(pod, LinearLayout.LayoutParams(podSize, podSize).apply { if (idx < extraPods.lastIndex) bottomMargin = vGap })
+                }
+            }
+
             actionSlot.addView(mainActionsView)
             actionSlot.addView(timerActionsView)
+            actionSlot.addView(moreActionsView)
             actionSlot.addView(ocrResultActionsView)
             actionSlot.addView(undoActionsView)
             root.addView(actionSlot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -840,9 +895,29 @@ class OverlayManager(
                 addView(undoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, podSize))
             }
 
+            moreActionsView = LinearLayout(themedContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                visibility = View.GONE
+                val extraPods = listOf(
+                    buildPod(R.drawable.ic_hud_back, "Back", palette.surfaceContainerHighest, palette.onSurface) { _, _ -> showOnlySlot(mainActionsView, pauseTimer = false) },
+                    buildPod(R.drawable.ic_hud_pin, "Pin to screen", palette.primaryContainer, palette.onPrimaryContainer) { _, _ -> closeWithAnimation(OverlayAction.PinToScreen) },
+                    buildPod(R.drawable.ic_hud_edit, "Crop & markup", palette.surfaceContainerHighest, palette.onSurface) { _, _ -> closeWithAnimation(OverlayAction.OpenEditor) },
+                    buildPod(R.drawable.ic_hud_blur, "Smart redact", palette.tertiaryContainer, palette.onTertiaryContainer) { _, _ -> closeWithAnimation(OverlayAction.OpenSmartRedact) },
+                    buildPod(R.drawable.ic_hud_burn_share, "Share & delete", palette.errorContainer, palette.onErrorContainer) { _, _ -> closeWithAnimation(OverlayAction.ShareAndBurn) }
+                )
+                extraPods.forEachIndexed { idx, pod ->
+                    val cell = FrameLayout(themedContext).apply {
+                        addView(pod, FrameLayout.LayoutParams(podSize, podSize).apply { gravity = Gravity.CENTER })
+                    }
+                    addView(cell, LinearLayout.LayoutParams(0, podSize, 1f).apply { if (idx < extraPods.lastIndex) marginEnd = podGap })
+                }
+            }
+
             listOf(
                 mainActionsView,
                 timerActionsView,
+                moreActionsView,
                 ocrResultActionsView,
                 undoActionsView
             ).forEach { v ->
@@ -888,6 +963,7 @@ class OverlayManager(
             )
         }
 
+        pinchHostRef = glassHost
         root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             val w = right - left
             val h = bottom - top
@@ -1201,6 +1277,8 @@ class OverlayManager(
         context: Context,
         density: Float,
         private val onTouchActiveChange: (Boolean) -> Unit,
+        private val onPinchScale: (Float) -> Unit,
+        private val onPinchEnd: () -> Unit,
         private val onDragStart: () -> Unit,
         private val onDragDelta: (dx: Float, dy: Float) -> Unit,
         private val onDragEnd: (velX: Float, velY: Float) -> Unit
@@ -1212,19 +1290,47 @@ class OverlayManager(
         private var lastRawX = 0f
         private var lastRawY = 0f
         private var isDragging = false
+        private var isPinching = false
         private var velocityTracker: VelocityTracker? = null
+        private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                isPinching = true
+                isDragging = false
+                return true
+            }
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                onPinchScale(detector.scaleFactor)
+                return true
+            }
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                isPinching = false
+                onPinchEnd()
+            }
+        })
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.pointerCount >= 2 || isPinching) {
+                scaleDetector.onTouchEvent(ev)
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    if (isPinching) {
+                        isPinching = false
+                        onPinchEnd()
+                    }
+                    onTouchActiveChange(false)
+                }
+                if (isPinching) return true
+            }
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> onTouchActiveChange(true)
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!isDragging) onTouchActiveChange(false)
+                    if (!isDragging && !isPinching) onTouchActiveChange(false)
                 }
             }
             return super.dispatchTouchEvent(ev)
         }
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (isPinching || ev.pointerCount >= 2) return true
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX

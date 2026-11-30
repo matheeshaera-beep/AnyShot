@@ -28,10 +28,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -472,10 +479,64 @@ fun VaultScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Main Scrollable Vault Canvas
+        // Main Scrollable Vault Canvas with native hold-and-slide drag multi-select
+        val vaultGridState = rememberLazyGridState()
+        val vaultHaptic = LocalHapticFeedback.current
+        val vaultDensity = LocalDensity.current
+        val vaultPadStartPx = remember(vaultDensity) { with(vaultDensity) { 16.dp.toPx() } }
+        var vaultDragStartIdx by remember { mutableStateOf<Int?>(null) }
+        var vaultDragLastIdx by remember { mutableStateOf<Int?>(null) }
+
+        fun findVaultShotIndexAt(pos: Offset): Int? {
+            val lx = pos.x - vaultPadStartPx
+            val ly = pos.y
+            val hit = vaultGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                val key = info.key
+                (key is Long || (key is String && key.startsWith("spotlight_"))) &&
+                    lx >= info.offset.x && lx <= info.offset.x + info.size.width &&
+                    ly >= info.offset.y && ly <= info.offset.y + info.size.height
+            } ?: return null
+            val shotId = when (val k = hit.key) {
+                is Long -> k
+                is String -> k.removePrefix("spotlight_").toLongOrNull()
+                else -> null
+            } ?: return null
+            return displayedItems.indexOfFirst { it.id == shotId }.takeIf { it >= 0 }
+        }
+
         LazyVerticalGrid(
+            state = vaultGridState,
             columns = GridCells.Adaptive(minSize = 158.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(displayedItems) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { startOffset ->
+                            val idx = findVaultShotIndexAt(startOffset)
+                            if (idx != null) {
+                                vaultHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedIds.add(displayedItems[idx].id)
+                                vaultDragStartIdx = idx
+                                vaultDragLastIdx = idx
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val startIdx = vaultDragStartIdx ?: return@detectDragGesturesAfterLongPress
+                            val hitIdx = findVaultShotIndexAt(change.position)
+                            if (hitIdx != null && hitIdx != vaultDragLastIdx) {
+                                val lo = minOf(startIdx, hitIdx)
+                                val hi = maxOf(startIdx, hitIdx)
+                                for (i in lo..hi) {
+                                    selectedIds.add(displayedItems[i].id)
+                                }
+                                vaultDragLastIdx = hitIdx
+                            }
+                        },
+                        onDragEnd = { vaultDragStartIdx = null; vaultDragLastIdx = null },
+                        onDragCancel = { vaultDragStartIdx = null; vaultDragLastIdx = null }
+                    )
+                },
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 132.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -849,6 +910,7 @@ private fun VaultHeroBento(
                     .fillMaxWidth()
                     .clip(BentoMiniShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), BentoMiniShape)
                     .zenithBounceClickable(pressedScale = 0.95f, onClick = onTapPending)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween
@@ -883,6 +945,7 @@ private fun VaultHeroBento(
                     .fillMaxWidth()
                     .clip(BentoMiniShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), BentoMiniShape)
                     .zenithBounceClickable(pressedScale = 0.95f, onClick = onTapKept)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween
@@ -932,6 +995,7 @@ private fun LatestCaptureSpotlightCard(
             .fillMaxWidth()
             .clip(SpotlightShape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), SpotlightShape)
             .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
             .padding(12.dp)
             .testTag("vault_shot_card_${screenshot.id}"),

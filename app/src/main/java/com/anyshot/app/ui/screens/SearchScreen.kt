@@ -81,7 +81,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -171,6 +174,7 @@ fun SearchScreen(
 ) {
     val semantic = AppTheme.semantic
     val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val selection = rememberSelectionManager()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -186,7 +190,11 @@ fun SearchScreen(
 
     LaunchedEffect(focusSearchTrigger) {
         if (focusSearchTrigger > 0) {
-            runCatching { focusRequester.requestFocus() }
+            kotlinx.coroutines.delay(50L)
+            runCatching {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
         }
     }
 
@@ -614,7 +622,7 @@ private fun CollectionCard(
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier
             .width(152.dp)
             .zenithBounceClickable(pressedScale = 0.95f, onClick = onClick)
@@ -673,19 +681,26 @@ private fun ZoomableScreenshotGrid(
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    var dragLastSelectedId by remember { mutableStateOf<Long?>(null) }
+    val density = LocalDensity.current
+    val padStartPx = remember(density) { with(density) { 16.dp.toPx() } }
+    val padTopPx = remember(density) { with(density) { 2.dp.toPx() } }
+    var dragStartIndex by remember { mutableStateOf<Int?>(null) }
+    var dragLastIndex by remember { mutableStateOf<Int?>(null) }
 
-    fun findShotIdAt(position: Offset): Long? {
+    fun findShotIndexAt(position: Offset): Int? {
+        val lx = position.x - padStartPx
+        val ly = position.y - padTopPx
         val visible = gridState.layoutInfo.visibleItemsInfo
         val hit = visible.firstOrNull { info ->
             val key = info.key
             key is Long &&
-                position.x >= info.offset.x &&
-                position.x <= info.offset.x + info.size.width &&
-                position.y >= info.offset.y &&
-                position.y <= info.offset.y + info.size.height
-        }
-        return hit?.key as? Long
+                lx >= info.offset.x &&
+                lx <= info.offset.x + info.size.width &&
+                ly >= info.offset.y &&
+                ly <= info.offset.y + info.size.height
+        } ?: return null
+        val shotId = hit.key as? Long ?: return null
+        return items.indexOfFirst { it.id == shotId }.takeIf { it >= 0 }
     }
 
     Box(
@@ -715,27 +730,33 @@ private fun ZoomableScreenshotGrid(
                     }
                 }
             }
-            // Long-press + drag multi-selection across grid items
+            // Native Photos/Files-style hold + slide multi-selection across grid items
             .pointerInput(items) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { startOffset ->
-                        val hitId = findShotIdAt(startOffset)
-                        if (hitId != null) {
+                        val hitIdx = findShotIndexAt(startOffset)
+                        if (hitIdx != null) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            selection.select(hitId)
-                            dragLastSelectedId = hitId
+                            selection.select(items[hitIdx].id)
+                            dragStartIndex = hitIdx
+                            dragLastIndex = hitIdx
                         }
                     },
                     onDrag = { change, _ ->
                         change.consume()
-                        val hitId = findShotIdAt(change.position)
-                        if (hitId != null && hitId != dragLastSelectedId) {
-                            selection.select(hitId)
-                            dragLastSelectedId = hitId
+                        val startIdx = dragStartIndex ?: return@detectDragGesturesAfterLongPress
+                        val hitIdx = findShotIndexAt(change.position)
+                        if (hitIdx != null && hitIdx != dragLastIndex) {
+                            val lo = minOf(startIdx, hitIdx)
+                            val hi = maxOf(startIdx, hitIdx)
+                            for (i in lo..hi) {
+                                selection.select(items[i].id)
+                            }
+                            dragLastIndex = hitIdx
                         }
                     },
-                    onDragEnd = { dragLastSelectedId = null },
-                    onDragCancel = { dragLastSelectedId = null }
+                    onDragEnd = { dragStartIndex = null; dragLastIndex = null },
+                    onDragCancel = { dragStartIndex = null; dragLastIndex = null }
                 )
             }
             .graphicsLayer {
@@ -920,10 +941,7 @@ private fun ScreenshotGridItem(
                     Modifier.border(borderWidth, MaterialTheme.colorScheme.primary, cardCorner)
                 } else Modifier
             )
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
+            .clickable(onClick = onClick)
             .testTag("search_grid_item_${screenshot.id}")
     ) {
         AsyncImage(

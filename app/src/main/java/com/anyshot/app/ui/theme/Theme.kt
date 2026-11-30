@@ -145,12 +145,39 @@ fun AnyShotTheme(
     }
 
     val colorScheme = remember(useDark, context) {
-        when {
+        val base = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
             useDark -> FallbackDarkScheme
             else -> FallbackLightScheme
+        }
+        if (useDark) {
+            // Deepen canvas and elevate container steps so every card, chip, and widget pops clearly in dark mode
+            base.copy(
+                background = androidx.compose.ui.graphics.lerp(base.background, Color(0xFF07080B), 0.55f),
+                surface = androidx.compose.ui.graphics.lerp(base.surface, Color(0xFF0B0D12), 0.45f),
+                surfaceContainerLowest = androidx.compose.ui.graphics.lerp(base.surfaceContainerLowest, Color(0xFF050608), 0.50f),
+                surfaceContainerLow = androidx.compose.ui.graphics.lerp(base.surfaceContainer, Color.White, 0.04f),
+                surfaceContainer = androidx.compose.ui.graphics.lerp(base.surfaceContainerHigh, Color.White, 0.05f),
+                surfaceContainerHigh = androidx.compose.ui.graphics.lerp(base.surfaceContainerHighest, Color.White, 0.06f),
+                surfaceContainerHighest = androidx.compose.ui.graphics.lerp(base.surfaceContainerHighest, Color.White, 0.12f),
+                outlineVariant = androidx.compose.ui.graphics.lerp(base.outlineVariant, Color.White, 0.14f),
+                onSurfaceVariant = androidx.compose.ui.graphics.lerp(base.onSurfaceVariant, Color.White, 0.14f)
+            )
+        } else {
+            // Give light mode a subtle Material You tonal canvas so crisp elevated cards & widgets stand out unmistakably
+            base.copy(
+                background = androidx.compose.ui.graphics.lerp(base.surfaceContainer, base.background, 0.35f),
+                surface = androidx.compose.ui.graphics.lerp(base.surfaceContainer, base.surface, 0.35f),
+                surfaceContainerLowest = Color.White,
+                surfaceContainerLow = Color.White,
+                surfaceContainer = androidx.compose.ui.graphics.lerp(base.surfaceContainer, base.primary, 0.03f),
+                surfaceContainerHigh = androidx.compose.ui.graphics.lerp(base.surfaceContainerHigh, base.primary, 0.05f),
+                surfaceContainerHighest = androidx.compose.ui.graphics.lerp(base.surfaceContainerHighest, base.primary, 0.07f),
+                outlineVariant = androidx.compose.ui.graphics.lerp(base.outlineVariant, Color.Black, 0.10f),
+                onSurfaceVariant = androidx.compose.ui.graphics.lerp(base.onSurfaceVariant, Color.Black, 0.12f)
+            )
         }
     }
 

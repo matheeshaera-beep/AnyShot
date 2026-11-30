@@ -344,36 +344,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun trashMultiple(items: List<ScreenshotEntity>) {
+        if (items.isEmpty()) return
         viewModelScope.launch {
             val retention = userPreferences.settings.value.trashRetentionDays
+            items.forEach { ZeroBatteryEngine.cancelDeletionAlarm(getApplication(), it.id) }
             if (retention <= 0) {
-                items.forEach { ZeroBatteryEngine.cancelDeletionAlarm(getApplication(), it.id) }
                 val outcome = repository.deleteScreenshotsPermanently(getApplication(), items)
                 handleDeletionOutcome(outcome, 0)
             } else {
-                var needsConfirm: DeletionOutcome.RequiresUserConfirmation? = null
-                val trashedItems = mutableListOf<ScreenshotEntity>()
-                for (shot in items) {
-                    ZeroBatteryEngine.cancelDeletionAlarm(getApplication(), shot.id)
-                    val res = repository.moveToTrash(getApplication(), shot, retention)
-                    if (res is DeletionOutcome.RequiresUserConfirmation) {
-                        needsConfirm = res
-                        break
-                    } else if (res is DeletionOutcome.Completed) {
-                        trashedItems.add(shot)
-                        val purgeAt = System.currentTimeMillis() + retention.toLong() * 86_400_000L
-                        ZeroBatteryEngine.scheduleDeletionAlarm(getApplication(), shot.id, purgeAt)
-                    }
-                }
-                if (needsConfirm != null) {
-                    _pendingMediaConfirmation.value = needsConfirm
-                } else if (trashedItems.isNotEmpty()) {
-                    postStatus(
-                        message = "Moved ${trashedItems.size} screenshot(s) to Trash",
-                        actionLabel = "Undo",
-                        onAction = { restoreMultipleFromTrash(trashedItems) }
-                    )
-                }
+                val outcome = repository.moveMultipleToTrash(getApplication(), items, retention)
+                handleDeletionOutcome(outcome, retention, undoItems = items)
             }
         }
     }
@@ -459,6 +439,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             when (req.operation) {
                 PendingMediaOperation.TRASH -> {
                     repository.markTrashedAfterConfirmation(req.screenshotIds, retention)
+                    val purgeAt = System.currentTimeMillis() + retention.coerceAtLeast(1).toLong() * 86_400_000L
+                    req.screenshotIds.forEach { id ->
+                        ZeroBatteryEngine.scheduleDeletionAlarm(getApplication(), id, purgeAt)
+                    }
                     postStatus("Moved to Trash")
                 }
                 PendingMediaOperation.RESTORE -> {

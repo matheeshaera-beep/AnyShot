@@ -55,6 +55,44 @@ class ScreenshotMonitorService : Service() {
         const val EXTRA_SCREENSHOT_ID = "extra_screenshot_id"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val BURN_AFTER_SHARE_DELAY_MS = 25_000L
+
+        fun postHeadsUpNotification(context: Context, screenshot: ScreenshotEntity) {
+            val notificationId = NOTIFICATION_ID_ALERT_PREFIX + screenshot.id.toInt()
+
+            fun actionPendingIntent(action: String, reqOffset: Int) = PendingIntent.getBroadcast(
+                context,
+                screenshot.id.toInt() * 10 + reqOffset,
+                Intent(action).apply {
+                    setPackage(context.packageName)
+                    putExtra(EXTRA_SCREENSHOT_ID, screenshot.id)
+                    putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                screenshot.id.toInt(),
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(MainActivity.EXTRA_OPEN_SCREENSHOT_ID, screenshot.id)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
+            val notification = NotificationCompat.Builder(context, ScreenshotApplication.CHANNEL_ALERT)
+                .setContentTitle("Screenshot captured")
+                .setContentText(screenshot.fileName)
+                .setSmallIcon(R.drawable.ic_hud_ocr)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(contentIntent)
+                .addAction(R.drawable.ic_hud_keep, "Keep", actionPendingIntent(ACTION_NOTIFICATION_KEEP, 1))
+                .addAction(R.drawable.ic_hud_delete, "Delete", actionPendingIntent(ACTION_NOTIFICATION_DELETE_NOW, 2))
+                .addAction(R.drawable.ic_hud_timer, "1m", actionPendingIntent(ACTION_NOTIFICATION_DELETE_1M, 3))
+                .build()
+
+            runCatching { NotificationManagerCompat.from(context).notify(notificationId, notification) }
+        }
     }
 
     override fun onCreate() {
@@ -190,48 +228,13 @@ class ScreenshotMonitorService : Service() {
             if (settings.overlayEnabled && canOverlay) {
                 overlayManager?.showOverlay(screenshot)
             } else {
-                postHeadsUpNotification(screenshot)
+                postHeadsUpNotification(this@ScreenshotMonitorService, screenshot)
                 maybeStopTransientService()
             }
         }
     }
 
-    private fun postHeadsUpNotification(screenshot: ScreenshotEntity) {
-        val notificationId = NOTIFICATION_ID_ALERT_PREFIX + screenshot.id.toInt()
 
-        fun actionPendingIntent(action: String, reqOffset: Int) = PendingIntent.getBroadcast(
-            this,
-            screenshot.id.toInt() * 10 + reqOffset,
-            Intent(action).apply {
-                putExtra(EXTRA_SCREENSHOT_ID, screenshot.id)
-                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            screenshot.id.toInt(),
-            Intent(this, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_OPEN_SCREENSHOT_ID, screenshot.id)
-            },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notification = NotificationCompat.Builder(this, ScreenshotApplication.CHANNEL_ALERT)
-            .setContentTitle("Screenshot captured")
-            .setContentText(screenshot.fileName)
-            .setSmallIcon(R.drawable.ic_hud_ocr)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(contentIntent)
-            .addAction(R.drawable.ic_hud_keep, "Keep", actionPendingIntent(ACTION_NOTIFICATION_KEEP, 1))
-            .addAction(R.drawable.ic_hud_delete, "Delete", actionPendingIntent(ACTION_NOTIFICATION_DELETE_NOW, 2))
-            .addAction(R.drawable.ic_hud_timer, "1m", actionPendingIntent(ACTION_NOTIFICATION_DELETE_1M, 3))
-            .build()
-
-        runCatching { NotificationManagerCompat.from(this).notify(notificationId, notification) }
-    }
 
     private fun handleOverlayAction(screenshot: ScreenshotEntity, action: OverlayManager.OverlayAction) {
         val settings = userPreferences.settings.value
@@ -252,12 +255,14 @@ class ScreenshotMonitorService : Service() {
                     if (toCopy.isNotBlank()) {
                         ScreenshotActions.copyTextToClipboard(this@ScreenshotMonitorService, "AnyShot", toCopy)
                         if (settings.burnAfterUseEnabled) {
-                            repository.moveToTrash(this@ScreenshotMonitorService, screenshot, settings.trashRetentionDays)
-                            Toast.makeText(
-                                this@ScreenshotMonitorService,
-                                "${scan.bestClipboardLabel} copied & trashed",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            val outcome = repository.moveToTrash(this@ScreenshotMonitorService, screenshot, settings.trashRetentionDays)
+                            val toastMsg = if (outcome is com.anyshot.app.data.DeletionOutcome.Completed) {
+                                "${scan.bestClipboardLabel} copied & trashed"
+                            } else {
+                                repository.updateStatus(screenshot.id, "PENDING", System.currentTimeMillis())
+                                "${scan.bestClipboardLabel} copied · queued for cleanup in Vault"
+                            }
+                            Toast.makeText(this@ScreenshotMonitorService, toastMsg, Toast.LENGTH_SHORT).show()
                             action.onResult(
                                 OverlayManager.OcrOverlayFeedback(true, scan.bestClipboardLabel, autoBurned = true)
                             )
@@ -314,6 +319,28 @@ class ScreenshotMonitorService : Service() {
                 }
                 return
             }
+            is OverlayManager.OverlayAction.PinToScreen -> {
+                if (screenshot.id > 0L && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))) {
+                    pinnedOverlay?.show(screenshot)
+                }
+                return
+            }
+            is OverlayManager.OverlayAction.OpenEditor -> {
+                if (screenshot.id > 0L) {
+                    ScreenshotActions.openEditor(this, screenshot.id, EditorActivity.MODE_CROP_MARKUP)
+                }
+                return
+            }
+            is OverlayManager.OverlayAction.OpenSmartRedact -> {
+                if (screenshot.id > 0L) {
+                    ScreenshotActions.openEditor(this, screenshot.id, EditorActivity.MODE_SMART_REDACT)
+                }
+                return
+            }
+            is OverlayManager.OverlayAction.ShareAndBurn -> {
+                shareAndMaybeBurn(screenshot, settings.stripExifOnShare, burnAfter = true)
+                return
+            }
 
             else -> Unit
         }
@@ -332,21 +359,32 @@ class ScreenshotMonitorService : Service() {
                 }
                 is OverlayManager.OverlayAction.MoveToTrash -> {
                     val retentionDays = settings.trashRetentionDays
-                    repository.moveToTrash(this@ScreenshotMonitorService, screenshot, retentionDays)
-                    if (retentionDays > 0) {
-                        val purgeAt = System.currentTimeMillis() + retentionDays.toLong() * 86_400_000L
-                        ZeroBatteryEngine.scheduleDeletionAlarm(this@ScreenshotMonitorService, screenshot.id, purgeAt)
+                    val outcome = repository.moveToTrash(this@ScreenshotMonitorService, screenshot, retentionDays)
+                    if (outcome is com.anyshot.app.data.DeletionOutcome.Completed) {
+                        if (retentionDays > 0) {
+                            val purgeAt = System.currentTimeMillis() + retentionDays.toLong() * 86_400_000L
+                            ZeroBatteryEngine.scheduleDeletionAlarm(this@ScreenshotMonitorService, screenshot.id, purgeAt)
+                        }
+                    } else if (outcome is com.anyshot.app.data.DeletionOutcome.RequiresUserConfirmation) {
+                        // Android 11+ scoped storage cannot show MediaStore confirmation from a background service;
+                        // mark as expired PENDING so Vault's one-tap cleanup banner handles it.
+                        repository.updateStatus(screenshot.id, "PENDING", System.currentTimeMillis())
+                        Toast.makeText(this@ScreenshotMonitorService, "Queued for cleanup in Vault", Toast.LENGTH_SHORT).show()
                     }
                 }
                 is OverlayManager.OverlayAction.UndoTrash -> {
                     ZeroBatteryEngine.cancelDeletionAlarm(this@ScreenshotMonitorService, screenshot.id)
                     val refreshed = repository.getScreenshotById(screenshot.id) ?: screenshot
-                    repository.restoreFromTrash(
-                        context = this@ScreenshotMonitorService,
-                        screenshot = refreshed,
-                        targetStatus = "PENDING",
-                        deletionTime = -1L
-                    )
+                    if (refreshed.status == "TRASHED") {
+                        repository.restoreFromTrash(
+                            context = this@ScreenshotMonitorService,
+                            screenshot = refreshed,
+                            targetStatus = "PENDING",
+                            deletionTime = -1L
+                        )
+                    } else {
+                        repository.updateStatus(screenshot.id, "PENDING", -1L)
+                    }
                 }
                 is OverlayManager.OverlayAction.DeleteAfter -> {
                     val deletionTime = System.currentTimeMillis() + (action.minutes * 60_000L)

@@ -181,7 +181,7 @@ fun FloatingNavDock(
                             .testTag(tab.testTag)
                             .zenithBounceClickable(
                                 pressedScale = 0.93f,
-                                onClick = { if (!selected) onSelectTab(tab) }
+                                onClick = { onSelectTab(tab) }
                             )
                             .padding(horizontal = if (selected) 16.dp else 13.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -220,6 +220,30 @@ fun FloatingNavDock(
             }
         }
     }
+}
+
+/**
+ * Compact top edge gradient scrim matching the FloatingNavDock bottom shade.
+ * Gently softens scrolled content right up to the top header title area.
+ */
+@Composable
+fun TopEdgeScrim(
+    modifier: Modifier = Modifier
+) {
+    val bgColor = MaterialTheme.colorScheme.background
+    val scrimBrush = remember(bgColor) {
+        Brush.verticalGradient(
+            0.0f to bgColor,
+            0.48f to bgColor.copy(alpha = 0.86f),
+            1.0f to Color.Transparent
+        )
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(22.dp)
+            .background(scrimBrush)
+    )
 }
 
 @Composable

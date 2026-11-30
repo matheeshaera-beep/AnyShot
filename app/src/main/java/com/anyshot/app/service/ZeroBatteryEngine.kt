@@ -221,7 +221,12 @@ class ScreenshotTriggerJobService : JobService() {
                             action = ScreenshotMonitorService.ACTION_SHOW_HUD
                             putExtra(ScreenshotMonitorService.EXTRA_SCREENSHOT_ID, detected.entity.id)
                         }
-                        runCatching { startService(hudIntent) }
+                        val started = runCatching { startService(hudIntent) }.isSuccess
+                        if (!started) {
+                            ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
+                        }
+                    } else {
+                        ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
                     }
                 }
             } finally {

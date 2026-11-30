@@ -130,6 +130,7 @@ fun ExpressiveGroupedCard(
             .fillMaxWidth()
             .clip(shape)
             .background(containerColor)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         content = content
     )

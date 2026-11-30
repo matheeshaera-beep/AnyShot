@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.Outline
+import android.view.GestureDetector
+import android.view.ScaleGestureDetector
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -135,10 +138,35 @@ class PinnedScreenshotOverlay(
             clipToOutline = true
         }
 
+        val imgMatrix = Matrix()
+        var imgZoom = 1f
+        var imgPanX = 0f
+        var imgPanY = 0f
         val imageView = ImageView(context).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            scaleType = ImageView.ScaleType.MATRIX
             setBackgroundColor(surfaceColor)
         }
+        fun applyImageMatrix() {
+            val bmp = loadedBitmap ?: return
+            val vw = imageView.width.toFloat()
+            val vh = imageView.height.toFloat()
+            if (vw <= 1f || vh <= 1f || bmp.width <= 0 || bmp.height <= 0) return
+            val baseScale = minOf(vw / bmp.width, vh / bmp.height)
+            val totalScale = baseScale * imgZoom
+            val drawW = bmp.width * totalScale
+            val drawH = bmp.height * totalScale
+            val maxPanX = ((drawW - vw) / 2f).coerceAtLeast(0f)
+            val maxPanY = ((drawH - vh) / 2f).coerceAtLeast(0f)
+            imgPanX = imgPanX.coerceIn(-maxPanX, maxPanX)
+            imgPanY = imgPanY.coerceIn(-maxPanY, maxPanY)
+            val tx = (vw - drawW) / 2f + imgPanX
+            val ty = (vh - drawH) / 2f + imgPanY
+            imgMatrix.reset()
+            imgMatrix.postScale(totalScale, totalScale)
+            imgMatrix.postTranslate(tx, ty)
+            imageView.imageMatrix = imgMatrix
+        }
+        imageView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyImageMatrix() }
         container.addView(
             imageView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
@@ -208,7 +236,76 @@ class PinnedScreenshotOverlay(
             }
         }
         topBar.setOnTouchListener(dragListener)
-        imageView.setOnTouchListener(dragListener)
+
+        val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                imgZoom = (imgZoom * detector.scaleFactor).coerceIn(1f, 5f)
+                if (imgZoom <= 1.02f) {
+                    imgZoom = 1f
+                    imgPanX = 0f
+                    imgPanY = 0f
+                }
+                applyImageMatrix()
+                return true
+            }
+        })
+        val doubleTapDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                imgZoom = if (imgZoom > 1.2f) 1f else 2.4f
+                imgPanX = 0f
+                imgPanY = 0f
+                applyImageMatrix()
+                return true
+            }
+        })
+        var imgLastX = 0f
+        var imgLastY = 0f
+        var imgDraggingWindow = false
+        imageView.setOnTouchListener { _, event ->
+            scaleDetector.onTouchEvent(event)
+            doubleTapDetector.onTouchEvent(event)
+            if (scaleDetector.isInProgress) {
+                imgDraggingWindow = false
+                return@setOnTouchListener true
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    imgLastX = event.rawX
+                    imgLastY = event.rawY
+                    if (imgZoom <= 1.02f) {
+                        imgDraggingWindow = true
+                        dragStartX = event.rawX
+                        dragStartY = event.rawY
+                        winStartX = lp.x
+                        winStartY = lp.y
+                    } else {
+                        imgDraggingWindow = false
+                    }
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount == 1) {
+                        if (imgZoom > 1.02f && !imgDraggingWindow) {
+                            imgPanX += event.rawX - imgLastX
+                            imgPanY += event.rawY - imgLastY
+                            imgLastX = event.rawX
+                            imgLastY = event.rawY
+                            applyImageMatrix()
+                        } else if (imgDraggingWindow) {
+                            lp.x = winStartX + (event.rawX - dragStartX).roundToInt()
+                            lp.y = winStartY + (event.rawY - dragStartY).roundToInt()
+                            runCatching { windowManager.updateViewLayout(container, lp) }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    imgDraggingWindow = false
+                    true
+                }
+                else -> true
+            }
+        }
 
         container.addView(
             topBar,
@@ -243,10 +340,16 @@ class PinnedScreenshotOverlay(
 
         val resizeGrip = TextView(context).apply {
             text = "⤢"
-            setTextColor(onSurfaceMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(if (isDark) 0xFF0A1628.toInt() else 0xFFFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             contentDescription = "Resize Pinned Window"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f * density
+                setColor(accent)
+            }
         }
         var resizeStartX = 0f
         var resizeStartY = 0f
@@ -274,11 +377,17 @@ class PinnedScreenshotOverlay(
                 else -> false
             }
         }
-        bottomBar.addView(resizeGrip, LinearLayout.LayoutParams((38 * density).roundToInt(), (38 * density).roundToInt()))
+        bottomBar.addView(
+            resizeGrip,
+            LinearLayout.LayoutParams((44 * density).roundToInt(), (34 * density).roundToInt()).apply {
+                marginStart = (6 * density).roundToInt()
+                marginEnd = (4 * density).roundToInt()
+            }
+        )
 
         container.addView(
             bottomBar,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (40 * density).roundToInt()).apply {
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * density).roundToInt()).apply {
                 gravity = Gravity.BOTTOM
             }
         )
@@ -303,6 +412,7 @@ class PinnedScreenshotOverlay(
                 if (rootView === container && bmp != null) {
                     loadedBitmap = bmp
                     imageView.setImageBitmap(bmp)
+                    imageView.post { applyImageMatrix() }
                 } else if (bmp != null && !bmp.isRecycled) {
                     bmp.recycle()
                 }

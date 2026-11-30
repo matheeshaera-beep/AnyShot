@@ -211,7 +211,7 @@ interface ScreenshotDao {
         SELECT screenshots.* FROM screenshots
         JOIN screenshots_fts ON screenshots.id = screenshots_fts.docid
         WHERE screenshots_fts MATCH :ftsQuery
-          AND screenshots.status != 'DELETED'
+          AND screenshots.status NOT IN ('DELETED', 'TRASHED')
           AND screenshots.isPrivateVault = :includePrivate
         ORDER BY screenshots.capturedTime DESC
         """
@@ -222,7 +222,7 @@ interface ScreenshotDao {
         """
         SELECT DISTINCT screenshots.* FROM screenshots
         LEFT JOIN collections ON screenshots.collectionId = collections.id
-        WHERE screenshots.status != 'DELETED'
+        WHERE screenshots.status NOT IN ('DELETED', 'TRASHED')
           AND screenshots.isPrivateVault = :includePrivate
           AND (
             screenshots.fileName LIKE :likeQuery

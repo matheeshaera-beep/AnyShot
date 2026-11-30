@@ -5,7 +5,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -160,13 +164,7 @@ fun ScreenshotDetailModal(
 
     BackHandler(onBack = onDismiss)
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background
@@ -454,14 +452,15 @@ fun ScreenshotDetailModal(
                     )
                 }
 
-                // 4 Crisp Bottom Actions: Keep, Edit, Share, Delete
+                // 5 Crisp Bottom Actions: Keep, Edit, Pin, Share (hold = Share & Delete), Delete
                 val isKept = screenshot.status == "KEPT"
+                val haptic = LocalHapticFeedback.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(24.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
                         .testTag("detail_bottom_bar"),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
@@ -482,13 +481,25 @@ fun ScreenshotDetailModal(
                         testTag = "detail_edit_btn",
                         onClick = { ScreenshotActions.openEditor(context, screenshot.id, EditorActivity.MODE_CROP_MARKUP) }
                     )
+                    DetailBottomDrawableAction(
+                        iconRes = R.drawable.ic_hud_pin,
+                        label = "Pin",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        bgColor = Color.Transparent,
+                        testTag = "detail_pin_btn",
+                        onClick = onPinToScreen
+                    )
                     DetailBottomAction(
                         icon = Icons.Rounded.Share,
                         label = stringResource(R.string.action_share),
                         tint = MaterialTheme.colorScheme.onSurface,
                         bgColor = Color.Transparent,
                         testTag = "detail_share_btn",
-                        onClick = { onShare(false) }
+                        onClick = { onShare(false) },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onShare(true)
+                        }
                     )
                     DetailBottomAction(
                         icon = Icons.Rounded.Delete,
@@ -740,9 +751,41 @@ fun ScreenshotDetailModal(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DetailBottomAction(
     icon: ImageVector,
+    label: String,
+    tint: Color,
+    bgColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    val clickMod = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.zenithBounceClickable(pressedScale = 0.92f, onClick = onClick)
+    }
+    Column(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 58.dp, minHeight = 50.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(bgColor)
+            .then(clickMod)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+private fun DetailBottomDrawableAction(
+    iconRes: Int,
     label: String,
     tint: Color,
     bgColor: Color,
@@ -751,16 +794,16 @@ private fun DetailBottomAction(
 ) {
     Column(
         modifier = Modifier
-            .defaultMinSize(minWidth = 68.dp, minHeight = 52.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .defaultMinSize(minWidth = 58.dp, minHeight = 50.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
             .zenithBounceClickable(pressedScale = 0.92f, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(21.dp))
-        Text(text = label, style = MaterialTheme.typography.labelMedium, color = tint)
+        Icon(painter = painterResource(iconRes), contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
     }
 }

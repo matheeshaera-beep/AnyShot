@@ -213,8 +213,11 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         val eventPkg = rawPkg.lowercase()
 
         // Track foreground user app on window state changes for per-app rules & source tagging
+        val eventWinType = runCatching { event.source?.window?.type }.getOrNull()
+        val isNonAppWindow = eventWinType != null && eventWinType != AccessibilityWindowInfo.TYPE_APPLICATION
         val defaultLauncher = resolveDefaultLauncherPackage(applicationContext)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !isNonAppWindow &&
             !isIgnoredForegroundPackage(rawPkg, packageName, defaultLauncher)
         ) {
             if (lastForegroundPackage != rawPkg) {
@@ -553,7 +556,12 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
                         action = ScreenshotMonitorService.ACTION_SHOW_HUD
                         putExtra(ScreenshotMonitorService.EXTRA_SCREENSHOT_ID, detected.entity.id)
                     }
-                    runCatching { startService(hudIntent) }
+                    val started = runCatching { startService(hudIntent) }.isSuccess
+                    if (!started) {
+                        ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
+                    }
+                } else {
+                    ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
                 }
             }
         }

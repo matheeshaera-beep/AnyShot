@@ -60,7 +60,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anyshot.app.ui.components.AdaptiveNavRail
 import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
-import com.anyshot.app.ui.components.TopEdgeScrim
 import com.anyshot.app.ui.components.ZenithSprings
 import com.anyshot.app.ui.screens.ControlCenterScreen
 import com.anyshot.app.ui.screens.HudPositionPreviewScreen
@@ -68,6 +67,7 @@ import com.anyshot.app.ui.screens.OnboardingSheet
 import com.anyshot.app.ui.screens.PermissionHealthStatus
 import com.anyshot.app.ui.screens.RulesScreen
 import com.anyshot.app.ui.screens.ScreenshotDetailModal
+import com.anyshot.app.ui.screens.SearchFocusRequest
 import com.anyshot.app.ui.screens.SearchScreen
 import com.anyshot.app.ui.screens.VaultScreen
 
@@ -76,6 +76,7 @@ fun DashboardScreen(
     viewModel: DashboardViewModel,
     initialFocusSearch: Boolean = false,
     initialOpenScreenshotId: Long = -1L,
+    initialOpenReminder: Boolean = false,
     initialOpenNewCollection: Boolean = false,
     onConsumeLaunchExtras: () -> Unit = {}
 ) {
@@ -90,8 +91,9 @@ fun DashboardScreen(
 
     var selectedTab by remember { mutableStateOf(AppTab.VAULT) }
     var activeDetailId by remember { mutableStateOf<Long?>(null) }
+    var openDetailReminder by remember { mutableStateOf(false) }
     var isPrivateUnlocked by remember { mutableStateOf(false) }
-    var focusSearchTrigger by remember { mutableIntStateOf(0) }
+    var pendingSearchFocusRequest by remember { mutableStateOf(SearchFocusRequest.NONE) }
     var openNewCollectionTrigger by remember { mutableIntStateOf(0) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
     var showSetupSheet by remember { mutableStateOf(false) }
@@ -103,15 +105,16 @@ fun DashboardScreen(
         selectedTab = AppTab.VAULT
     }
 
-    LaunchedEffect(initialFocusSearch, initialOpenScreenshotId, initialOpenNewCollection) {
+    LaunchedEffect(initialFocusSearch, initialOpenScreenshotId, initialOpenReminder, initialOpenNewCollection) {
         if (initialFocusSearch) {
             selectedTab = AppTab.SEARCH
-            focusSearchTrigger++
+            pendingSearchFocusRequest = SearchFocusRequest.FOCUS
             onConsumeLaunchExtras()
         }
         if (initialOpenScreenshotId > 0L) {
             selectedTab = AppTab.VAULT
             activeDetailId = initialOpenScreenshotId
+            openDetailReminder = initialOpenReminder
             onConsumeLaunchExtras()
         }
         if (initialOpenNewCollection) {
@@ -352,8 +355,9 @@ fun DashboardScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 val handleSelectTab: (AppTab) -> Unit = { tab ->
                     if (tab == AppTab.SEARCH && selectedTab == AppTab.SEARCH) {
-                        focusSearchTrigger++
+                        pendingSearchFocusRequest = SearchFocusRequest.TOGGLE
                     } else {
+                        pendingSearchFocusRequest = SearchFocusRequest.NONE
                         selectedTab = tab
                     }
                 }
@@ -407,9 +411,15 @@ fun DashboardScreen(
                                 uiState = uiState,
                                 searchQuery = searchQuery,
                                 searchResults = searchResults,
-                                focusSearchTrigger = focusSearchTrigger,
+                                searchFocusRequest = pendingSearchFocusRequest,
+                                onConsumeSearchFocusRequest = {
+                                    pendingSearchFocusRequest = SearchFocusRequest.NONE
+                                },
                                 onSearchQueryChange = viewModel::updateSearchQuery,
-                                onOpenDetail = { activeDetailId = it.id },
+                                onOpenDetail = {
+                                    openDetailReminder = false
+                                    activeDetailId = it.id
+                                },
                                 onAssignCollectionMultiple = viewModel::assignCollection,
                                 onSetTimerMultiple = viewModel::scheduleDeleteMultiple,
                                 onShareMultiple = { viewModel.shareScreenshots(it, burnAfterShare = false) },
@@ -440,6 +450,7 @@ fun DashboardScreen(
                                 onSetOverlayEnabled = viewModel::setOverlayEnabled,
                                 onSetHudPosition = viewModel::setHudPosition,
                                 onSetHudTimeout = viewModel::setHudTimeoutSeconds,
+                                onSetHudPositionLocked = viewModel::setHudPositionLocked,
                                 onOpenPositionAndSize = { showHudPositionPreview = true },
                                 onPreviewHud = viewModel::previewFloatingHud,
                                 onSetBiometricVault = { enabled ->
@@ -454,10 +465,6 @@ fun DashboardScreen(
                             )
                         }
                     }
-
-                    TopEdgeScrim(
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    )
 
                     if (!useNavRail) {
                         FloatingNavDock(
@@ -475,7 +482,11 @@ fun DashboardScreen(
         ScreenshotDetailModal(
             screenshot = activeDetailEntity,
             collections = uiState.collections,
-            onDismiss = { activeDetailId = null },
+            initialOpenReminder = openDetailReminder,
+            onDismiss = {
+                activeDetailId = null
+                openDetailReminder = false
+            },
             onKeep = { viewModel.keepScreenshot(activeDetailEntity) },
             onSetTimer = { mins -> viewModel.scheduleDelete(activeDetailEntity, mins) },
             onTrash = { viewModel.trashScreenshot(activeDetailEntity) },

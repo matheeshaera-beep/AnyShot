@@ -316,29 +316,54 @@ class ScreenshotMonitorService : Service() {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     }
                     runCatching { startActivity(intent) }
+                } else {
+                    Toast.makeText(this, "Preview: Opens screenshot details", Toast.LENGTH_SHORT).show()
                 }
                 return
             }
             is OverlayManager.OverlayAction.PinToScreen -> {
-                if (screenshot.id > 0L && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))) {
+                if (screenshot.id < 0L) {
+                    Toast.makeText(this, "Preview: Pins screenshot floating on screen", Toast.LENGTH_SHORT).show()
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
                     pinnedOverlay?.show(screenshot)
                 }
                 return
             }
             is OverlayManager.OverlayAction.OpenEditor -> {
-                if (screenshot.id > 0L) {
+                if (screenshot.id < 0L) {
+                    Toast.makeText(this, "Preview: Opens Crop & Markup editor", Toast.LENGTH_SHORT).show()
+                } else {
                     ScreenshotActions.openEditor(this, screenshot.id, EditorActivity.MODE_CROP_MARKUP)
                 }
                 return
             }
             is OverlayManager.OverlayAction.OpenSmartRedact -> {
-                if (screenshot.id > 0L) {
+                if (screenshot.id < 0L) {
+                    Toast.makeText(this, "Preview: Opens Smart Privacy Redact", Toast.LENGTH_SHORT).show()
+                } else {
                     ScreenshotActions.openEditor(this, screenshot.id, EditorActivity.MODE_SMART_REDACT)
                 }
                 return
             }
             is OverlayManager.OverlayAction.ShareAndBurn -> {
-                shareAndMaybeBurn(screenshot, settings.stripExifOnShare, burnAfter = true)
+                if (screenshot.id < 0L) {
+                    Toast.makeText(this, "Preview: Shares & auto-deletes screenshot", Toast.LENGTH_SHORT).show()
+                } else {
+                    shareAndMaybeBurn(screenshot, settings.stripExifOnShare, burnAfter = true)
+                }
+                return
+            }
+            is OverlayManager.OverlayAction.OpenReminder -> {
+                if (screenshot.id < 0L) {
+                    Toast.makeText(this, "Preview: Opens Reminder scheduler", Toast.LENGTH_SHORT).show()
+                } else {
+                    val intent = Intent(this, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_OPEN_SCREENSHOT_ID, screenshot.id)
+                        putExtra(MainActivity.EXTRA_OPEN_REMINDER, true)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    runCatching { startActivity(intent) }
+                }
                 return
             }
 

@@ -23,9 +23,10 @@ enum class AppThemeMode(val label: String) {
 data class AppSettings(
     val monitorArmed: Boolean = true,
     val hudPosition: HudPosition = HudPosition.BOTTOM_DOCK,
-    val hudScale: Float = 1.0f, // 0.80f..1.20f
+    val hudScale: Float = 1.0f, // 0.80f..1.25f
     val hudPosX: Float = -1f,   // Normalized 0f..1f inside safe bounds; <0f uses preset
     val hudPosY: Float = -1f,   // Normalized 0f..1f inside safe bounds; <0f uses preset
+    val hudPositionLocked: Boolean = false,
     val suppressSystemPopup: Boolean = true,
     val defaultAutoDeleteMinutes: Long = 0L, // 0 = Ask each time
     val overlayEnabled: Boolean = true,
@@ -79,6 +80,7 @@ class UserPreferences(context: Context) {
             hudScale = scale,
             hudPosX = posX,
             hudPosY = posY,
+            hudPositionLocked = prefs.getBoolean(KEY_HUD_POSITION_LOCKED, false),
             suppressSystemPopup = prefs.getBoolean(KEY_SUPPRESS_POPUP, true),
             defaultAutoDeleteMinutes = prefs.getLong(KEY_DEFAULT_TIMER_MINUTES, 0L),
             overlayEnabled = prefs.getBoolean(KEY_OVERLAY_ENABLED, true),
@@ -127,6 +129,8 @@ class UserPreferences(context: Context) {
         _settings.value = readSettings()
     }
 
+    fun setHudPositionLocked(locked: Boolean) = update(KEY_HUD_POSITION_LOCKED, locked)
+
     fun setSuppressSystemPopup(enabled: Boolean) = update(KEY_SUPPRESS_POPUP, enabled)
     fun setDefaultAutoDeleteMinutes(minutes: Long) {
         prefs.edit().putLong(KEY_DEFAULT_TIMER_MINUTES, minutes).apply()
@@ -160,7 +164,7 @@ class UserPreferences(context: Context) {
 
     companion object {
         const val MIN_HUD_SCALE = 0.80f
-        const val MAX_HUD_SCALE = 1.20f
+        const val MAX_HUD_SCALE = 1.25f
 
         private const val PREFS_NAME = "anyshot_user_prefs"
         private const val KEY_MONITOR_ARMED = "monitor_armed"
@@ -168,6 +172,7 @@ class UserPreferences(context: Context) {
         private const val KEY_HUD_SCALE = "hud_scale"
         private const val KEY_HUD_POS_X = "hud_pos_x"
         private const val KEY_HUD_POS_Y = "hud_pos_y"
+        private const val KEY_HUD_POSITION_LOCKED = "hud_position_locked"
         private const val KEY_SUPPRESS_POPUP = "suppress_system_popup"
         private const val KEY_DEFAULT_TIMER_MINUTES = "default_timer_minutes"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"

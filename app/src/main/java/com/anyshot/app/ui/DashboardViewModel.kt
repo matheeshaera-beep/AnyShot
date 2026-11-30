@@ -221,6 +221,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     fun setHudScale(scale: Float) = userPreferences.setHudScale(scale)
     fun setHudCustomPosition(normX: Float, normY: Float) = userPreferences.setHudCustomPosition(normX, normY)
     fun resetHudCustomPosition() = userPreferences.resetHudCustomPosition()
+    fun setHudPositionLocked(locked: Boolean) = userPreferences.setHudPositionLocked(locked)
     fun setSuppressSystemPopup(enabled: Boolean) = userPreferences.setSuppressSystemPopup(enabled)
     fun setDefaultTimerMinutes(minutes: Long) = userPreferences.setDefaultAutoDeleteMinutes(minutes)
     fun setOverlayEnabled(enabled: Boolean) = userPreferences.setOverlayEnabled(enabled)

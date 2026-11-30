@@ -89,6 +89,7 @@ fun ControlCenterScreen(
     onSetOverlayEnabled: (Boolean) -> Unit,
     onSetHudPosition: (HudPosition) -> Unit,
     onSetHudTimeout: (Int) -> Unit,
+    onSetHudPositionLocked: (Boolean) -> Unit,
     onOpenPositionAndSize: () -> Unit,
     onPreviewHud: () -> Unit,
     onSetBiometricVault: (Boolean) -> Unit,
@@ -186,7 +187,34 @@ fun ControlCenterScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ExpressiveIconBadge(
+                        icon = Icons.Rounded.Lock,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        size = 36.dp,
+                        iconSize = 18.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Lock bar position", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Prevent accidentally moving the floating bar while tapping",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    ZenithExpressiveSwitch(
+                        checked = settings.hudPositionLocked,
+                        onCheckedChange = onSetHudPositionLocked,
+                        modifier = Modifier.testTag("settings_hud_lock_position_switch")
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

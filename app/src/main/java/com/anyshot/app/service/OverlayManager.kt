@@ -23,7 +23,6 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -91,6 +90,7 @@ class OverlayManager(
         data object OpenEditor : OverlayAction()
         data object OpenSmartRedact : OverlayAction()
         data object ShareAndBurn : OverlayAction()
+        data object OpenReminder : OverlayAction()
         data object Dismiss : OverlayAction()
     }
 
@@ -150,7 +150,6 @@ class OverlayManager(
 
         val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val density = context.resources.displayMetrics.density
-        val scaledDensity = density * scale
         val metrics = resolveSafeScreenMetrics(windowManager, density)
         val isDark = resolveDarkMode(settings.themeMode)
         val hasRealImage = screenshot.uriString.isNotBlank() || screenshot.filePath.isNotBlank()
@@ -174,35 +173,81 @@ class OverlayManager(
         val maxSafeRight = metrics.safeRight - safeMarginPx
         val maxSafeBottom = metrics.safeBottom - safeMarginPx
         val maxAvailableWidth = (maxSafeRight - minSafeX).coerceAtLeast(dp(260f, density))
-
-        val outerPad = dp(9f, scaledDensity)
-        val podCornerPx = 15f * scaledDensity
-        val thumbCornerPx = podCornerPx
-        // True concentric outer corner radius: inner corner radius + equal outer padding
-        val pillCornerPx = podCornerPx + outerPad.toFloat()
         val rimStrokePx = dp(1f, density).coerceAtLeast(1)
 
-        val thumbW = dp(42f, scaledDensity)
-        val thumbH = dp(42f, scaledDensity)
-        val thumbGap = dp(6f, scaledDensity)
-        val podGap = dp(5f, scaledDensity)
+        data class HudDims(
+            val scale: Float,
+            val outerPad: Int,
+            val podCornerPx: Float,
+            val thumbCornerPx: Float,
+            val pillCornerPx: Float,
+            val thumbW: Int,
+            val thumbH: Int,
+            val thumbGap: Int,
+            val podGap: Int,
+            val horizontalBarWidthPx: Int,
+            val podSize: Int,
+            val iconSize: Int,
+            val vGap: Int
+        )
+
+        fun computeDims(forScale: Float): HudDims {
+            val s = forScale.coerceIn(UserPreferences.MIN_HUD_SCALE, UserPreferences.MAX_HUD_SCALE)
+            val sd = density * s
+            val pad = dp(9f, sd)
+            val podCorner = 15f * sd
+            val thumbCorner = podCorner
+            val pillCorner = podCorner + pad.toFloat()
+            val tW = dp(42f, sd)
+            val tH = dp(42f, sd)
+            val tGap = dp(6f, sd)
+            val pGap = dp(5f, sd)
+            val desiredW = dp(364f, sd)
+            val hBarW = desiredW.coerceIn(
+                dp(290f, density).coerceAtMost(maxAvailableWidth),
+                maxAvailableWidth
+            )
+            val innerW = hBarW - (pad * 2)
+            val hPodSize = (
+                (innerW - tW - tGap - (pGap * 5)) / 6
+            ).coerceIn(dp(34f, density), dp(52f, sd))
+            val pSize = if (isVertical) dp(44f, sd) else hPodSize
+            val iSize = (pSize * 0.46f).roundToInt().coerceIn(dp(16f, density), dp(26f, density))
+            val vertGap = dp(6f, sd)
+            return HudDims(
+                scale = s,
+                outerPad = pad,
+                podCornerPx = podCorner,
+                thumbCornerPx = thumbCorner,
+                pillCornerPx = pillCorner,
+                thumbW = tW,
+                thumbH = tH,
+                thumbGap = tGap,
+                podGap = pGap,
+                horizontalBarWidthPx = hBarW,
+                podSize = pSize,
+                iconSize = iSize,
+                vGap = vertGap
+            )
+        }
+
+        var dims = computeDims(scale)
+        val scaledDensity = density * scale
+        val outerPad = dims.outerPad
+        val podCornerPx = dims.podCornerPx
+        val thumbCornerPx = dims.thumbCornerPx
+        val pillCornerPx = dims.pillCornerPx
+        val thumbW = dims.thumbW
+        val thumbH = dims.thumbH
+        val thumbGap = dims.thumbGap
+        val podGap = dims.podGap
         val outerPadH = outerPad
         val outerPadTop = outerPad
         val outerPadBottom = outerPad
-
-        val desiredHorizontalWidth = dp(364f, scaledDensity)
-        val horizontalBarWidthPx = desiredHorizontalWidth.coerceIn(
-            dp(290f, density).coerceAtMost(maxAvailableWidth),
-            maxAvailableWidth
-        )
-        val horizontalInnerWidth = horizontalBarWidthPx - (outerPadH * 2)
-        val horizontalPodSize = (
-            (horizontalInnerWidth - thumbW - thumbGap - (podGap * 5)) / 6
-        ).coerceIn(dp(34f, density), dp(50f, scaledDensity))
-
-        val podSize = if (isVertical) dp(44f, scaledDensity) else horizontalPodSize
-        val iconSize = (podSize * 0.46f).roundToInt().coerceIn(dp(16f, density), dp(25f, density))
-        val vGap = dp(6f, scaledDensity)
+        val horizontalBarWidthPx = dims.horizontalBarWidthPx
+        val podSize = dims.podSize
+        val iconSize = dims.iconSize
+        val vGap = dims.vGap
 
         val estimatedBarWidth = if (isVertical) {
             maxOf(thumbW, podSize) + (outerPadH * 2)
@@ -210,7 +255,7 @@ class OverlayManager(
             horizontalBarWidthPx
         }
         val estimatedBarHeight = if (isVertical) {
-            outerPadTop + thumbH + vGap + (podSize * 5) + (vGap * 4) + dp(12f, scaledDensity) + outerPadBottom
+            outerPadTop + thumbH + vGap + (podSize * 6) + (vGap * 5) + dp(12f, scaledDensity) + outerPadBottom
         } else {
             outerPadTop + maxOf(thumbH, podSize) + dp(11f, scaledDensity) + outerPadBottom
         }
@@ -225,6 +270,8 @@ class OverlayManager(
         var currentWinY = 0
         var measuredWinW = estimatedBarWidth
         var measuredWinH = estimatedBarHeight
+        var hasAppliedInitialLayoutPos = false
+        var hasUserDragged = false
 
         fun computeClampedXY(desiredX: Int, desiredY: Int): Pair<Int, Int> {
             val maxX = (maxSafeRight - measuredWinW).coerceAtLeast(minSafeX)
@@ -301,10 +348,10 @@ class OverlayManager(
         fun persistNormalizedPosition(xPx: Int, yPx: Int) {
             val maxX = (maxSafeRight - measuredWinW).coerceAtLeast(minSafeX)
             val maxY = (maxSafeBottom - measuredWinH).coerceAtLeast(minSafeY)
-            val rangeX = (maxX - minSafeX).coerceAtLeast(1)
-            val rangeY = (maxY - minSafeY).coerceAtLeast(1)
-            val normX = ((xPx - minSafeX).toFloat() / rangeX).coerceIn(0f, 1f)
-            val normY = ((yPx - minSafeY).toFloat() / rangeY).coerceIn(0f, 1f)
+            val rangeX = (maxX - minSafeX).coerceAtLeast(0)
+            val rangeY = (maxY - minSafeY).coerceAtLeast(0)
+            val normX = if (rangeX > 0) ((xPx - minSafeX).toFloat() / rangeX).coerceIn(0f, 1f) else 0.5f
+            val normY = if (rangeY > 0) ((yPx - minSafeY).toFloat() / rangeY).coerceIn(0f, 1f) else 0.5f
             userPreferences.setHudCustomPosition(normX, normY)
         }
 
@@ -346,34 +393,60 @@ class OverlayManager(
             }
         }
 
-        var pendingPinchScale = scale
-        var pinchHostRef: View? = null
+        data class PodRecord(
+            val pod: FrameLayout,
+            val icon: ImageView,
+            val drawable: GradientDrawable,
+            val cornerProvider: () -> Float
+        )
+
+        val podRecords = mutableListOf<PodRecord>()
+        val podCells = mutableListOf<Pair<View, Boolean>>() // view, hasTrailingGap
+        val verticalRowViews = mutableListOf<Pair<View, Boolean>>() // view, hasBottomGap
+        val timerChips = mutableListOf<Pair<TextView, GradientDrawable>>()
+
+        var activeScale = scale
+        var pinchWasAtBound = false
+        var liveResizeCallback: ((Float) -> Unit)? = null
 
         val root = DraggableOverlayContainer(
             context = themedContext,
             density = density,
+            isDragLocked = { userPreferences.settings.value.hudPositionLocked },
             onTouchActiveChange = { active ->
                 if (active) pauseAutoHide() else resumeAutoHide()
             },
+            onPinchStart = {
+                pinchWasAtBound = false
+                pauseAutoHide()
+            },
             onPinchScale = { factor ->
-                pendingPinchScale = (pendingPinchScale * factor).coerceIn(
+                val rawNext = activeScale * factor
+                val clamped = rawNext.coerceIn(
                     UserPreferences.MIN_HUD_SCALE,
                     UserPreferences.MAX_HUD_SCALE
                 )
-                val ratio = (pendingPinchScale / scale).coerceIn(0.75f, 1.35f)
-                pinchHostRef?.scaleX = ratio
-                pinchHostRef?.scaleY = ratio
-            },
-            onPinchEnd = {
-                if (abs(pendingPinchScale - scale) > 0.02f) {
-                    userPreferences.setHudScale(pendingPinchScale)
-                    mainHandler.post { showOverlay(screenshot) }
-                } else {
-                    pinchHostRef?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120L)?.start()
-                    resumeAutoHide()
+                val atBound = rawNext <= UserPreferences.MIN_HUD_SCALE ||
+                    rawNext >= UserPreferences.MAX_HUD_SCALE
+                if (atBound && !pinchWasAtBound) {
+                    performHaptic(dialog.window?.decorView, HapticFeedbackConstants.CLOCK_TICK)
+                }
+                pinchWasAtBound = atBound
+                if (abs(clamped - activeScale) > 0.002f) {
+                    activeScale = clamped
+                    liveResizeCallback?.invoke(clamped)
                 }
             },
+            onPinchEnd = {
+                pinchWasAtBound = false
+                userPreferences.setHudScale(activeScale)
+                if (settings.hasCustomHudPosition || hasUserDragged) {
+                    persistNormalizedPosition(currentWinX, currentWinY)
+                }
+                resumeAutoHide()
+            },
             onDragStart = {
+                hasUserDragged = true
                 performHaptic(dialog.window?.decorView, HapticFeedbackConstants.CLOCK_TICK)
             },
             onDragDelta = { dx, dy ->
@@ -423,16 +496,17 @@ class OverlayManager(
             setColor(palette.surfaceContainerHighest)
             setStroke(rimStrokePx, palette.outlineVariant)
         }
+        val thumbOutlineProvider = RoundedRectOutlineProvider(thumbCornerPx)
         val thumbCard = FrameLayout(themedContext).apply {
             background = thumbBg
-            outlineProvider = RoundedRectOutlineProvider(thumbCornerPx)
+            outlineProvider = thumbOutlineProvider
             clipToOutline = true
             contentDescription = "Open screenshot"
             addView(
                 thumbImage,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
-            attachExpressiveTap(thumbBg, thumbCornerPx, thumbCornerPx * 0.72f) {
+            attachExpressiveTap(thumbBg, { dims.thumbCornerPx }, { dims.thumbCornerPx * 0.72f }) {
                 closeWithAnimation(OverlayAction.OpenViewer)
             }
         }
@@ -530,11 +604,23 @@ class OverlayManager(
             listOf(
                 mainActionsView,
                 timerActionsView,
+                moreActionsView,
                 ocrResultActionsView,
                 undoActionsView
             ).forEach { v ->
-                v.visibility = if (v === target) View.VISIBLE else View.GONE
+                if (v === target) {
+                    v.visibility = View.VISIBLE
+                    v.alpha = 0f
+                    v.animate().cancel()
+                    v.animate().alpha(1f).setDuration(140L).start()
+                } else {
+                    v.animate().cancel()
+                    v.alpha = 1f
+                    v.visibility = View.GONE
+                }
             }
+            actionSlot.requestLayout()
+            root.requestLayout()
             if (pauseTimer) pauseAutoHide() else resumeAutoHide()
         }
 
@@ -557,7 +643,7 @@ class OverlayManager(
             tintColor: Int,
             onClick: (FrameLayout, ImageView) -> Unit
         ): FrameLayout {
-            val drawable = pillDrawable(bgColor, podCornerPx)
+            val drawable = pillDrawable(bgColor, dims.podCornerPx)
             val iv = ImageView(themedContext).apply {
                 setImageResource(iconRes)
                 imageTintList = ColorStateList.valueOf(tintColor)
@@ -568,10 +654,11 @@ class OverlayManager(
                 contentDescription = desc
                 addView(
                     iv,
-                    FrameLayout.LayoutParams(iconSize, iconSize).apply { gravity = Gravity.CENTER }
+                    FrameLayout.LayoutParams(dims.iconSize, dims.iconSize).apply { gravity = Gravity.CENTER }
                 )
             }
-            pod.attachExpressiveTap(drawable, podCornerPx, podCornerPx * 0.62f) { onClick(pod, iv) }
+            pod.attachExpressiveTap(drawable, { dims.podCornerPx }, { dims.podCornerPx * 0.62f }) { onClick(pod, iv) }
+            podRecords.add(PodRecord(pod, iv, drawable) { dims.podCornerPx })
             return pod
         }
 
@@ -593,7 +680,7 @@ class OverlayManager(
                 gravity = Gravity.CENTER
                 setPadding(dp(12f, scaledDensity), dp(6f, scaledDensity), dp(12f, scaledDensity), dp(6f, scaledDensity))
                 background = drawable
-                attachExpressiveTap(drawable, radius, radius * 0.68f, onClick)
+                attachExpressiveTap(drawable, { radius }, { radius * 0.68f }, onClick)
             }
         }
 
@@ -724,12 +811,14 @@ class OverlayManager(
                 gravity = Gravity.CENTER_HORIZONTAL
                 val pods = createActionPods()
                 pods.forEachIndexed { idx, pod ->
+                    val hasGap = idx < pods.lastIndex
                     addView(
                         pod,
                         LinearLayout.LayoutParams(podSize, podSize).apply {
-                            if (idx < pods.lastIndex) bottomMargin = vGap
+                            if (hasGap) bottomMargin = vGap
                         }
                     )
+                    verticalRowViews.add(pod to hasGap)
                 }
             }
 
@@ -739,15 +828,18 @@ class OverlayManager(
                 visibility = View.GONE
                 val presets = listOf(1440L to "24h", 60L to "1h", 15L to "15m", 5L to "5m", 1L to "1m")
                 presets.forEach { (mins, label) ->
-                    val chip = buildTimerChip(themedContext, label, palette, podCornerPx, scale, highlighted = mins == defaultTimerMins) {
+                    val (chip, chipBg) = buildTimerChip(themedContext, label, palette, { dims.podCornerPx }, scale, highlighted = mins == defaultTimerMins) {
                         closeWithAnimation(OverlayAction.DeleteAfter(mins))
                     }
+                    timerChips.add(chip to chipBg)
                     addView(chip, LinearLayout.LayoutParams(podSize, podSize).apply { bottomMargin = vGap })
+                    verticalRowViews.add(chip to true)
                 }
                 val backPod = buildPod(R.drawable.ic_hud_back, "Back", palette.surfaceContainerHighest, palette.onSurface) { _, _ ->
                     showOnlySlot(mainActionsView, pauseTimer = false)
                 }
                 addView(backPod, LinearLayout.LayoutParams(podSize, podSize))
+                verticalRowViews.add(backPod to false)
             }
 
             undoActionsView = LinearLayout(themedContext).apply {
@@ -772,6 +864,7 @@ class OverlayManager(
                     enterUndoTrashMode(false)
                 }
                 addView(undoPod, LinearLayout.LayoutParams(podSize, podSize))
+                verticalRowViews.add(undoPod to false)
             }
 
             moreActionsView = LinearLayout(themedContext).apply {
@@ -783,10 +876,13 @@ class OverlayManager(
                     buildPod(R.drawable.ic_hud_edit, "Crop & markup", palette.surfaceContainerHighest, palette.onSurface) { _, _ -> closeWithAnimation(OverlayAction.OpenEditor) },
                     buildPod(R.drawable.ic_hud_blur, "Smart redact", palette.tertiaryContainer, palette.onTertiaryContainer) { _, _ -> closeWithAnimation(OverlayAction.OpenSmartRedact) },
                     buildPod(R.drawable.ic_hud_burn_share, "Share & delete", palette.errorContainer, palette.onErrorContainer) { _, _ -> closeWithAnimation(OverlayAction.ShareAndBurn) },
+                    buildPod(R.drawable.ic_hud_reminder, "Set reminder", palette.tertiaryContainer, palette.onTertiaryContainer) { _, _ -> closeWithAnimation(OverlayAction.OpenReminder) },
                     buildPod(R.drawable.ic_hud_back, "Back", palette.surfaceContainerHighest, palette.onSurface) { _, _ -> showOnlySlot(mainActionsView, pauseTimer = false) }
                 )
                 extraPods.forEachIndexed { idx, pod ->
-                    addView(pod, LinearLayout.LayoutParams(podSize, podSize).apply { if (idx < extraPods.lastIndex) bottomMargin = vGap })
+                    val hasGap = idx < extraPods.lastIndex
+                    addView(pod, LinearLayout.LayoutParams(podSize, podSize).apply { if (hasGap) bottomMargin = vGap })
+                    verticalRowViews.add(pod to hasGap)
                 }
             }
 
@@ -811,15 +907,17 @@ class OverlayManager(
                 gravity = Gravity.CENTER_VERTICAL
                 val pods = createActionPods()
                 pods.forEachIndexed { idx, pod ->
+                    val hasGap = idx < pods.lastIndex
                     val cell = FrameLayout(themedContext).apply {
                         addView(pod, FrameLayout.LayoutParams(podSize, podSize).apply { gravity = Gravity.CENTER })
                     }
                     addView(
                         cell,
                         LinearLayout.LayoutParams(0, podSize, 1f).apply {
-                            if (idx < pods.lastIndex) marginEnd = podGap
+                            if (hasGap) marginEnd = podGap
                         }
                     )
+                    podCells.add(cell to hasGap)
                 }
             }
 
@@ -831,17 +929,21 @@ class OverlayManager(
                     showOnlySlot(mainActionsView, pauseTimer = false)
                 }
                 addView(backPod, LinearLayout.LayoutParams(podSize, podSize).apply { marginEnd = dp(5f, scaledDensity) })
+                podCells.add(backPod to true)
                 val presets = listOf(1L to "1m", 5L to "5m", 15L to "15m", 60L to "1h", 1440L to "24h")
                 presets.forEachIndexed { idx, (mins, label) ->
-                    val chip = buildTimerChip(themedContext, label, palette, 13f * scaledDensity, scale, highlighted = mins == defaultTimerMins) {
+                    val (chip, chipBg) = buildTimerChip(themedContext, label, palette, { 13f * density * dims.scale }, scale, highlighted = mins == defaultTimerMins) {
                         closeWithAnimation(OverlayAction.DeleteAfter(mins))
                     }
+                    timerChips.add(chip to chipBg)
+                    val hasGap = idx < presets.lastIndex
                     addView(
                         chip,
                         LinearLayout.LayoutParams(0, podSize, 1f).apply {
-                            if (idx < presets.lastIndex) marginEnd = dp(4f, scaledDensity)
+                            if (hasGap) marginEnd = dp(4f, scaledDensity)
                         }
                     )
+                    podCells.add(chip to hasGap)
                 }
             }
 
@@ -890,7 +992,7 @@ class OverlayManager(
                         maxLines = 1
                     }
                     addView(undoText)
-                    attachExpressiveTap(undoBg, undoRadius, undoRadius * 0.65f) { enterUndoTrashMode(false) }
+                    attachExpressiveTap(undoBg, { undoRadius }, { undoRadius * 0.65f }) { enterUndoTrashMode(false) }
                 }
                 addView(undoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, podSize))
             }
@@ -904,13 +1006,21 @@ class OverlayManager(
                     buildPod(R.drawable.ic_hud_pin, "Pin to screen", palette.primaryContainer, palette.onPrimaryContainer) { _, _ -> closeWithAnimation(OverlayAction.PinToScreen) },
                     buildPod(R.drawable.ic_hud_edit, "Crop & markup", palette.surfaceContainerHighest, palette.onSurface) { _, _ -> closeWithAnimation(OverlayAction.OpenEditor) },
                     buildPod(R.drawable.ic_hud_blur, "Smart redact", palette.tertiaryContainer, palette.onTertiaryContainer) { _, _ -> closeWithAnimation(OverlayAction.OpenSmartRedact) },
-                    buildPod(R.drawable.ic_hud_burn_share, "Share & delete", palette.errorContainer, palette.onErrorContainer) { _, _ -> closeWithAnimation(OverlayAction.ShareAndBurn) }
+                    buildPod(R.drawable.ic_hud_burn_share, "Share & delete", palette.errorContainer, palette.onErrorContainer) { _, _ -> closeWithAnimation(OverlayAction.ShareAndBurn) },
+                    buildPod(R.drawable.ic_hud_reminder, "Set reminder", palette.tertiaryContainer, palette.onTertiaryContainer) { _, _ -> closeWithAnimation(OverlayAction.OpenReminder) }
                 )
                 extraPods.forEachIndexed { idx, pod ->
+                    val hasGap = idx < extraPods.lastIndex
                     val cell = FrameLayout(themedContext).apply {
                         addView(pod, FrameLayout.LayoutParams(podSize, podSize).apply { gravity = Gravity.CENTER })
                     }
-                    addView(cell, LinearLayout.LayoutParams(0, podSize, 1f).apply { if (idx < extraPods.lastIndex) marginEnd = podGap })
+                    addView(
+                        cell,
+                        LinearLayout.LayoutParams(0, podSize, 1f).apply {
+                            if (hasGap) marginEnd = podGap
+                        }
+                    )
+                    podCells.add(cell to hasGap)
                 }
             }
 
@@ -946,8 +1056,9 @@ class OverlayManager(
             }
         )
 
+        val glassOutlineProvider = RoundedRectOutlineProvider(pillCornerPx)
         val glassHost = FrameLayout(themedContext).apply {
-            outlineProvider = RoundedRectOutlineProvider(pillCornerPx)
+            outlineProvider = glassOutlineProvider
             clipToOutline = true
             elevation = dp(10f, density).toFloat()
             if (!isVertical) {
@@ -963,19 +1074,122 @@ class OverlayManager(
             )
         }
 
-        pinchHostRef = glassHost
+        // Smooth live in-place pinch resizing without tearing down or recreating the Dialog
+        liveResizeCallback = { newScale ->
+            val oldCenterX = currentWinX + (measuredWinW / 2)
+            val oldCenterY = currentWinY + (measuredWinH / 2)
+            val d = computeDims(newScale)
+            dims = d
+
+            pillBackground.cornerRadius = d.pillCornerPx
+            glassOutlineProvider.radiusPx = d.pillCornerPx
+            glassHost.invalidateOutline()
+
+            thumbBg.cornerRadius = d.thumbCornerPx
+            thumbOutlineProvider.radiusPx = d.thumbCornerPx
+            thumbCard.invalidateOutline()
+
+            root.setPadding(d.outerPad, d.outerPad, d.outerPad, d.outerPad)
+            if (!isVertical) {
+                root.minimumWidth = d.horizontalBarWidthPx
+                glassHost.minimumWidth = d.horizontalBarWidthPx
+            }
+
+            (thumbCard.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.width = d.thumbW
+                lp.height = d.thumbH
+                if (isVertical) lp.bottomMargin = d.vGap else lp.marginEnd = d.thumbGap
+                thumbCard.layoutParams = lp
+            }
+
+            podRecords.forEach { rec ->
+                rec.drawable.cornerRadius = rec.cornerProvider()
+                rec.pod.layoutParams?.let { lp ->
+                    lp.width = d.podSize
+                    lp.height = d.podSize
+                    rec.pod.layoutParams = lp
+                }
+                rec.icon.layoutParams?.let { lp ->
+                    lp.width = d.iconSize
+                    lp.height = d.iconSize
+                    rec.icon.layoutParams = lp
+                }
+            }
+
+            podCells.forEach { (view, hasGap) ->
+                (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    lp.height = d.podSize
+                    if (lp.weight == 0f) lp.width = d.podSize
+                    lp.marginEnd = if (hasGap) d.podGap else 0
+                    view.layoutParams = lp
+                }
+            }
+
+            verticalRowViews.forEach { (view, hasGap) ->
+                (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    lp.width = d.podSize
+                    lp.height = d.podSize
+                    lp.bottomMargin = if (hasGap) d.vGap else 0
+                    view.layoutParams = lp
+                }
+            }
+
+            timerChips.forEach { (chip, bg) ->
+                bg.cornerRadius = if (isVertical) d.podCornerPx else 13f * density * d.scale
+                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, (11.5f * d.scale).coerceIn(10f, 14f))
+            }
+
+            (hairlineTrack.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (isVertical) lp.width = dp(28f, density * d.scale)
+                lp.topMargin = dp(6f, density * d.scale)
+                hairlineTrack.layoutParams = lp
+            }
+
+            if (dialog.isShowing) {
+                val newWinW = if (isVertical) {
+                    maxOf(d.thumbW, d.podSize) + (d.outerPad * 2)
+                } else {
+                    d.horizontalBarWidthPx
+                }
+                val newWinH = if (isVertical) {
+                    d.outerPad * 2 + d.thumbH + d.vGap + (d.podSize * 6) + (d.vGap * 5) + dp(12f, density * d.scale)
+                } else {
+                    d.outerPad * 2 + maxOf(d.thumbH, d.podSize) + dp(11f, density * d.scale)
+                }
+                measuredWinW = newWinW
+                measuredWinH = newWinH
+                val (cx, cy) = computeClampedXY(oldCenterX - newWinW / 2, oldCenterY - newWinH / 2)
+                currentWinX = cx
+                currentWinY = cy
+                val p = win.attributes
+                p.width = if (isVertical) WindowManager.LayoutParams.WRAP_CONTENT else d.horizontalBarWidthPx
+                p.x = cx
+                p.y = cy
+                runCatching { win.attributes = p }
+            }
+            root.requestLayout()
+        }
+
         root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             val w = right - left
             val h = bottom - top
-            if (w > 0 && h > 0 && (w != measuredWinW || h != measuredWinH)) {
+            if (w > 0 && h > 0 && (w != measuredWinW || h != measuredWinH || !hasAppliedInitialLayoutPos)) {
                 measuredWinW = w
                 measuredWinH = h
                 backdropView.updateTargetSize(w, h)
-                val (cx, cy) = computeClampedXY(currentWinX, currentWinY)
-                if (cx != currentWinX || cy != currentWinY) {
-                    currentWinX = cx
-                    currentWinY = cy
-                    applyWindowFrame(cx, cy, win.attributes.alpha)
+                if (!hasAppliedInitialLayoutPos) {
+                    hasAppliedInitialLayoutPos = true
+                    val (exactX, exactY) = resolveInitialXY()
+                    currentWinX = exactX
+                    currentWinY = exactY
+                    applyWindowFrame(exactX, exactY, win.attributes.alpha)
+                } else {
+                    val (cx, cy) = computeClampedXY(currentWinX, currentWinY)
+                    if (cx != currentWinX || cy != currentWinY) {
+                        currentWinX = cx
+                        currentWinY = cy
+                        applyWindowFrame(cx, cy, win.attributes.alpha)
+                    }
                 }
             }
         }
@@ -1048,16 +1262,16 @@ class OverlayManager(
         ctx: Context,
         label: String,
         palette: HudPalette,
-        cornerPx: Float,
+        cornerPxProvider: () -> Float,
         scale: Float,
         highlighted: Boolean,
         onClick: () -> Unit
-    ): TextView {
+    ): Pair<TextView, GradientDrawable> {
         val drawable = pillDrawable(
             if (highlighted) palette.primaryContainer else palette.tertiaryContainer,
-            cornerPx
+            cornerPxProvider()
         )
-        return TextView(ctx).apply {
+        val tv = TextView(ctx).apply {
             text = label
             setTextColor(if (highlighted) palette.onPrimaryContainer else palette.onTertiaryContainer)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, (11.5f * scale).coerceIn(10f, 13.5f))
@@ -1067,8 +1281,9 @@ class OverlayManager(
             setPadding(0, 0, 0, 0)
             gravity = Gravity.CENTER
             background = drawable
-            attachExpressiveTap(drawable, cornerPx, cornerPx * 0.65f, onClick)
+            attachExpressiveTap(drawable, cornerPxProvider, { cornerPxProvider() * 0.65f }, onClick)
         }
+        return tv to drawable
     }
 
     /**
@@ -1077,8 +1292,8 @@ class OverlayManager(
     @SuppressLint("ClickableViewAccessibility")
     private fun View.attachExpressiveTap(
         drawable: GradientDrawable,
-        restingCornerPx: Float,
-        pressedCornerPx: Float,
+        restingCornerProvider: () -> Float,
+        pressedCornerProvider: () -> Float,
         onClick: () -> Unit
     ) {
         isClickable = true
@@ -1100,7 +1315,7 @@ class OverlayManager(
                         .setDuration(75L)
                         .setInterpolator(DecelerateInterpolator())
                         .start()
-                    animateCorner(pressedCornerPx, 75L)
+                    animateCorner(pressedCornerProvider(), 75L)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.animate()
@@ -1109,7 +1324,7 @@ class OverlayManager(
                         .setDuration(190L)
                         .setInterpolator(OvershootInterpolator(1.8f))
                         .start()
-                    animateCorner(restingCornerPx, 190L)
+                    animateCorner(restingCornerProvider(), 190L)
                 }
             }
             false
@@ -1263,20 +1478,22 @@ class OverlayManager(
         }
     }
 
-    private class RoundedRectOutlineProvider(private val radiusPx: Float) : ViewOutlineProvider() {
+    private class RoundedRectOutlineProvider(var radiusPx: Float) : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
             outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
         }
     }
 
     /**
-     * Supports free drag-to-place anywhere on screen while pausing the countdown hairline
-     * whenever the user touches or drags the floating bar.
+     * Supports free drag-to-place anywhere on screen (when unlocked) and direct 2-finger
+     * pinch-to-resize while pausing the countdown hairline on touch/drag/pinch.
      */
     private class DraggableOverlayContainer(
         context: Context,
         density: Float,
+        private val isDragLocked: () -> Boolean,
         private val onTouchActiveChange: (Boolean) -> Unit,
+        private val onPinchStart: () -> Unit,
         private val onPinchScale: (Float) -> Unit,
         private val onPinchEnd: () -> Unit,
         private val onDragStart: () -> Unit,
@@ -1285,52 +1502,92 @@ class OverlayManager(
     ) : LinearLayout(context) {
 
         private val touchSlop = maxOf(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), 10f * density)
+        private val minPinchSpanPx = 16f * density
         private var downRawX = 0f
         private var downRawY = 0f
         private var lastRawX = 0f
         private var lastRawY = 0f
         private var isDragging = false
         private var isPinching = false
+        private var lastPinchSpan = 0f
         private var velocityTracker: VelocityTracker? = null
-        private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-                isPinching = true
-                isDragging = false
-                return true
-            }
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                onPinchScale(detector.scaleFactor)
-                return true
-            }
-            override fun onScaleEnd(detector: ScaleGestureDetector) {
+
+        private fun computeSpan(ev: MotionEvent): Float {
+            if (ev.pointerCount < 2) return 0f
+            val dx = ev.getX(1) - ev.getX(0)
+            val dy = ev.getY(1) - ev.getY(0)
+            return hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        }
+
+        private fun finishPinch() {
+            if (isPinching) {
                 isPinching = false
+                lastPinchSpan = 0f
                 onPinchEnd()
             }
-        })
+        }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            if (ev.pointerCount >= 2 || isPinching) {
-                scaleDetector.onTouchEvent(ev)
-                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    if (isPinching) {
-                        isPinching = false
-                        onPinchEnd()
-                    }
-                    onTouchActiveChange(false)
-                }
-                if (isPinching) return true
-            }
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> onTouchActiveChange(true)
+                MotionEvent.ACTION_DOWN -> {
+                    onTouchActiveChange(true)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (ev.pointerCount >= 2 && !isPinching) {
+                        val span = computeSpan(ev)
+                        if (span >= minPinchSpanPx) {
+                            isPinching = true
+                            isDragging = false
+                            lastPinchSpan = span
+                            velocityTracker?.recycle()
+                            velocityTracker = null
+                            onPinchStart()
+                            // Cancel any child press highlight cleanly before taking over pinch
+                            val cancelEv = MotionEvent.obtain(ev).apply {
+                                action = MotionEvent.ACTION_CANCEL
+                            }
+                            super.dispatchTouchEvent(cancelEv)
+                            cancelEv.recycle()
+                            return true
+                        }
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (isPinching && ev.pointerCount >= 2) {
+                        val span = computeSpan(ev)
+                        if (span >= minPinchSpanPx && lastPinchSpan > 0f) {
+                            val factor = (span / lastPinchSpan).coerceIn(0.85f, 1.18f)
+                            lastPinchSpan = span
+                            onPinchScale(factor)
+                        }
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (isPinching && ev.pointerCount - 1 < 2) {
+                        finishPinch()
+                        return true
+                    }
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!isDragging && !isPinching) onTouchActiveChange(false)
+                    if (isPinching) {
+                        finishPinch()
+                        onTouchActiveChange(false)
+                        return true
+                    }
+                    if (!isDragging) onTouchActiveChange(false)
                 }
             }
+            if (isPinching) return true
             return super.dispatchTouchEvent(ev)
         }
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             if (isPinching || ev.pointerCount >= 2) return true
+            if (isDragLocked()) {
+                isDragging = false
+                return false
+            }
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX
@@ -1364,6 +1621,8 @@ class OverlayManager(
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (isPinching) return true
+            if (isDragLocked()) return false
             when (event.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     if (isDragging) {

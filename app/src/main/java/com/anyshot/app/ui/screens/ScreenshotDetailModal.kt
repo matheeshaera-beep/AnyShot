@@ -122,6 +122,7 @@ private val DetailTimerPresets = listOf(
 fun ScreenshotDetailModal(
     screenshot: ScreenshotEntity,
     collections: List<CollectionEntity>,
+    initialOpenReminder: Boolean = false,
     onDismiss: () -> Unit,
     onKeep: () -> Unit,
     onSetTimer: (minutes: Long) -> Unit,
@@ -145,7 +146,7 @@ fun ScreenshotDetailModal(
     var noteText by remember(screenshot.id, screenshot.note) { mutableStateOf(screenshot.note.orEmpty()) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showDetailsSheet by remember { mutableStateOf(false) }
-    var showReminderSheet by remember { mutableStateOf(false) }
+    var showReminderSheet by remember(screenshot.id, initialOpenReminder) { mutableStateOf(initialOpenReminder) }
 
     val collectionName = remember(screenshot.collectionId, collections) {
         collections.firstOrNull { it.id == screenshot.collectionId }?.name

@@ -3,7 +3,6 @@ package com.anyshot.app.ui.editor
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.widget.Toast
@@ -11,6 +10,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,12 +34,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -41,8 +52,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -64,9 +75,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -87,6 +100,7 @@ import com.anyshot.app.service.SensitiveRegion
 import com.anyshot.app.ui.theme.AnyShotTheme
 import com.anyshot.app.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -109,6 +123,10 @@ private enum class EditorTool(val label: String, @DrawableRes val iconRes: Int) 
 
 private enum class CropDragHandle {
     NONE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, LEFT, RIGHT, TOP, BOTTOM, MOVE
+}
+
+private enum class EditorSaveState {
+    IDLE, SAVING, SAVED
 }
 
 private sealed class MarkupItem {
@@ -174,12 +192,15 @@ class EditorActivity : ComponentActivity() {
         val app = application as ScreenshotApplication
         val scope = rememberCoroutineScope()
         val semantic = AppTheme.semantic
+        val haptic = LocalHapticFeedback.current
 
         var screenshot by remember { mutableStateOf<ScreenshotEntity?>(null) }
         var baseBitmap by remember { mutableStateOf<Bitmap?>(null) }
         var isLoading by remember { mutableStateOf(true) }
         var isScanningPii by remember { mutableStateOf(false) }
         var piiStatusText by remember { mutableStateOf<String?>(null) }
+        var saveState by remember { mutableStateOf(EditorSaveState.IDLE) }
+        var showResetConfirmDialog by remember { mutableStateOf(false) }
 
         var activeTool by remember { mutableStateOf(initialTool) }
         var redactionStyle by remember { mutableStateOf(RedactionStyle.PIXELATE) }
@@ -194,8 +215,13 @@ class EditorActivity : ComponentActivity() {
 
         var dragStartNorm by remember { mutableStateOf<Offset?>(null) }
         var dragCurrentNorm by remember { mutableStateOf<Offset?>(null) }
-        var activeHighlightPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
         var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+
+        val hasEdits = cropLeft > 0.001f ||
+            cropTop > 0.001f ||
+            cropRight < 0.999f ||
+            cropBottom < 0.999f ||
+            markups.isNotEmpty()
 
         fun runSmartPiiScan(bmp: Bitmap) {
             scope.launch {
@@ -305,9 +331,14 @@ class EditorActivity : ComponentActivity() {
         }
 
         fun saveAndFinish(shareAfter: Boolean) {
+            if (saveState != EditorSaveState.IDLE) return
             scope.launch {
+                if (!shareAfter) {
+                    saveState = EditorSaveState.SAVING
+                }
                 val rendered = withContext(Dispatchers.IO) { renderFinalBitmap() }
                 if (rendered == null) {
+                    saveState = EditorSaveState.IDLE
                     Toast.makeText(this@EditorActivity, "Unable to export screenshot", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
@@ -326,9 +357,12 @@ class EditorActivity : ComponentActivity() {
                     }
                     rendered.recycle()
                     if (saved != null) {
-                        Toast.makeText(this@EditorActivity, "Saved copy to Screenshots", Toast.LENGTH_SHORT).show()
+                        saveState = EditorSaveState.SAVED
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        delay(550L)
                         onClose()
                     } else {
+                        saveState = EditorSaveState.IDLE
                         Toast.makeText(this@EditorActivity, "Could not save copy", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -352,7 +386,7 @@ class EditorActivity : ComponentActivity() {
                         }
                     },
                     actions = {
-                        if (markups.isNotEmpty()) {
+                        if (markups.isNotEmpty() && saveState == EditorSaveState.IDLE) {
                             IconButton(
                                 onClick = { markups.removeAt(markups.lastIndex) },
                                 modifier = Modifier.testTag("editor_undo_btn")
@@ -360,16 +394,50 @@ class EditorActivity : ComponentActivity() {
                                 Icon(painterResource(R.drawable.ic_hud_undo), contentDescription = stringResource(R.string.action_undo))
                             }
                         }
+                        if (hasEdits && saveState == EditorSaveState.IDLE) {
+                            IconButton(
+                                onClick = { showResetConfirmDialog = true },
+                                modifier = Modifier.testTag("editor_reset_btn")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Reset changes")
+                            }
+                        }
                         IconButton(
                             onClick = { saveAndFinish(shareAfter = false) },
-                            enabled = baseBitmap != null,
+                            enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
                             modifier = Modifier.testTag("editor_save_btn")
                         ) {
-                            Icon(painterResource(R.drawable.ic_ui_save), contentDescription = stringResource(R.string.action_save))
+                            AnimatedContent(
+                                targetState = saveState,
+                                transitionSpec = {
+                                    (fadeIn() + scaleIn(
+                                        initialScale = 0.55f,
+                                        animationSpec = spring(dampingRatio = 0.58f, stiffness = 520f)
+                                    )) togetherWith (fadeOut() + scaleOut(targetScale = 0.7f))
+                                },
+                                label = "editor_save_btn_anim"
+                            ) { state ->
+                                when (state) {
+                                    EditorSaveState.IDLE -> Icon(
+                                        painter = painterResource(R.drawable.ic_ui_save),
+                                        contentDescription = stringResource(R.string.action_save)
+                                    )
+                                    EditorSaveState.SAVING -> CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    EditorSaveState.SAVED -> Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Saved",
+                                        tint = semantic.mint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = { saveAndFinish(shareAfter = true) },
-                            enabled = baseBitmap != null,
+                            enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
                             modifier = Modifier.testTag("editor_share_btn")
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share))
@@ -748,27 +816,11 @@ class EditorActivity : ComponentActivity() {
                     ) {
                         when (activeTool) {
                             EditorTool.CROP -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Drag corners, edges, or inside the frame to crop.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (cropLeft > 0f || cropTop > 0f || cropRight < 1f || cropBottom < 1f) {
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = {
-                                                cropLeft = 0f; cropTop = 0f; cropRight = 1f; cropBottom = 1f
-                                            },
-                                            label = { Text("Reset") }
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = "Drag corners, edges, or inside the frame to crop.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             EditorTool.SMART_REDACT -> {
                                 Row(
@@ -847,6 +899,45 @@ class EditorActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(2.dp))
                 }
             }
+        }
+
+        if (showResetConfirmDialog) {
+            AlertDialog(
+                onDismissRequest = { showResetConfirmDialog = false },
+                title = { Text("Reset edits?") },
+                text = { Text("Discard your crop and markup changes and return to the original screenshot?") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            cropLeft = 0f
+                            cropTop = 0f
+                            cropRight = 1f
+                            cropBottom = 1f
+                            markups.clear()
+                            for (i in piiRegions.indices) {
+                                piiRegions[i] = piiRegions[i].copy(enabled = false)
+                            }
+                            showResetConfirmDialog = false
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = semantic.crimson,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("editor_reset_confirm_btn")
+                    ) {
+                        Text("Reset")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showResetConfirmDialog = false },
+                        modifier = Modifier.testTag("editor_reset_cancel_btn")
+                    ) {
+                        Text("Keep editing")
+                    }
+                }
+            )
         }
     }
 }

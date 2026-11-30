@@ -25,11 +25,13 @@ class MainActivity : FragmentActivity() {
         const val ACTION_SEARCH_VAULT = "com.anyshot.app.action.SEARCH_VAULT"
         const val EXTRA_FOCUS_SEARCH = "extra_focus_search"
         const val EXTRA_OPEN_SCREENSHOT_ID = "extra_open_screenshot_id"
+        const val EXTRA_OPEN_REMINDER = "extra_open_reminder"
         const val EXTRA_OPEN_NEW_COLLECTION = "extra_open_new_collection"
     }
 
     private var pendingFocusSearch by mutableStateOf(false)
     private var pendingOpenScreenshotId by mutableLongStateOf(-1L)
+    private var pendingOpenReminder by mutableStateOf(false)
     private var pendingOpenNewCollection by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,10 +48,12 @@ class MainActivity : FragmentActivity() {
                     viewModel = viewModel,
                     initialFocusSearch = pendingFocusSearch,
                     initialOpenScreenshotId = pendingOpenScreenshotId,
+                    initialOpenReminder = pendingOpenReminder,
                     initialOpenNewCollection = pendingOpenNewCollection,
                     onConsumeLaunchExtras = {
                         pendingFocusSearch = false
                         pendingOpenScreenshotId = -1L
+                        pendingOpenReminder = false
                         pendingOpenNewCollection = false
                     }
                 )
@@ -71,6 +75,7 @@ class MainActivity : FragmentActivity() {
         val shotId = intent.getLongExtra(EXTRA_OPEN_SCREENSHOT_ID, -1L)
         if (shotId > 0L) {
             pendingOpenScreenshotId = shotId
+            pendingOpenReminder = intent.getBooleanExtra(EXTRA_OPEN_REMINDER, false)
         }
         if (intent.getBooleanExtra(EXTRA_OPEN_NEW_COLLECTION, false)) {
             pendingOpenNewCollection = true

@@ -17,6 +17,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -72,16 +74,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.clickable
@@ -104,6 +113,12 @@ import com.anyshot.app.ui.components.zenithBounceClickable
 import com.anyshot.app.ui.theme.AppTheme
 import kotlinx.coroutines.launch
 import java.io.File
+
+enum class SearchFocusRequest {
+    NONE,
+    FOCUS,
+    TOGGLE
+}
 
 private enum class SearchQuickFilter(val label: String) {
     RECENT_OCR("Recent OCR"),
@@ -163,7 +178,8 @@ fun SearchScreen(
     uiState: DashboardUiState,
     searchQuery: String,
     searchResults: List<ScreenshotEntity>?,
-    focusSearchTrigger: Int,
+    searchFocusRequest: SearchFocusRequest,
+    onConsumeSearchFocusRequest: () -> Unit,
     onSearchQueryChange: (String, Boolean) -> Unit,
     onOpenDetail: (ScreenshotEntity) -> Unit,
     onAssignCollectionMultiple: (List<Long>, Long?) -> Unit,
@@ -174,10 +190,14 @@ fun SearchScreen(
 ) {
     val semantic = AppTheme.semantic
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val selection = rememberSelectionManager()
     val gridState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
+
+    var isSearchBarFocused by remember { mutableStateOf(false) }
+    var searchBarBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     var activeQuickFilter by remember { mutableStateOf<SearchQuickFilter?>(null) }
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
@@ -188,13 +208,40 @@ fun SearchScreen(
     var showMoveCollectionDialog by remember { mutableStateOf(false) }
     var showBatchTimerDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(focusSearchTrigger) {
-        if (focusSearchTrigger > 0) {
-            kotlinx.coroutines.delay(50L)
-            runCatching {
-                focusRequester.requestFocus()
-                keyboardController?.show()
+    fun dismissSearchKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(searchFocusRequest) {
+        when (searchFocusRequest) {
+            SearchFocusRequest.NONE -> Unit
+            SearchFocusRequest.FOCUS -> {
+                onConsumeSearchFocusRequest()
+                kotlinx.coroutines.delay(50L)
+                runCatching {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                }
             }
+            SearchFocusRequest.TOGGLE -> {
+                onConsumeSearchFocusRequest()
+                if (isSearchBarFocused) {
+                    dismissSearchKeyboard()
+                } else {
+                    runCatching {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    }
+                }
+            }
+        }
+    }
+
+    // Dismiss keyboard smoothly as soon as the user starts scrolling the results grid
+    LaunchedEffect(gridState.isScrollInProgress) {
+        if (gridState.isScrollInProgress && isSearchBarFocused) {
+            dismissSearchKeyboard()
         }
     }
 
@@ -251,7 +298,29 @@ fun SearchScreen(
     }
 
     Column(
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootCoordinates = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    if (isSearchBarFocused) {
+                        val coords = rootCoordinates
+                        val barBounds = searchBarBoundsInRoot
+                        if (coords != null && coords.isAttached && barBounds != null) {
+                            val rootPos = coords.localToRoot(down.position)
+                            if (!barBounds.contains(rootPos)) {
+                                dismissSearchKeyboard()
+                            }
+                        } else {
+                            dismissSearchKeyboard()
+                        }
+                    }
+                }
+            }
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -366,7 +435,9 @@ fun SearchScreen(
                             selectedSourceApp = null
                         }
                     },
-                    focusRequester = focusRequester
+                    focusRequester = focusRequester,
+                    onFocusChanged = { isSearchBarFocused = it },
+                    modifier = Modifier.onGloballyPositioned { searchBarBoundsInRoot = it.boundsInRoot() }
                 )
             }
         }
@@ -532,14 +603,16 @@ fun SearchScreen(
 private fun ScreenshotSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    focusRequester: FocusRequester
+    focusRequester: FocusRequester,
+    onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 3.dp,
         tonalElevation = 3.dp,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(54.dp)
     ) {
@@ -586,6 +659,7 @@ private fun ScreenshotSearchBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
+                        .onFocusChanged { onFocusChanged(it.isFocused) }
                         .testTag("search_vault_input")
                 )
             }

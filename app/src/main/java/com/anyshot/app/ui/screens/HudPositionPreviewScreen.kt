@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,31 +53,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.anyshot.app.R
 import com.anyshot.app.data.AppSettings
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.data.UserPreferences
-import com.anyshot.app.ui.components.ExpressiveMorphChip
-import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private data class ScalePreset(val label: String, val scale: Float)
-
-private val HudScalePresets = listOf(
-    ScalePreset("Compact", 0.85f),
-    ScalePreset("Default", 1.00f),
-    ScalePreset("Large", 1.15f)
-)
 
 /**
  * Interactive full-screen "Position & size" preview modal launched from Settings.
@@ -153,7 +144,7 @@ fun HudPositionPreviewScreen(
                     }
                 }
 
-                // Live interactive drag stage representing safe screen insets
+                // Live interactive drag & pinch stage representing safe screen insets
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
@@ -163,80 +154,103 @@ fun HudPositionPreviewScreen(
                         .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 ) {
                     val density = LocalDensity.current
+                    val haptic = LocalHapticFeedback.current
                     val stageW = with(density) { maxWidth.toPx() }
                     val stageH = with(density) { maxHeight.toPx() }
                     val marginPx = with(density) { 12.dp.toPx() }
                     val outlineColor = MaterialTheme.colorScheme.outlineVariant
                     val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
 
-                    // Subtle safe-area dashed frame & alignment guides
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
-                        drawRoundRect(
-                            color = outlineColor.copy(alpha = 0.55f),
-                            topLeft = Offset(marginPx, marginPx),
-                            size = androidx.compose.ui.geometry.Size(
-                                (size.width - marginPx * 2).coerceAtLeast(1f),
-                                (size.height - marginPx * 2).coerceAtLeast(1f)
-                            ),
-                            cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
-                            style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash)
-                        )
-                        drawLine(
-                            color = guideColor,
-                            start = Offset(size.width / 2f, marginPx),
-                            end = Offset(size.width / 2f, size.height - marginPx),
-                            strokeWidth = 1.dp.toPx(),
-                            pathEffect = dash
-                        )
-                    }
-
                     val availW = (stageW - marginPx * 2 - barSize.width).coerceAtLeast(1f)
                     val availH = (stageH - marginPx * 2 - barSize.height).coerceAtLeast(1f)
                     val offsetX = (marginPx + normX * availW).roundToInt()
                     val offsetY = (marginPx + normY * availH).roundToInt()
 
-                    Text(
-                        text = if (hasCustomPlacement) {
-                            "Custom · ${(normX * 100).roundToInt()}%, ${(normY * 100).roundToInt()}%"
-                        } else {
-                            "Preset · ${hudPosition.label}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 18.dp)
-                    )
+                    val latestAvailW by rememberUpdatedState(availW)
+                    val latestAvailH by rememberUpdatedState(availH)
+                    val latestNormX by rememberUpdatedState(normX)
+                    val latestNormY by rememberUpdatedState(normY)
+                    val latestScale by rememberUpdatedState(scale)
 
-                    // Draggable & Pinch-Resizable Material 3 Expressive Floating Bar Replica
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(offsetX, offsetY) }
-                            .onSizeChanged { barSize = it }
-                            .pointerInput(availW, availH) {
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                var wasAtBound = false
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     if (zoom != 1f) {
-                                        scale = (scale * zoom).coerceIn(
+                                        val rawNext = latestScale * zoom
+                                        val clamped = rawNext.coerceIn(
                                             UserPreferences.MIN_HUD_SCALE,
                                             UserPreferences.MAX_HUD_SCALE
                                         )
+                                        val atBound = rawNext <= UserPreferences.MIN_HUD_SCALE ||
+                                            rawNext >= UserPreferences.MAX_HUD_SCALE
+                                        if (atBound && !wasAtBound) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        wasAtBound = atBound
+                                        scale = clamped
                                     }
                                     if (pan != Offset.Zero) {
-                                        val curX = normX * availW + pan.x
-                                        val curY = normY * availH + pan.y
-                                        normX = (curX / availW).coerceIn(0f, 1f)
-                                        normY = (curY / availH).coerceIn(0f, 1f)
+                                        val w = latestAvailW
+                                        val h = latestAvailH
+                                        val curX = latestNormX * w + pan.x
+                                        val curY = latestNormY * h + pan.y
+                                        normX = (curX / w).coerceIn(0f, 1f)
+                                        normY = (curY / h).coerceIn(0f, 1f)
                                         hasCustomPlacement = true
                                     }
                                 }
                             }
-                            .testTag("hud_preview_draggable_pill")
                     ) {
-                        ExpressiveHudReplicaPill(
-                            scale = scale,
-                            isVertical = isVertical
+                        // Subtle safe-area dashed frame & alignment guides
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
+                            drawRoundRect(
+                                color = outlineColor.copy(alpha = 0.55f),
+                                topLeft = Offset(marginPx, marginPx),
+                                size = androidx.compose.ui.geometry.Size(
+                                    (size.width - marginPx * 2).coerceAtLeast(1f),
+                                    (size.height - marginPx * 2).coerceAtLeast(1f)
+                                ),
+                                cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
+                                style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash)
+                            )
+                            drawLine(
+                                color = guideColor,
+                                start = Offset(size.width / 2f, marginPx),
+                                end = Offset(size.width / 2f, size.height - marginPx),
+                                strokeWidth = 1.dp.toPx(),
+                                pathEffect = dash
+                            )
+                        }
+
+                        Text(
+                            text = if (hasCustomPlacement) {
+                                "Custom · ${(normX * 100).roundToInt()}%, ${(normY * 100).roundToInt()}%"
+                            } else {
+                                "Preset · ${hudPosition.label}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 18.dp)
                         )
+
+                        // Material 3 Expressive Floating Bar Replica
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(offsetX, offsetY) }
+                                .onSizeChanged { barSize = it }
+                                .testTag("hud_preview_draggable_pill")
+                        ) {
+                            ExpressiveHudReplicaPill(
+                                scale = scale,
+                                isVertical = isVertical
+                            )
+                        }
                     }
                 }
 
@@ -282,20 +296,6 @@ fun HudPositionPreviewScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HudScalePresets.forEach { preset ->
-                                ExpressiveMorphChip(
-                                    label = preset.label,
-                                    selected = abs(scale - preset.scale) < 0.025f,
-                                    onClick = { scale = preset.scale },
-                                    modifier = Modifier.testTag("hud_scale_preset_${preset.label.lowercase()}")
-                                )
-                            }
                         }
 
                         Slider(

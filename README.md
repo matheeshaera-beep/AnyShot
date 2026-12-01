@@ -8,6 +8,7 @@
 [![Core](https://img.shields.io/badge/Core-Rust%20%2B%20Kotlin-orange.svg)]()
 [![Size](https://img.shields.io/badge/Size-~5.8MB-purple.svg)]()
 [![Offline](https://img.shields.io/badge/Network-0%25%20Offline-emerald.svg)]()
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 
 </div>
 
@@ -98,3 +99,7 @@ To sign releases automatically via `.github/workflows/build-release.yml`, config
 - **Hardened native & privilege code:** Rust image operations use overflow-checked math with zero `unsafe` blocks, and privileged Root/Shizuku shell helpers validate and sanitize paths/inputs strictly.
 - **No secrets in repository:** Release keystores (`*.jks`, `.keystore.env`), local build caches (`.tools/`), and compiled binaries are excluded via `.gitignore`.
 - **Verifiable releases:** Every GitHub Release includes the signed APK and its `SHA256SUMS.txt` checksum so you can verify downloads before installing.
+
+## License
+
+AnyShot is open-source software licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE).

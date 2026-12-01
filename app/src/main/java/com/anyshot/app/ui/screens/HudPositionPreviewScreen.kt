@@ -274,11 +274,13 @@ fun HudPositionPreviewScreen(
                                         .onSizeChanged { barSize = it }
                                         .testTag("hud_preview_draggable_pill")
                                 ) {
-                                    ExpressiveHudReplicaPill(
+                                    com.anyshot.app.ui.components.FloatingBarPill(
                                         scale = scale,
                                         isVertical = isVertical,
                                         backdropStyle = settings.hudBackdropStyle,
-                                        blurStrength = settings.hudBlurStrength
+                                        blurStrength = settings.hudBlurStrength,
+                                        countdownProgress = 0.72f,
+                                        showCountdown = settings.hudTimeoutMillis > 0L
                                     )
                                 }
                             }

@@ -71,6 +71,7 @@ val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { n
 fun LiquidGlassBackdropHost(
     modifier: Modifier = Modifier,
     captureEnabled: Boolean = true,
+    backdropFloorColor: Color = androidx.compose.material3.MaterialTheme.colorScheme.background,
     backdropContent: @Composable BoxScope.() -> Unit,
     floatingOverlay: @Composable BoxScope.() -> Unit
 ) {
@@ -89,6 +90,9 @@ fun LiquidGlassBackdropHost(
                     .drawWithContent {
                         if (captureEnabled && size.width > 1f && size.height > 1f) {
                             graphicsLayer.record {
+                                // Guaranteed opaque theme surface floor: eliminates alpha==0 black voids
+                                // on short screens (Rules, Settings) in Light Mode!
+                                drawRect(color = backdropFloorColor)
                                 this@drawWithContent.drawContent()
                             }
                             drawLayer(graphicsLayer)
@@ -473,16 +477,31 @@ object LiquidGlass {
                         size = size
                     )
                 }
-                // Crisp directional rim border
+                // Light Mode outer contrast hairline so Liquid Glass separates cleanly over pure #FFFFFF
+                if (!darkTheme && style == HudBackdropStyle.LIQUID_GLASS) {
+                    val outerStrokePx = 0.85.dp.toPx()
+                    drawRoundRect(
+                        color = Color.Black.copy(alpha = 0.11f),
+                        topLeft = Offset(outerStrokePx * 0.5f, outerStrokePx * 0.5f),
+                        size = Size(
+                            (size.width - outerStrokePx).coerceAtLeast(1f),
+                            (size.height - outerStrokePx).coerceAtLeast(1f)
+                        ),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = outerStrokePx)
+                    )
+                }
+                // Crisp directional specular rim border
                 val strokePx = spec.borderWidthDp.dp.toPx()
+                val inset = if (!darkTheme && style == HudBackdropStyle.LIQUID_GLASS) strokePx * 1.15f else strokePx * 0.5f
                 drawRoundRect(
                     brush = rimBrush,
-                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                    topLeft = Offset(inset, inset),
                     size = Size(
-                        (size.width - strokePx).coerceAtLeast(1f),
-                        (size.height - strokePx).coerceAtLeast(1f)
+                        (size.width - inset * 2f).coerceAtLeast(1f),
+                        (size.height - inset * 2f).coerceAtLeast(1f)
                     ),
-                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    cornerRadius = CornerRadius((cornerPx - inset).coerceAtLeast(1f), (cornerPx - inset).coerceAtLeast(1f)),
                     style = Stroke(width = strokePx)
                 )
             }

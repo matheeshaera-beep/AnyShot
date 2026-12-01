@@ -187,10 +187,11 @@ fun FloatingNavDock(
                         animationSpec = ZenithSprings.ExpressiveFastSpatial,
                         label = "dock_icon_scale"
                     )
-                    val contentColor = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    val contentColor = when {
+                        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        glassOn && !darkOn -> Color(0xFF1F242D).copy(alpha = 0.80f)
+                        glassOn && darkOn -> Color.White.copy(alpha = 0.84f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
 
                     Row(

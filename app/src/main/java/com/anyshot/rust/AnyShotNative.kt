@@ -35,6 +35,22 @@ object AnyShotNative {
         hudPosOrdinal: Int
     ): ByteArray?
 
+    external fun computeMeanLuminanceRgba(
+        rgbaBytes: ByteArray,
+        width: Int,
+        height: Int
+    ): Float
+
+    external fun downscaleAndBlurRgba(
+        rgbaBytes: ByteArray,
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+        blurRadius: Int,
+        blurPasses: Int
+    ): ByteArray?
+
     external fun stripJpegExif(jpegBytes: ByteArray): ByteArray?
 
     external fun resolveAppRuleJson(
@@ -42,4 +58,24 @@ object AnyShotNative {
         defaultMinutes: Long,
         nowMs: Long
     ): String
+
+    fun safeMeanLuminanceRgba(rgbaBytes: ByteArray, width: Int, height: Int): Float {
+        if (!isLoaded) return 0.5f
+        return runCatching { computeMeanLuminanceRgba(rgbaBytes, width, height) }.getOrDefault(0.5f)
+    }
+
+    fun safeDownscaleAndBlurRgba(
+        rgbaBytes: ByteArray,
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+        blurRadius: Int,
+        blurPasses: Int
+    ): ByteArray? {
+        if (!isLoaded) return null
+        return runCatching {
+            downscaleAndBlurRgba(rgbaBytes, srcW, srcH, dstW, dstH, blurRadius, blurPasses)
+        }.getOrNull()
+    }
 }

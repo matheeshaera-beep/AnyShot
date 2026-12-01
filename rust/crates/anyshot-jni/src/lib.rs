@@ -2,13 +2,14 @@
 //! (`JobService`, `SYSTEM_ALERT_WINDOW` HUD, `AccessibilityService`, `MediaStore`).
 
 use anyshot_core::image_ops::{
-    build_hud_blur_backdrop, compute_dhash_rgba, redact_rgba_in_place, strip_jpeg_metadata,
+    build_hud_blur_backdrop, compute_dhash_rgba, compute_mean_luminance_rgba,
+    downscale_and_blur_rgba, redact_rgba_in_place, strip_jpeg_metadata,
 };
 use anyshot_core::model::{AppRule, HudPosition};
 use anyshot_core::pii::{detect_pii_matches, RectI32, RedactionStyle};
 use anyshot_core::rules::resolve_capture_rule;
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jbyteArray, jint, jlong, jstring};
+use jni::sys::{jbyteArray, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 
 #[no_mangle]
@@ -144,5 +145,50 @@ pub extern "system" fn Java_com_anyshot_rust_AnyShotNative_resolveAppRuleJson(
     let out = serde_json::to_string(&resolved).unwrap_or_else(|_| "{}".to_owned());
     env.new_string(out)
         .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_anyshot_rust_AnyShotNative_computeMeanLuminanceRgba(
+    env: JNIEnv,
+    _class: JClass,
+    rgba_bytes: JByteArray,
+    width: jint,
+    height: jint,
+) -> jfloat {
+    let Ok(bytes) = env.convert_byte_array(rgba_bytes) else {
+        return 0.5;
+    };
+    compute_mean_luminance_rgba(&bytes, width.max(0) as u32, height.max(0) as u32)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_anyshot_rust_AnyShotNative_downscaleAndBlurRgba(
+    env: JNIEnv,
+    _class: JClass,
+    rgba_bytes: JByteArray,
+    src_w: jint,
+    src_h: jint,
+    dst_w: jint,
+    dst_h: jint,
+    blur_radius: jint,
+    blur_passes: jint,
+) -> jbyteArray {
+    let Ok(bytes) = env.convert_byte_array(rgba_bytes) else {
+        return std::ptr::null_mut();
+    };
+    let Some(out) = downscale_and_blur_rgba(
+        &bytes,
+        src_w.max(0) as u32,
+        src_h.max(0) as u32,
+        dst_w.max(0) as u32,
+        dst_h.max(0) as u32,
+        blur_radius.max(0) as u32,
+        blur_passes.max(0) as u32,
+    ) else {
+        return std::ptr::null_mut();
+    };
+    env.byte_array_from_slice(&out)
+        .map(|arr| arr.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }

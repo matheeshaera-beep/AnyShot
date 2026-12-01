@@ -388,6 +388,102 @@ pub fn strip_jpeg_metadata(jpeg_bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Computes fast strided Rec.601 mean luminance in [0.0, 1.0] from an RGBA8888 buffer.
+/// Ignores fully transparent pixels (alpha == 0) so unpainted voids never skew luminance to 0.0.
+pub fn compute_mean_luminance_rgba(rgba: &[u8], width: u32, height: u32) -> f32 {
+    let expected = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+    if width == 0 || height == 0 || expected.map_or(true, |n| rgba.len() < n) {
+        return 0.5;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let step_x = (w / 32).max(1);
+    let step_y = (h / 32).max(1);
+    let mut sum: u64 = 0;
+    let mut count: u64 = 0;
+    let mut y = 0;
+    while y < h {
+        let row = y * w * 4;
+        let mut x = 0;
+        while x < w {
+            let i = row + x * 4;
+            if rgba[i + 3] > 8 {
+                sum += 77 * (rgba[i] as u64) + 150 * (rgba[i + 1] as u64) + 29 * (rgba[i + 2] as u64);
+                count += 1;
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if count == 0 {
+        return 0.5;
+    }
+    ((sum as f64) / (count as f64 * 256.0 * 255.0)).clamp(0.0, 1.0) as f32
+}
+
+/// Single-call area-sampled downscale + optional O(1) separable multi-pass blur for
+/// floating-bar glass backdrops. Zero intermediate JVM allocations.
+pub fn downscale_and_blur_rgba(
+    rgba: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    blur_radius: u32,
+    blur_passes: u32,
+) -> Option<Vec<u8>> {
+    let expected = (src_w as usize).checked_mul(src_h as usize).and_then(|n| n.checked_mul(4))?;
+    if src_w < 2 || src_h < 2 || dst_w < 2 || dst_h < 2 || rgba.len() < expected {
+        return None;
+    }
+    let out_len = (dst_w as usize).checked_mul(dst_h as usize)?.checked_mul(4)?;
+    let mut out = vec![0u8; out_len];
+    let sw = src_w as usize;
+    let sh = src_h as usize;
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+
+    for dy in 0..dh {
+        let sy0 = dy * sh / dh;
+        let sy1 = ((dy + 1) * sh / dh).max(sy0 + 1).min(sh);
+        let y_step = ((sy1 - sy0) / 4).max(1);
+        for dx in 0..dw {
+            let sx0 = dx * sw / dw;
+            let sx1 = ((dx + 1) * sw / dw).max(sx0 + 1).min(sw);
+            let x_step = ((sx1 - sx0) / 4).max(1);
+            let mut r_sum: u32 = 0;
+            let mut g_sum: u32 = 0;
+            let mut b_sum: u32 = 0;
+            let mut cnt: u32 = 0;
+            let mut y = sy0;
+            while y < sy1 {
+                let row = y * sw * 4;
+                let mut x = sx0;
+                while x < sx1 {
+                    let i = row + x * 4;
+                    r_sum += rgba[i] as u32;
+                    g_sum += rgba[i + 1] as u32;
+                    b_sum += rgba[i + 2] as u32;
+                    cnt += 1;
+                    x += x_step;
+                }
+                y += y_step;
+            }
+            let inv = cnt.max(1);
+            let oi = (dy * dw + dx) * 4;
+            out[oi] = (r_sum / inv) as u8;
+            out[oi + 1] = (g_sum / inv) as u8;
+            out[oi + 2] = (b_sum / inv) as u8;
+            out[oi + 3] = 255;
+        }
+    }
+
+    if blur_radius > 0 && blur_passes > 0 {
+        fast_separable_blur_rgba(&mut out, dw, dh, blur_radius as usize, blur_passes as usize);
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,5 +533,24 @@ mod tests {
             stripped,
             vec![0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x12, 0x34, 0xFF, 0xD9]
         );
+    }
+
+    #[test]
+    fn luminance_ignores_transparent_voids() {
+        let transparent = vec![0u8; 16 * 16 * 4];
+        assert!((compute_mean_luminance_rgba(&transparent, 16, 16) - 0.5).abs() < 0.01);
+        let mut white = vec![255u8; 16 * 16 * 4];
+        for px in white.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        assert!(compute_mean_luminance_rgba(&white, 16, 16) > 0.98);
+    }
+
+    #[test]
+    fn downscale_and_blur_produces_exact_dimensions() {
+        let img = vec![180u8; 64 * 64 * 4];
+        let out = downscale_and_blur_rgba(&img, 64, 64, 16, 16, 2, 2).unwrap();
+        assert_eq!(out.len(), 16 * 16 * 4);
+        assert_eq!(out[3], 255);
     }
 }

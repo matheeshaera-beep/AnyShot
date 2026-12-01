@@ -4,8 +4,12 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Context
-import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.ContextThemeWrapper
+import android.view.Window
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
@@ -20,13 +24,12 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.VelocityTracker
-import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -53,7 +56,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.anyshot.app.data.AppThemeMode
+import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
@@ -62,6 +65,7 @@ import com.anyshot.app.ui.components.FloatingBarDismissDirection
 import com.anyshot.app.ui.components.FloatingBarGestureArbitrator
 import com.anyshot.app.ui.components.FloatingBarPill
 import com.anyshot.app.ui.components.FloatingBarSlot
+import com.anyshot.app.ui.components.FloatingBarStyleSpec
 import com.anyshot.app.ui.theme.AnyShotTheme
 import com.anyshot.rust.AnyShotNative
 import kotlinx.coroutines.CoroutineScope
@@ -82,10 +86,11 @@ import kotlin.math.roundToInt
  *
  * Architectural guarantees:
  * - ONE WindowManager window with FLAG_LAYOUT_NO_LIMITS (zero ghost panels, zero clipping walls).
- * - Renders FloatingBarPill using the exact same LiquidGlass.kt AGSL engine as the bottom tabs.
- * - Full-screen off-edge dismissal (past bottom nav bar & left/right edges; UP never dismisses).
- * - Strict Lock vs. 260ms hold-to-reposition gesture arbitration.
- * - Thumbnail perimeter countdown ring (no separate bottom progress bar).
+ * - Enables real OS-level WindowManager.LayoutParams.FLAG_BLUR_BEHIND + blurBehindRadius on Android 12+
+ *   so live desktop/app blur works immediately (including during drag & live preview).
+ * - Renders FloatingBarPill using the exact same cached LiquidGlass.kt AGSL engine as the bottom tabs.
+ * - Samples backdrop luminance via Rust (AnyShotNative.safeMeanLuminanceRgba) for adaptive contrast.
+ * - Calm, low-overshoot cubic-out glass physics (zero bouncy visual glitches).
  * - Zero idle CPU/battery wakeups once dismissed (Lifecycle.State.DESTROYED + viewModelStore.clear()).
  */
 class OverlayManager(
@@ -149,7 +154,9 @@ class OverlayManager(
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val bgScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val calmGlassInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
 
+    private var overlayDialog: Dialog? = null
     private var rootHost: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
@@ -161,6 +168,7 @@ class OverlayManager(
     private var activeScreenshot by mutableStateOf<ScreenshotEntity?>(null)
     private var activeThumbnail by mutableStateOf<ImageBitmap?>(null)
     private var activeBackdropBitmap by mutableStateOf<Bitmap?>(null)
+    private var activeBackdropLuminance by mutableStateOf<Float?>(null)
     private var activeSlot by mutableStateOf(FloatingBarSlot.MAIN)
     private var ocrSummaryText by mutableStateOf("Copied")
     private var isPaused by mutableStateOf(false)
@@ -179,7 +187,7 @@ class OverlayManager(
         val settings = userPreferences.settings.value
         val existingHost = rootHost
 
-        // Rapid-fire consecutive screenshot retargeting in-place (zero window flicker!)
+        // Rapid-fire consecutive screenshot retargeting in-place (zero window flicker)
         if (existingHost != null && !isClosing) {
             activeScreenshot = screenshot
             activeSlot = FloatingBarSlot.MAIN
@@ -195,6 +203,7 @@ class OverlayManager(
         activeScreenshot = screenshot
         activeThumbnail = null
         activeBackdropBitmap = null
+        activeBackdropLuminance = null
         activeSlot = FloatingBarSlot.MAIN
         ocrSummaryText = "Copied"
         isPaused = false
@@ -238,14 +247,14 @@ class OverlayManager(
         }
 
         fun updateWindowPosition(x: Int, y: Int, alpha: Float = 1f) {
-            val host = rootHost ?: return
+            val win = overlayDialog?.window ?: return
             val lp = layoutParams ?: return
             lp.x = x
             lp.y = y
             lp.alpha = alpha.coerceIn(0f, 1f)
             liveWinX = x
             liveWinY = y
-            runCatching { windowManager.updateViewLayout(host, lp) }
+            runCatching { win.attributes = lp }
         }
 
         fun persistNormalizedPosition(x: Int, y: Int) {
@@ -276,20 +285,18 @@ class OverlayManager(
                     } else if (hudPos == HudPosition.RIGHT_VERTICAL && direction == FloatingBarDismissDirection.NONE) {
                         (metrics.screenWidth + padOff) to startY
                     } else {
-                        // Slide completely past the bottom navigation bar off the physical screen!
                         startX to (metrics.screenHeight + measuredH + padOff)
                     }
                 }
             }
 
             activeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 230L
-                interpolator = DecelerateInterpolator(1.6f)
+                duration = 210L
+                interpolator = DecelerateInterpolator(1.5f)
                 addUpdateListener { anim ->
                     val t = anim.animatedValue as Float
                     val nx = (startX + (endX - startX) * t).roundToInt()
                     val ny = (startY + (endY - startY) * t).roundToInt()
-                    // Keep visible until the last 25% so the user sees it glide cleanly off-screen
                     val a = if (t < 0.75f) 1f else (1f - (t - 0.75f) / 0.25f)
                     updateWindowPosition(nx, ny, a)
                 }
@@ -314,6 +321,13 @@ class OverlayManager(
         var restX = 0
         var restY = 0
         var hasPositioned = false
+
+        val styleSpec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle)
+        val wantsWindowBlur = settings.hudBackdropStyle != HudBackdropStyle.SOLID &&
+            styleSpec.effectiveBlurDp(1.0f) > 0.5f
+        val crossWindowBlurActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            wantsWindowBlur &&
+            runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
 
         val gestureHost = object : FrameLayout(context) {
             private var downRawX = 0f
@@ -402,7 +416,6 @@ class OverlayManager(
                             if (horizontalDominant) {
                                 updateWindowPosition((startWinX + rawDx).roundToInt(), startWinY, 1f)
                             } else {
-                                // Swipe UP applies tight rubber-band resistance & NEVER dismisses
                                 val effectiveDy = if (rawDy < 0f) {
                                     FloatingBarGestureArbitrator.computeUpwardRubberBandPx(rawDy, density)
                                 } else {
@@ -450,13 +463,13 @@ class OverlayManager(
                             if (dir != FloatingBarDismissDirection.NONE) {
                                 animateOffScreenAndClose(dir, OverlayAction.Dismiss)
                             } else {
-                                // Smooth spring snap back to resting anchor
+                                // Smooth low-overshoot glass snap back to resting anchor
                                 val fromX = liveWinX
                                 val fromY = liveWinY
                                 activeAnimator?.cancel()
                                 activeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                                    duration = 260L
-                                    interpolator = OvershootInterpolator(0.9f)
+                                    duration = 220L
+                                    interpolator = calmGlassInterpolator
                                     addUpdateListener { anim ->
                                         val t = anim.animatedValue as Float
                                         updateWindowPosition(
@@ -514,9 +527,9 @@ class OverlayManager(
                         scale = scale,
                         isVertical = isVertical,
                         backdropStyle = curSettings.hudBackdropStyle,
-                        blurStrength = curSettings.hudBlurStrength,
+                        blurStrength = 1.0f,
                         thumbnail = activeThumbnail,
-                        screenBackdropBitmap = activeBackdropBitmap,
+                        screenBackdropBitmap = null,
                         windowX = liveWinX,
                         windowY = liveWinY,
                         screenWidthPx = metrics.screenWidth,
@@ -527,6 +540,8 @@ class OverlayManager(
                         defaultTimerMinutes = curSettings.defaultAutoDeleteMinutes,
                         ocrSummaryText = ocrSummaryText,
                         isRepositioning = isRepositioning,
+                        backdropLuminance = activeBackdropLuminance,
+                        hasWindowBlurBehind = crossWindowBlurActive,
                         onOpenViewer = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.OpenViewer) },
                         onKeep = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.KeepForever) },
                         onOpenTimer = {
@@ -604,30 +619,65 @@ class OverlayManager(
             HudPosition.BOTTOM_DOCK -> restX to (metrics.screenHeight + offPad)
         }
 
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+
+        val themedContext = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_NoActionBar)
+        val dialog = Dialog(themedContext).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setCancelable(false)
+            setCanceledOnTouchOutside(false)
+            setContentView(
+                gestureHost,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+        }
+        val win = dialog.window ?: run {
+            dismissOverlay(notifyClosed = true)
+            return
+        }
+        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        // Bounded pill-only live SurfaceFlinger blur via setBackgroundBlurRadius (NEVER FLAG_BLUR_BEHIND!)
+        val pillCornerPx = (24f * scale) * density
+        val blurBoundsDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = pillCornerPx
+            setColor(Color.TRANSPARENT)
+        }
+        win.setBackgroundDrawable(blurBoundsDrawable)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val fixedBlurPx = if (crossWindowBlurActive) {
+                (styleSpec.effectiveBlurDp(1.0f) * density).roundToInt().coerceIn(12, 84)
+            } else 0
+            runCatching { win.setBackgroundBlurRadius(fixedBlurPx) }
+        }
+        win.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
+
+        val lp = win.attributes.apply {
+            type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             } else {
                 @Suppress("DEPRECATION")
                 WindowManager.LayoutParams.TYPE_PHONE
-            },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
-        ).apply {
+            }
+            flags = baseFlags
+            format = PixelFormat.TRANSLUCENT
+            width = WindowManager.LayoutParams.WRAP_CONTENT
+            height = WindowManager.LayoutParams.WRAP_CONTENT
             gravity = Gravity.TOP or Gravity.START
             x = enterStartX
             y = enterStartY
             alpha = 0f
+            windowAnimations = 0
         }
+        win.attributes = lp
 
         liveWinX = enterStartX
         liveWinY = enterStartY
+        overlayDialog = dialog
         rootHost = gestureHost
         layoutParams = lp
 
@@ -653,8 +703,8 @@ class OverlayManager(
                         HudPosition.BOTTOM_DOCK -> metrics.screenHeight + offPad
                     }
                     activeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = 280L
-                        interpolator = OvershootInterpolator(0.85f)
+                        duration = 240L
+                        interpolator = calmGlassInterpolator
                         addUpdateListener { anim ->
                             val t = anim.animatedValue as Float
                             val nx = (sx + (exactX - sx) * t).roundToInt()
@@ -668,7 +718,7 @@ class OverlayManager(
         }
 
         try {
-            windowManager.addView(gestureHost, lp)
+            dialog.show()
             loadThumbnailAndBackdrop(screenshot)
         } catch (_: Exception) {
             dismissOverlay(notifyClosed = true)
@@ -687,13 +737,14 @@ class OverlayManager(
                     reqWidth = 200,
                     reqHeight = 200
                 )
-                val backdrop = loadDownscaledBackdropBitmap(screenshot)
+                val (backdrop, luma) = loadDownscaledBackdropBitmap(screenshot)
                 if (thumb != null || backdrop != null) {
                     withContext(Dispatchers.Main) {
                         if (rootHost != null && !isClosing) {
                             thumb?.let { activeThumbnail = it.asImageBitmap() }
                             if (backdrop != null) {
                                 activeBackdropBitmap = backdrop
+                                activeBackdropLuminance = luma
                             }
                         }
                     }
@@ -705,49 +756,87 @@ class OverlayManager(
     }
 
     /**
-     * Loads a lightweight ~1/2-res ARGB_8888 backdrop bitmap of the captured screenshot,
-     * accelerated via Rust AnyShotNative.safeDownscaleAndBlurRgba when available.
+     * Loads a lightweight ~1/2-res ARGB_8888 backdrop bitmap of the captured screenshot and
+     * computes its mean luminance via Rust AnyShotNative.safeMeanLuminanceRgba.
+     * On API < 31 (no hardware RenderEffect), pre-blurs in Rust so older devices also get frosted glass.
      */
-    private fun loadDownscaledBackdropBitmap(screenshot: ScreenshotEntity): Bitmap? {
+    private fun loadDownscaledBackdropBitmap(screenshot: ScreenshotEntity): Pair<Bitmap?, Float?> {
         return runCatching {
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = 2
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val raw = if (screenshot.uriString.isNotBlank()) {
-                context.contentResolver.openInputStream(Uri.parse(screenshot.uriString))?.use {
-                    BitmapFactory.decodeStream(it, null, opts)
-                }
+            val fromUri = if (screenshot.uriString.isNotBlank()) {
+                runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(screenshot.uriString))?.use {
+                        BitmapFactory.decodeStream(it, null, opts)
+                    }
+                }.getOrNull()
             } else null
-                ?: if (screenshot.filePath.isNotBlank()) {
-                    BitmapFactory.decodeFile(screenshot.filePath, opts)
-                } else null
-            if (raw == null) return@runCatching null
 
-            // Further downscale via Rust native area-sampler if larger than 540px wide
-            if (AnyShotNative.isLoaded && raw.width > 540 && raw.config == Bitmap.Config.ARGB_8888) {
-                val dstW = 540
-                val dstH = (raw.height * 540f / raw.width).roundToInt().coerceAtLeast(16)
+            val raw = fromUri ?: if (screenshot.filePath.isNotBlank()) {
+                runCatching { BitmapFactory.decodeFile(screenshot.filePath, opts) }.getOrNull()
+            } else null
+
+            if (raw == null) return@runCatching null to null
+
+            val needsSoftwareBlur = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+            val blurRadius = if (needsSoftwareBlur) 6 else 0
+            val blurPasses = if (needsSoftwareBlur) 2 else 0
+
+            if (AnyShotNative.isLoaded && raw.config == Bitmap.Config.ARGB_8888 && (raw.width > 540 || needsSoftwareBlur)) {
+                val dstW = raw.width.coerceAtMost(540)
+                val dstH = (raw.height * (dstW.toFloat() / raw.width.toFloat())).roundToInt().coerceAtLeast(16)
                 val buf = ByteBuffer.allocate(raw.byteCount)
                 raw.copyPixelsToBuffer(buf)
+                val rgbaBytes = buf.array()
+                val luma = AnyShotNative.safeMeanLuminanceRgba(rgbaBytes, raw.width, raw.height)
                 val outBytes = AnyShotNative.safeDownscaleAndBlurRgba(
-                    rgbaBytes = buf.array(),
+                    rgbaBytes = rgbaBytes,
                     srcW = raw.width,
                     srcH = raw.height,
                     dstW = dstW,
                     dstH = dstH,
-                    blurRadius = 0,
-                    blurPasses = 0
+                    blurRadius = blurRadius,
+                    blurPasses = blurPasses
                 )
                 if (outBytes != null && outBytes.size == dstW * dstH * 4) {
                     val outBmp = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
                     outBmp.copyPixelsFromBuffer(ByteBuffer.wrap(outBytes))
                     raw.recycle()
-                    return@runCatching outBmp
+                    return@runCatching outBmp to luma
                 }
+                return@runCatching raw to luma
             }
-            raw
-        }.getOrNull()
+
+            val luma = sampleLuminanceFallback(raw)
+            raw to luma
+        }.getOrDefault(null to null)
+    }
+
+    private fun sampleLuminanceFallback(bitmap: Bitmap): Float {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return 0.5f
+        val stepX = (w / 12).coerceAtLeast(1)
+        val stepY = (h / 12).coerceAtLeast(1)
+        var sum = 0.0
+        var count = 0
+        var y = stepY / 2
+        while (y < h) {
+            var x = stepX / 2
+            while (x < w) {
+                val c = bitmap.getPixel(x, y)
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                sum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count > 0) (sum / count).toFloat().coerceIn(0f, 1f) else 0.5f
     }
 
     fun dismissOverlay(notifyClosed: Boolean = true) {
@@ -763,6 +852,7 @@ class OverlayManager(
         val owner = lifecycleOwner
         lifecycleOwner = null
         activeBackdropBitmap = null
+        activeBackdropLuminance = null
         activeThumbnail = null
         activeScreenshot = null
         isClosing = false

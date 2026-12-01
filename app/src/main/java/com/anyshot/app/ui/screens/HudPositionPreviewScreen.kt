@@ -1,8 +1,6 @@
 package com.anyshot.app.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -13,18 +11,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,20 +51,15 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.anyshot.app.R
 import androidx.compose.ui.graphics.Brush
 import com.anyshot.app.data.AppSettings
 import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.data.UserPreferences
-import com.anyshot.app.ui.components.FloatingBarStyleSpec
-import com.anyshot.app.ui.components.LiquidGlass.liquidGlassChrome
 import com.anyshot.app.ui.components.LiquidGlassBackdropHost
-import com.anyshot.app.ui.theme.LocalIsDarkTheme
 import kotlin.math.roundToInt
 
 /**
@@ -278,7 +265,7 @@ fun HudPositionPreviewScreen(
                                         scale = scale,
                                         isVertical = isVertical,
                                         backdropStyle = settings.hudBackdropStyle,
-                                        blurStrength = settings.hudBlurStrength,
+                                        blurStrength = 1.0f,
                                         countdownProgress = 0.72f,
                                         showCountdown = settings.hudTimeoutMillis > 0L
                                     )
@@ -389,125 +376,3 @@ fun HudPositionPreviewScreen(
     }
 }
 
-@Composable
-private fun ExpressiveHudReplicaPill(
-    scale: Float,
-    isVertical: Boolean,
-    backdropStyle: HudBackdropStyle = HudBackdropStyle.LIQUID_GLASS,
-    blurStrength: Float = 0.75f
-) {
-    val pad = (9f * scale).dp
-    val podCorner = (15f * scale).dp
-    val pillCorner = podCorner + pad
-    val thumbCorner = podCorner
-    val podSize = (40f * scale).dp
-    val iconSize = (18f * scale).dp
-    val padH = pad
-    val padV = pad
-    val isDark = LocalIsDarkTheme.current
-    val spec = remember(backdropStyle) { FloatingBarStyleSpec.resolve(backdropStyle) }
-    val pillShape = RoundedCornerShape(pillCorner)
-    val podBgAlpha = if (spec.useMonolithicTransparentPods) spec.podTintAlpha else 1f
-
-    Box(
-        modifier = Modifier.liquidGlassChrome(
-            style = backdropStyle,
-            blurStrength = blurStrength,
-            shape = pillShape,
-            cornerRadius = pillCorner,
-            darkTheme = isDark,
-            solidColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            solidBorder = MaterialTheme.colorScheme.outlineVariant,
-            accentTintColor = MaterialTheme.colorScheme.primaryContainer
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = padH, vertical = padV),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy((6f * scale).dp)
-        ) {
-            if (isVertical) {
-                Box(
-                    modifier = Modifier
-                        .size(width = (42f * scale).dp, height = (46f * scale).dp)
-                        .clip(RoundedCornerShape(thumbCorner))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_hud_image),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(iconSize)
-                    )
-                }
-                ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(podSize)
-                            .clip(RoundedCornerShape(thumbCorner))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_hud_image),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(iconSize)
-                        )
-                    }
-                    ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
-                }
-            }
-
-            // Slim bottom auto-hide countdown hairline preview
-            Box(
-                modifier = Modifier
-                    .width(if (isVertical) (28f * scale).dp else (240f * scale).dp)
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
-            )
-        }
-    }
-}
-
-@Composable
-private fun ReplicaPod(
-    @DrawableRes iconRes: Int,
-    bg: Color,
-    fg: Color,
-    podSize: androidx.compose.ui.unit.Dp,
-    iconSize: androidx.compose.ui.unit.Dp,
-    scale: Float
-) {
-    Box(
-        modifier = Modifier
-            .size(podSize)
-            .clip(RoundedCornerShape((15f * scale).dp))
-            .background(bg),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = fg,
-            modifier = Modifier.size(iconSize)
-        )
-    }
-}

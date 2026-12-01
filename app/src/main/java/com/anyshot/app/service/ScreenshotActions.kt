@@ -19,6 +19,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.anyshot.app.data.DeletionStrategy
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.ui.editor.EditorActivity
+import com.anyshot.rust.AnyShotNative
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -90,7 +91,18 @@ object ScreenshotActions {
             // ExifInterface does not strip PNG tEXt/iTXt/zTXt chunks and can fail on some formats.
             // Re-encode clean pixels whenever the file is PNG or EXIF stripping fails.
             val exifOk = if (ext == "jpg" || ext == "jpeg") {
-                runCatching {
+                val nativeStripped = if (AnyShotNative.isLoaded) {
+                    runCatching {
+                        val rawBytes = dest.readBytes()
+                        val cleanBytes = AnyShotNative.stripJpegExif(rawBytes)
+                        if (cleanBytes != null && cleanBytes.size >= 4) {
+                            dest.writeBytes(cleanBytes)
+                            true
+                        } else false
+                    }.getOrDefault(false)
+                } else false
+
+                nativeStripped || runCatching {
                     val exif = ExifInterface(dest.absolutePath)
                     EXIF_TAGS_TO_STRIP.forEach { tag -> exif.setAttribute(tag, null) }
                     exif.saveAttributes()

@@ -108,7 +108,6 @@ fun ControlCenterScreen(
     onSetLiquidGlassEnabled: (Boolean) -> Unit = {},
     onSetHudBackdropStyle: (HudBackdropStyle) -> Unit = {},
     onSetHudBlurStrength: (Float) -> Unit = {},
-    onSetHudTintPreset: (Int) -> Unit = {},
     onSetHudPositionLocked: (Boolean) -> Unit,
     onOpenPositionAndSize: () -> Unit,
     onPreviewHud: () -> Unit,
@@ -253,14 +252,7 @@ fun ControlCenterScreen(
                     labelProvider = { it.label },
                     testTagProvider = { "hud_backdrop_${it.name.lowercase()}" }
                 )
-                if (settings.hudBackdropStyle != HudBackdropStyle.SOLID) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Blur intensity", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${(settings.hudBlurStrength * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Slider(value = settings.hudBlurStrength, onValueChange = onSetHudBlurStrength, valueRange = 0f..1f)
-                }
+
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ExpressiveIconBadge(iconRes = R.drawable.ic_ui_sparkle, containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, size = 36.dp, iconSize = 18.dp)

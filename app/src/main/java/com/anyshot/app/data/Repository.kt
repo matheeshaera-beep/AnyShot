@@ -103,8 +103,8 @@ class ScreenshotRepository(
         if (cleaned.isBlank()) return@withContext emptyList()
 
         val ftsTokens = cleaned
-            .split(Regex("\\s+"))
-            .map { it.replace(Regex("[^\\p{L}\\p{N}_]"), "") }
+            .split(WHITESPACE_REGEX)
+            .map { it.replace(NON_TOKEN_REGEX, "") }
             .filter { it.isNotBlank() }
 
         val ftsResults = if (ftsTokens.isNotEmpty()) {
@@ -270,4 +270,9 @@ class ScreenshotRepository(
             ThumbnailCache.evict(screenshot.uriString)
             true
         }
+
+    companion object {
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val NON_TOKEN_REGEX = Regex("[^\\p{L}\\p{N}_]")
+    }
 }

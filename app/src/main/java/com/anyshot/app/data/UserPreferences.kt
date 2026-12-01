@@ -45,7 +45,6 @@ data class AppSettings(
     val liquidGlassEnabled: Boolean = false,
     val hudBackdropStyle: HudBackdropStyle = HudBackdropStyle.LIQUID_GLASS,
     val hudBlurStrength: Float = 0.75f,
-    val hudTintPreset: Int = 0,
     val trashRetentionDays: Int = 7, // 0 = Off (instant delete), 7 = 7 days, 30 = 30 days
     val burnAfterUseEnabled: Boolean = false,
     val stripExifOnShare: Boolean = true,
@@ -113,7 +112,6 @@ class UserPreferences(context: Context) {
                 HudBackdropStyle.valueOf(prefs.getString(KEY_HUD_BACKDROP_STYLE, HudBackdropStyle.LIQUID_GLASS.name) ?: HudBackdropStyle.LIQUID_GLASS.name)
             }.getOrDefault(HudBackdropStyle.LIQUID_GLASS),
             hudBlurStrength = prefs.getFloat(KEY_HUD_BLUR_STRENGTH, 0.75f).coerceIn(0f, 1f),
-            hudTintPreset = prefs.getInt(KEY_HUD_TINT_PRESET, 0).coerceIn(0, 6),
             trashRetentionDays = prefs.getInt(KEY_TRASH_RETENTION_DAYS, 7),
             burnAfterUseEnabled = burnAfterUse,
             stripExifOnShare = prefs.getBoolean(KEY_STRIP_EXIF, true),
@@ -189,10 +187,6 @@ class UserPreferences(context: Context) {
         prefs.edit().putFloat(KEY_HUD_BLUR_STRENGTH, strength.coerceIn(0f, 1f)).apply()
         _settings.value = readSettings()
     }
-    fun setHudTintPreset(preset: Int) {
-        prefs.edit().putInt(KEY_HUD_TINT_PRESET, preset.coerceIn(0, 6)).apply()
-        _settings.value = readSettings()
-    }
     fun setTrashRetentionDays(days: Int) {
         prefs.edit().putInt(KEY_TRASH_RETENTION_DAYS, days).apply()
         _settings.value = readSettings()
@@ -237,7 +231,6 @@ class UserPreferences(context: Context) {
         private const val KEY_LIQUID_GLASS = "liquid_glass_enabled"
         private const val KEY_HUD_BACKDROP_STYLE = "hud_backdrop_style"
         private const val KEY_HUD_BLUR_STRENGTH = "hud_blur_strength"
-        private const val KEY_HUD_TINT_PRESET = "hud_tint_preset"  
         private const val KEY_TRASH_RETENTION_DAYS = "trash_retention_days"
         private const val KEY_BURN_AFTER_USE = "burn_after_use"
         private const val KEY_LEGACY_COPY_AND_BURN = "copy_and_burn"

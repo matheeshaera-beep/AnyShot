@@ -234,7 +234,6 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     fun setLiquidGlassEnabled(enabled: Boolean) = userPreferences.setLiquidGlassEnabled(enabled)
     fun setHudBackdropStyle(style: HudBackdropStyle) = userPreferences.setHudBackdropStyle(style)
     fun setHudBlurStrength(strength: Float) = userPreferences.setHudBlurStrength(strength)
-    fun setHudTintPreset(preset: Int) = userPreferences.setHudTintPreset(preset)
     fun setTrashRetentionDays(days: Int) = userPreferences.setTrashRetentionDays(days)
     fun setBurnAfterUseEnabled(enabled: Boolean) = userPreferences.setBurnAfterUseEnabled(enabled)
     fun setStripExifOnShare(enabled: Boolean) = userPreferences.setStripExifOnShare(enabled)

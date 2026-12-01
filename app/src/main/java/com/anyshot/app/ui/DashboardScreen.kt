@@ -493,7 +493,6 @@ fun DashboardScreen(
                                 onSetLiquidGlassEnabled = viewModel::setLiquidGlassEnabled,
                                 onSetHudBackdropStyle = viewModel::setHudBackdropStyle,
                                 onSetHudBlurStrength = viewModel::setHudBlurStrength,
-                                onSetHudTintPreset = viewModel::setHudTintPreset,
                                 onSetHudPositionLocked = viewModel::setHudPositionLocked,
                                 onOpenPositionAndSize = { showHudPositionPreview = true },
                                 onPreviewHud = viewModel::previewFloatingHud,

@@ -32,9 +32,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import com.anyshot.app.ui.theme.LocalIsDarkTheme
-import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
-import com.anyshot.app.ui.components.LiquidGlass.liquidGlassSurface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -45,6 +42,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -75,20 +73,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.anyshot.app.ui.components.LiquidGlass.liquidGlassSurface
+import com.anyshot.app.ui.theme.LocalIsDarkTheme
+import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Material 3 Expressive (Zenith-inspired) spring physics tokens.
+ * Lightweight, low-overshoot Liquid Glass spring physics tokens.
+ * Tuned for calm, fluid motion that settles rapidly (zero bouncy wobble, minimal GPU frames).
  */
 object ZenithSprings {
-    val ExpressiveFastSpatial = spring<Float>(dampingRatio = 0.68f, stiffness = 900f)
-    val ExpressiveDefaultSpatial = spring<Float>(dampingRatio = 0.76f, stiffness = 520f)
-    val ExpressiveSlowSpatial = spring<Float>(dampingRatio = 0.92f, stiffness = 360f)
-    val ExpressiveIntOffset = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 450f)
-    val ExpressiveColor = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 620f)
+    val ExpressiveFastSpatial = spring<Float>(dampingRatio = 0.82f, stiffness = 760f)
+    val ExpressiveDefaultSpatial = spring<Float>(dampingRatio = 0.84f, stiffness = 460f)
+    val ExpressiveSlowSpatial = spring<Float>(dampingRatio = 0.92f, stiffness = 340f)
+    val ExpressiveIntOffset = spring<IntOffset>(dampingRatio = 0.84f, stiffness = 440f)
+    val ExpressiveColor = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 600f)
 }
 
 private val SegmentedOuterShape = RoundedCornerShape(22.dp)
@@ -115,8 +117,8 @@ fun groupedCardShape(position: GroupedCardPosition): RoundedCornerShape = when (
 
 /**
  * Zenith-style connected grouped card item.
- * Outer corners are 24dp while adjacent connected corners tighten to 8dp
- * separated by a subtle 3dp gap.
+ * Automatically upgrades to Tier-2 lightweight Liquid Glass (pure Brush + Fresnel rim,
+ * zero RenderEffect blur cost) when App-wide Liquid Glass is enabled.
  */
 @Composable
 fun ExpressiveGroupedCard(
@@ -128,12 +130,18 @@ fun ExpressiveGroupedCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = groupedCardShape(position)
+    val glassOn = LocalLiquidGlassEnabled.current
+    val darkOn = LocalIsDarkTheme.current
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(containerColor, shape)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f), shape)
+            .liquidGlassSurface(
+                enabled = glassOn,
+                shape = shape,
+                darkTheme = darkOn,
+                fallbackColor = containerColor,
+                fallbackBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+            )
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         content = content
     )
@@ -252,7 +260,8 @@ fun ExpressiveScallopBadge(
 }
 
 /**
- * Material 3 Expressive shape-morphing filter pill supporting optional `@DrawableRes` or `ImageVector`.
+ * Shape-morphing filter pill supporting optional `@DrawableRes` or `ImageVector`,
+ * with lightweight Liquid Glass specular rim when App-wide Liquid Glass is active.
  */
 @Composable
 fun ExpressiveMorphChip(
@@ -267,13 +276,27 @@ fun ExpressiveMorphChip(
     unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
+    val glassOn = LocalLiquidGlassEnabled.current
+    val darkOn = LocalIsDarkTheme.current
+    val resolvedUnselectedBg = if (glassOn) {
+        if (darkOn) Color(0x26FFFFFF) else Color(0xCCFFFFFF)
+    } else {
+        unselectedContainerColor
+    }
+    val resolvedSelectedBg = if (glassOn) {
+        selectedContainerColor.copy(alpha = if (darkOn) 0.82f else 0.90f)
+    } else {
+        selectedContainerColor
+    }
+    val glassRimColor = if (darkOn) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.10f)
+
     val morphState = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
         animationSpec = ZenithSprings.ExpressiveFastSpatial,
         label = "chip_morph"
     )
     val bgColorState = animateColorAsState(
-        targetValue = if (selected) selectedContainerColor else unselectedContainerColor,
+        targetValue = if (selected) resolvedSelectedBg else resolvedUnselectedBg,
         animationSpec = ZenithSprings.ExpressiveColor,
         label = "chip_bg"
     )
@@ -283,7 +306,7 @@ fun ExpressiveMorphChip(
         modifier = modifier
             .defaultMinSize(minHeight = 40.dp)
             .zenithBounceClickable(
-                pressedScale = 0.94f,
+                pressedScale = 0.95f,
                 onClick = onClick
             )
             .drawBehind {
@@ -295,6 +318,16 @@ fun ExpressiveMorphChip(
                     color = bgColorState.value,
                     cornerRadius = CornerRadius(r, r)
                 )
+                if (glassOn) {
+                    val strokePx = 0.9.dp.toPx()
+                    drawRoundRect(
+                        color = glassRimColor,
+                        topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                        size = Size((size.width - strokePx).coerceAtLeast(1f), (size.height - strokePx).coerceAtLeast(1f)),
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
             .padding(horizontal = 15.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -481,7 +514,7 @@ private data class ZenithSpringPressElement(
 @Composable
 fun Modifier.zenithBounceClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.95f,
+    pressedScale: Float = 0.96f,
     hapticType: HapticFeedbackType = HapticFeedbackType.TextHandleMove,
     onClick: () -> Unit
 ): Modifier {
@@ -500,7 +533,8 @@ fun Modifier.zenithBounceClickable(
 }
 
 /**
- * Zero-recomposition sliding segmented control supporting optional `@DrawableRes` icons.
+ * Zero-recomposition sliding segmented control supporting optional `@DrawableRes` icons,
+ * with Tier-2 Liquid Glass track & specular sliding pill when App-wide Liquid Glass is active.
  */
 @Composable
 fun <T> ZenithSlidingSegmentedControl(
@@ -517,8 +551,21 @@ fun <T> ZenithSlidingSegmentedControl(
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
     val count = items.size.coerceAtLeast(1)
     val haptic = LocalHapticFeedback.current
+    val glassOn = LocalLiquidGlassEnabled.current
+    val darkOn = LocalIsDarkTheme.current
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val pillColor = MaterialTheme.colorScheme.primaryContainer
+    val pillColor = if (glassOn) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (darkOn) 0.80f else 0.90f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val pillRimBrush = remember(darkOn) {
+        if (darkOn) {
+            Brush.linearGradient(listOf(Color(0x88FFFFFF), Color(0x20FFFFFF), Color(0x4CA8C7FA)))
+        } else {
+            Brush.linearGradient(listOf(Color(0xF0FFFFFF), Color(0x45FFFFFF), Color(0x5588B4F8)))
+        }
+    }
     val inactiveTextColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     val animatedIndexState = animateFloatAsState(
@@ -531,8 +578,13 @@ fun <T> ZenithSlidingSegmentedControl(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(SegmentedOuterShape)
-            .background(trackColor)
+            .liquidGlassSurface(
+                enabled = glassOn,
+                shape = SegmentedOuterShape,
+                darkTheme = darkOn,
+                fallbackColor = trackColor,
+                fallbackBorder = Color.Transparent
+            )
             .padding(4.dp)
             .drawBehind {
                 val segWidth = size.width / count.toFloat()
@@ -544,6 +596,16 @@ fun <T> ZenithSlidingSegmentedControl(
                     size = Size(segWidth, size.height),
                     cornerRadius = CornerRadius(radiusPx, radiusPx)
                 )
+                if (glassOn) {
+                    val strokePx = 0.9.dp.toPx()
+                    drawRoundRect(
+                        brush = pillRimBrush,
+                        topLeft = Offset(pillX + strokePx * 0.5f, strokePx * 0.5f),
+                        size = Size((segWidth - strokePx).coerceAtLeast(1f), (size.height - strokePx).coerceAtLeast(1f)),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
     ) {
         items.forEach { item ->
@@ -710,7 +772,7 @@ fun ZenithIconActionPod(
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .size(size)
             .zenithBounceClickable(
-                pressedScale = 0.88f,
+                pressedScale = 0.92f,
                 onClick = onClick
             )
             .clip(shape)

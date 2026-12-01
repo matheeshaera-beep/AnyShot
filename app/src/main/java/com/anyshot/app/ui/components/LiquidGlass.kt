@@ -1,17 +1,12 @@
 package com.anyshot.app.ui.components
 
-import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
-import android.view.View
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -22,6 +17,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -41,14 +37,21 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.data.HudBackdropStyle
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Shared backdrop capture holder for Compose sibling-layer Liquid Glass rendering.
@@ -91,7 +94,7 @@ fun LiquidGlassBackdropHost(
                         if (captureEnabled && size.width > 1f && size.height > 1f) {
                             graphicsLayer.record {
                                 // Guaranteed opaque theme surface floor: eliminates alpha==0 black voids
-                                // on short screens (Rules, Settings) in Light Mode!
+                                // on short screens (Rules, Settings) in Light Mode.
                                 drawRect(color = backdropFloorColor)
                                 this@drawWithContent.drawContent()
                             }
@@ -109,17 +112,17 @@ fun LiquidGlassBackdropHost(
 
 /**
  * Physically grounded Apple iOS 26 / visionOS Liquid Glass optical engine.
- * - API 33+: AGSL RuntimeShader with exact sdRoundedBox SDF, curved bezel lens refraction,
+ * - API 33+: Cached AGSL RuntimeShader with exact sdRoundedBox SDF, curved bezel lens refraction,
  *   bezel-only chromatic dispersion, vibrancy saturation boost, dual-arc directional Fresnel
- *   specular rim, inner top bloom, bottom depth bevel, and touch-reactive specular sheen.
- * - API 31-32: Native RenderEffect blur + vibrancy ColorMatrix + dual-arc Fresnel rim.
+ *   specular rim, inner top caustic bloom, bottom depth bevel, and touch-reactive specular glide.
+ * - API 31-32: Native RenderEffect blur + vibrancy + dual-arc Fresnel rim.
  * - API < 31: Crisp optical tint + dual-arc Fresnel rim (zero crashes, zero broken devices).
  */
 object LiquidGlass {
 
     /**
      * Compile-verified AGSL shader for capsule / rounded-rect Liquid Glass.
-     * Strictly keeps interior distortion = 0.0 for calm readability and clamps all UVs.
+     * Keeps interior distortion = 0.0 for calm readability and clamps all UVs.
      */
     const val LIQUID_GLASS_AGSL = """
         uniform shader content;
@@ -158,10 +161,10 @@ object LiquidGlass {
             // Curved bezel zone strictly along the outer contour (0.0 in flat interior)
             float bw = clamp(bezelWidth, 4.0, min(halfSize.x, halfSize.y) * 0.44);
             float edgeT = clamp(1.0 - (-d / bw), 0.0, 1.0);
-            float lensCurve = pow(edgeT, 2.4);
+            float lensCurve = pow(edgeT, 2.35);
 
             float2 n = calcNormal(p, halfSize, r);
-            float maxShift = bw * 0.62 * refractionStrength;
+            float maxShift = bw * 0.65 * refractionStrength;
             float2 baseUv = fragCoord - n * (lensCurve * maxShift);
 
             // Microscopic chromatic dispersion strictly inside the curved bezel
@@ -183,27 +186,162 @@ object LiquidGlass {
             rgb = mix(rgb, half3(tintColor.rgb), half(tintAlpha));
 
             // Inner top luminous bloom & delicate bottom depth bevel
-            float innerRim = pow(edgeT, 1.6);
-            float topLight = clamp(-n.y * 0.72 - n.x * 0.45, 0.0, 1.0);
+            float innerRim = pow(edgeT, 1.55);
+            float topLight = clamp(-n.y * 0.74 - n.x * 0.44, 0.0, 1.0);
             float bottomBounce = clamp(n.y * 0.62 + n.x * 0.42, 0.0, 1.0);
-            float dualArc = (0.78 * topLight + 0.36 * bottomBounce + 0.10);
+            float dualArc = (0.80 * topLight + 0.36 * bottomBounce + 0.10);
 
             // Thin hairline specular rim along exact contour
             float rimMask = smoothstep(2.4, 0.0, -d);
-            float rimPeak = mix(0.82, 0.68, isDark);
+            float rimPeak = mix(0.84, 0.70, isDark);
             float rimSpec = rimMask * dualArc * rimPeak;
-            float innerBloom = innerRim * topLight * mix(0.14, 0.10, isDark);
+            float innerBloom = innerRim * topLight * mix(0.16, 0.11, isDark);
             float innerDepth = innerRim * clamp(n.y, 0.0, 1.0) * mix(0.05, 0.12, isDark);
 
-            // Touch-reactive optical specular glide
+            // Touch-reactive optical specular glide (low-cost Gaussian sheen)
             float touchDist = length(fragCoord - touchPos);
-            float touchRadius = max(min(safeRes.x, safeRes.y) * 1.1, 48.0);
-            float touchGlow = exp(- (touchDist * touchDist) / (touchRadius * touchRadius * 0.35)) * touchIntensity * 0.22;
+            float touchRadius = max(min(safeRes.x, safeRes.y) * 1.15, 52.0);
+            float touchGlow = exp(-(touchDist * touchDist) / (touchRadius * touchRadius * 0.38)) * touchIntensity * mix(0.20, 0.24, isDark);
 
             rgb = clamp(rgb + half3(rimSpec + innerBloom + touchGlow) - half3(innerDepth), half3(0.0), half3(1.0));
             return half4(rgb, 1.0);
         }
     """
+
+    /**
+     * Reusable per-surface RenderEffect cache.
+     * Avoids recompiling [RuntimeShader] or reallocating [RenderEffect] at 60-120Hz during
+     * scrolling or countdown animations; updates uniforms only when quantized inputs change.
+     */
+    class CachedRenderEffectHolder {
+        private var shader: Any? = null
+        private var cachedEffect: androidx.compose.ui.graphics.RenderEffect? = null
+        private var lastW = -1
+        private var lastH = -1
+        private var lastCorner = -1
+        private var lastBlur = -1
+        private var lastStyleOrdinal = -1
+        private var lastDark = false
+        private var lastTouchX = -1000
+        private var lastTouchY = -1000
+        private var lastTouchInt = -1
+
+        fun getOrBuild(
+            widthPx: Float,
+            heightPx: Float,
+            cornerRadiusPx: Float,
+            blurRadiusPx: Float,
+            density: Float,
+            spec: FloatingBarStyleSpec,
+            isDark: Boolean,
+            touchX: Float = -1000f,
+            touchY: Float = -1000f,
+            touchIntensity: Float = 0f
+        ): androidx.compose.ui.graphics.RenderEffect? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+            if (widthPx < 2f || heightPx < 2f) return null
+
+            val qW = widthPx.roundToInt()
+            val qH = heightPx.roundToInt()
+            val qCorner = cornerRadiusPx.roundToInt()
+            val qBlur = (blurRadiusPx * 2f).roundToInt()
+            val qStyle = spec.style.ordinal
+            val qTouchInt = (touchIntensity.coerceIn(0f, 1f) * 20f).roundToInt()
+            val qTouchX = if (qTouchInt > 0) (touchX / 4f).roundToInt() * 4 else -1000
+            val qTouchY = if (qTouchInt > 0) (touchY / 4f).roundToInt() * 4 else -1000
+
+            if (qW == lastW &&
+                qH == lastH &&
+                qCorner == lastCorner &&
+                qBlur == lastBlur &&
+                qStyle == lastStyleOrdinal &&
+                isDark == lastDark &&
+                qTouchX == lastTouchX &&
+                qTouchY == lastTouchY &&
+                qTouchInt == lastTouchInt
+            ) {
+                return cachedEffect
+            }
+
+            lastW = qW
+            lastH = qH
+            lastCorner = qCorner
+            lastBlur = qBlur
+            lastStyleOrdinal = qStyle
+            lastDark = isDark
+            lastTouchX = qTouchX
+            lastTouchY = qTouchY
+            lastTouchInt = qTouchInt
+
+            val safeBlur = blurRadiusPx.coerceIn(0f, 80f)
+            val nativeEffect: RenderEffect? = if (spec.useRefractionShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                buildCachedAgslEffect(
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    cornerRadiusPx = cornerRadiusPx,
+                    blurRadiusPx = safeBlur,
+                    density = density,
+                    spec = spec,
+                    isDark = isDark,
+                    touchX = qTouchX.toFloat(),
+                    touchY = qTouchY.toFloat(),
+                    touchIntensity = qTouchInt / 20f
+                )
+            } else if (safeBlur > 0.5f) {
+                RenderEffect.createBlurEffect(safeBlur, safeBlur, Shader.TileMode.CLAMP)
+            } else {
+                null
+            }
+
+            cachedEffect = nativeEffect?.asComposeRenderEffect()
+            return cachedEffect
+        }
+
+        @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+        private fun buildCachedAgslEffect(
+            widthPx: Float,
+            heightPx: Float,
+            cornerRadiusPx: Float,
+            blurRadiusPx: Float,
+            density: Float,
+            spec: FloatingBarStyleSpec,
+            isDark: Boolean,
+            touchX: Float,
+            touchY: Float,
+            touchIntensity: Float
+        ): RenderEffect? {
+            val blurEffect = if (blurRadiusPx > 0.5f) {
+                RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
+            } else {
+                null
+            }
+            return runCatching {
+                val rs = (shader as? RuntimeShader) ?: RuntimeShader(LIQUID_GLASS_AGSL).also { shader = it }
+                rs.setFloatUniform("resolution", widthPx, heightPx)
+                rs.setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(1f, min(widthPx, heightPx) * 0.5f))
+                rs.setFloatUniform("bezelWidth", spec.bezelWidthDp * density)
+                rs.setFloatUniform("refractionStrength", spec.refractionStrength)
+                rs.setFloatUniform("chromaticDispersion", spec.chromaticDispersionPx * (density / 2.75f).coerceIn(0.6f, 1.5f))
+                rs.setFloatUniform("vibrancy", spec.vibrancySaturation)
+                rs.setFloatUniform("tintAlpha", if (isDark) spec.fillAlphaDark else spec.fillAlphaLight)
+                if (isDark) {
+                    rs.setFloatUniform("tintColor", 0.08f, 0.11f, 0.16f, 1f)
+                } else {
+                    rs.setFloatUniform("tintColor", 0.96f, 0.98f, 1.0f, 1f)
+                }
+                rs.setFloatUniform("touchPos", touchX, touchY)
+                rs.setFloatUniform("touchIntensity", touchIntensity.coerceIn(0f, 1f))
+                rs.setFloatUniform("isDark", if (isDark) 1f else 0f)
+
+                val glassEffect = RenderEffect.createRuntimeShaderEffect(rs, "content")
+                if (blurEffect != null) {
+                    RenderEffect.createChainEffect(glassEffect, blurEffect)
+                } else {
+                    glassEffect
+                }
+            }.getOrElse { blurEffect }
+        }
+    }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun buildLiquidGlassRenderEffect(
@@ -253,108 +391,10 @@ object LiquidGlass {
     }
 
     /**
-     * Applies single-pipeline optical RenderEffect to an Android backdrop View (never foreground text/icons).
-     */
-    fun applyOpticalBackdropEffect(
-        backdropView: View,
-        style: HudBackdropStyle,
-        blurStrength: Float,
-        cornerRadiusPx: Float,
-        density: Float,
-        isDark: Boolean,
-        touchX: Float = -1000f,
-        touchY: Float = -1000f,
-        touchIntensity: Float = 0f
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val spec = FloatingBarStyleSpec.resolve(style)
-        val blurPx = spec.effectiveBlurDp(blurStrength) * density
-        if (spec.style == HudBackdropStyle.SOLID || blurPx <= 0.5f && !spec.useRefractionShader) {
-            backdropView.setRenderEffect(null)
-            return
-        }
-        if (spec.useRefractionShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            backdropView.width > 1 && backdropView.height > 1
-        ) {
-            val effect = buildLiquidGlassRenderEffect(
-                widthPx = backdropView.width.toFloat(),
-                heightPx = backdropView.height.toFloat(),
-                cornerRadiusPx = cornerRadiusPx,
-                blurRadiusPx = blurPx,
-                density = density,
-                spec = spec,
-                isDark = isDark,
-                touchX = touchX,
-                touchY = touchY,
-                touchIntensity = touchIntensity
-            )
-            backdropView.setRenderEffect(effect)
-            return
-        }
-        val blurEffect = if (blurPx > 0.5f) {
-            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-        } else {
-            null
-        }
-        if (blurEffect != null && spec.vibrancySaturation > 1.02f) {
-            val cm = ColorMatrix().apply { setSaturation(spec.vibrancySaturation) }
-            val satEffect = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
-            backdropView.setRenderEffect(RenderEffect.createChainEffect(satEffect, blurEffect))
-        } else {
-            backdropView.setRenderEffect(blurEffect)
-        }
-    }
-
-    /**
-     * Draws Apple's signature dual-arc directional Fresnel specular rim onto an Android Canvas
-     * (used as the crisp optical top rim on API < 33 and as an anti-aliased edge finish on API 33+).
-     */
-    fun drawDualArcFresnelRim(
-        canvas: Canvas,
-        bounds: RectF,
-        cornerRadiusPx: Float,
-        density: Float,
-        isDark: Boolean
-    ) {
-        val strokeW = (1.1f * density).coerceAtLeast(1.5f)
-        val inset = strokeW * 0.5f
-        val rect = RectF(
-            bounds.left + inset,
-            bounds.top + inset,
-            bounds.right - inset,
-            bounds.bottom - inset
-        )
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokeW
-            shader = LinearGradient(
-                rect.left, rect.top, rect.right, rect.bottom,
-                if (isDark) {
-                    intArrayOf(
-                        android.graphics.Color.argb(195, 255, 255, 255),
-                        android.graphics.Color.argb(32, 255, 255, 255),
-                        android.graphics.Color.argb(26, 180, 212, 255),
-                        android.graphics.Color.argb(115, 210, 232, 255)
-                    )
-                } else {
-                    intArrayOf(
-                        android.graphics.Color.argb(242, 255, 255, 255),
-                        android.graphics.Color.argb(65, 255, 255, 255),
-                        android.graphics.Color.argb(45, 210, 228, 255),
-                        android.graphics.Color.argb(150, 255, 255, 255)
-                    )
-                },
-                floatArrayOf(0f, 0.38f, 0.68f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, paint)
-    }
-
-    /**
      * Compose modifier for floating chrome (bottom nav pill, preview pill, floating toolbars)
      * that refracts the real sibling [LocalLiquidGlassBackdrop] GraphicsLayer underneath
-     * without ever blurring foreground icons or text.
+     * without ever blurring foreground icons or text, with cached AGSL shaders and
+     * lightweight touch-reactive optical specular glide.
      */
     fun Modifier.liquidGlassChrome(
         style: HudBackdropStyle,
@@ -364,12 +404,18 @@ object LiquidGlass {
         darkTheme: Boolean,
         solidColor: Color,
         solidBorder: Color,
-        accentTintColor: Color
+        accentTintColor: Color,
+        enableTouchSpecular: Boolean = true
     ): Modifier = composed {
         val backdrop = LocalLiquidGlassBackdrop.current
         val spec = remember(style) { FloatingBarStyleSpec.resolve(style) }
         var myPosInRoot by remember { mutableStateOf(Offset.Zero) }
         val glassLayer = rememberGraphicsLayer()
+        val effectHolder = remember { CachedRenderEffectHolder() }
+
+        var touchPos by remember { mutableStateOf(Offset(-1000f, -1000f)) }
+        val touchIntensity = remember { Animatable(0f) }
+        val scope = rememberCoroutineScope()
 
         if (style == HudBackdropStyle.SOLID) {
             return@composed this
@@ -395,41 +441,76 @@ object LiquidGlass {
             HudBackdropStyle.SOLID -> solidColor
         }
 
-        val rimBrush = when (style) {
-            HudBackdropStyle.LIQUID_GLASS -> if (darkTheme) {
-                Brush.linearGradient(
-                    0.0f to Color(0xC8FFFFFF),
-                    0.38f to Color(0x22FFFFFF),
-                    0.68f to Color(0x1EAAC8FF),
-                    1.0f to Color(0x78C8E0FF)
+        val rimBrush = remember(style, darkTheme, accentTintColor, solidBorder) {
+            when (style) {
+                HudBackdropStyle.LIQUID_GLASS -> if (darkTheme) {
+                    Brush.linearGradient(
+                        0.0f to Color(0xD2FFFFFF),
+                        0.38f to Color(0x26FFFFFF),
+                        0.68f to Color(0x22AAC8FF),
+                        1.0f to Color(0x82C8E0FF)
+                    )
+                } else {
+                    Brush.linearGradient(
+                        0.0f to Color(0xFAFFFFFF),
+                        0.38f to Color(0x4AFFFFFF),
+                        0.68f to Color(0x36C8DCFF),
+                        1.0f to Color(0xA6FFFFFF)
+                    )
+                }
+                HudBackdropStyle.TINTED -> Brush.linearGradient(
+                    listOf(
+                        accentTintColor.copy(alpha = 0.72f),
+                        Color.White.copy(alpha = if (darkTheme) 0.28f else 0.60f)
+                    )
                 )
-            } else {
-                Brush.linearGradient(
-                    0.0f to Color(0xF5FFFFFF),
-                    0.38f to Color(0x45FFFFFF),
-                    0.68f to Color(0x30C8DCFF),
-                    1.0f to Color(0x9CFFFFFF)
+                HudBackdropStyle.FROSTED -> Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (darkTheme) 0.26f else 0.78f),
+                        Color.White.copy(alpha = if (darkTheme) 0.14f else 0.45f)
+                    )
                 )
+                HudBackdropStyle.SOLID -> Brush.linearGradient(listOf(solidBorder, solidBorder))
             }
-            HudBackdropStyle.TINTED -> Brush.linearGradient(
-                listOf(
-                    accentTintColor.copy(alpha = 0.72f),
-                    Color.White.copy(alpha = if (darkTheme) 0.28f else 0.60f)
-                )
-            )
-            HudBackdropStyle.FROSTED -> Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = if (darkTheme) 0.24f else 0.75f),
-                    Color.White.copy(alpha = if (darkTheme) 0.14f else 0.45f)
-                )
-            )
-            HudBackdropStyle.SOLID -> Brush.linearGradient(listOf(solidBorder, solidBorder))
+        }
+
+        val touchModifier = if (enableTouchSpecular && spec.useRefractionShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val first = event.changes.firstOrNull() ?: continue
+                        when {
+                            first.changedToDownIgnoreConsumed() -> {
+                                touchPos = first.position
+                                scope.launch {
+                                    touchIntensity.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 700f))
+                                }
+                            }
+                            first.changedToUpIgnoreConsumed() -> {
+                                scope.launch {
+                                    touchIntensity.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 360f))
+                                }
+                            }
+                            first.pressed -> {
+                                val next = first.position
+                                if (abs(next.x - touchPos.x) > 3f || abs(next.y - touchPos.y) > 3f) {
+                                    touchPos = next
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Modifier
         }
 
         this
             .onGloballyPositioned { coords: LayoutCoordinates ->
                 myPosInRoot = coords.positionInRoot()
             }
+            .then(touchModifier)
             .clip(shape)
             .drawBehind {
                 val cornerPx = min(cornerRadius.toPx(), min(size.width, size.height) * 0.5f)
@@ -448,22 +529,18 @@ object LiquidGlass {
                         }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val nativeEffect = if (spec.useRefractionShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            buildLiquidGlassRenderEffect(
-                                widthPx = size.width,
-                                heightPx = size.height,
-                                cornerRadiusPx = cornerPx,
-                                blurRadiusPx = blurPx,
-                                density = density,
-                                spec = spec,
-                                isDark = darkTheme
-                            )
-                        } else if (blurPx > 0.5f) {
-                            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-                        } else {
-                            null
-                        }
-                        glassLayer.renderEffect = nativeEffect?.asComposeRenderEffect()
+                        glassLayer.renderEffect = effectHolder.getOrBuild(
+                            widthPx = size.width,
+                            heightPx = size.height,
+                            cornerRadiusPx = cornerPx,
+                            blurRadiusPx = blurPx,
+                            density = density,
+                            spec = spec,
+                            isDark = darkTheme,
+                            touchX = touchPos.x,
+                            touchY = touchPos.y,
+                            touchIntensity = touchIntensity.value
+                        )
                     }
                     clipRect {
                         drawLayer(glassLayer)
@@ -508,56 +585,65 @@ object LiquidGlass {
     }
 
     /**
-     * Kept for lightweight floating surfaces that don't have a sibling backdrop capture host.
+     * Tier-2 ultra-lightweight optical Liquid Glass surface for scrolling cards, segmented controls,
+     * and chips app-wide when App-wide Liquid Glass is enabled.
+     * Uses pure GPU Brush + dual-arc directional Fresnel specular rim (zero RenderEffect blur passes)
+     * so scrolling stays locked at 120Hz with zero battery penalty or visual glitches.
      */
     fun Modifier.liquidGlassSurface(
         enabled: Boolean,
         shape: Shape,
         darkTheme: Boolean,
         fallbackColor: Color,
-        fallbackBorder: Color
+        fallbackBorder: Color,
+        elevated: Boolean = false
     ): Modifier {
         if (!enabled) {
             return this
+                .clip(shape)
                 .background(fallbackColor, shape)
                 .border(1.dp, fallbackBorder, shape)
         }
         val fillBrush = if (darkTheme) {
             Brush.verticalGradient(
                 listOf(
-                    Color(0x36FFFFFF),
-                    Color(0x16B8D4FF),
-                    Color(0x240C1424)
+                    Color(if (elevated) 0x2EFFFFFF else 0x1EFFFFFF),
+                    Color(if (elevated) 0x18B8D4FF else 0x10A8C7FA),
+                    Color(if (elevated) 0x2A0F1522 else 0x200D121D)
                 )
             )
         } else {
             Brush.verticalGradient(
                 listOf(
-                    Color(0xD4FFFFFF),
-                    Color(0x88E4F0FF),
-                    Color(0xB4FFFFFF)
+                    Color(if (elevated) 0xEAFFFFFF else 0xD8FFFFFF),
+                    Color(if (elevated) 0xB8EEF4FF else 0xA8EBF2FF),
+                    Color(if (elevated) 0xDCFFFFFF else 0xC8FFFFFF)
                 )
             )
         }
         val rimBrush = if (darkTheme) {
             Brush.linearGradient(
-                listOf(
-                    Color(0xB0FFFFFF),
-                    Color(0x20FFFFFF),
-                    Color(0x667CACF8)
-                )
+                0.0f to Color(0x88FFFFFF),
+                0.40f to Color(0x1EFFFFFF),
+                0.72f to Color(0x1AA8C7FA),
+                1.0f to Color(0x52B8D4FF)
             )
         } else {
             Brush.linearGradient(
-                listOf(
-                    Color(0xF5FFFFFF),
-                    Color(0x48FFFFFF),
-                    Color(0x701B6EF3)
-                )
+                0.0f to Color(0xF5FFFFFF),
+                0.40f to Color(0x50FFFFFF),
+                0.72f to Color(0x34B8D0F5),
+                1.0f to Color(0x88FFFFFF)
             )
         }
+        val outerHairline = if (darkTheme) Color.Transparent else Color.Black.copy(alpha = 0.08f)
         return this
+            .clip(shape)
             .background(fillBrush, shape)
-            .border(1.1.dp, rimBrush, shape)
+            .then(
+                if (outerHairline != Color.Transparent) Modifier.border(0.75.dp, outerHairline, shape)
+                else Modifier
+            )
+            .border(1.dp, rimBrush, shape)
     }
 }

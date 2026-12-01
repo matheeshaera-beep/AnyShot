@@ -13,6 +13,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,9 +62,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.R
-import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.data.HudBackdropStyle
+import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.ui.components.LiquidGlass.liquidGlassChrome
+import com.anyshot.app.ui.components.LiquidGlass.liquidGlassSurface
 import com.anyshot.app.ui.theme.JetBrainsMonoFamily
 import com.anyshot.app.ui.theme.LocalIsDarkTheme
 import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
@@ -118,9 +120,8 @@ private fun AppTabIcon(
 }
 
 /**
- * Zenith-style Floating Pill Navigation Bar with subtle bottom gradient scrim so scrolled
- * cards never visually clash with the pill.
- * Active tab expands into a tonal pill with icon + label; inactive tabs stay compact icon-only.
+ * Zenith-style Floating Pill Navigation Bar with Apple iOS 26 Liquid Glass refraction,
+ * touch-reactive optical specular glide, luminous active glass pill, and calm low-overshoot springs.
  */
 @Composable
 fun FloatingNavDock(
@@ -140,6 +141,22 @@ fun FloatingNavDock(
 
     val glassOn = LocalLiquidGlassEnabled.current
     val darkOn = LocalIsDarkTheme.current
+    val activeGlassRim = remember(darkOn) {
+        if (darkOn) {
+            Brush.linearGradient(
+                0.0f to Color(0x90FFFFFF),
+                0.5f to Color(0x1EFFFFFF),
+                1.0f to Color(0x50A8C7FA)
+            )
+        } else {
+            Brush.linearGradient(
+                0.0f to Color(0xF5FFFFFF),
+                0.5f to Color(0x40FFFFFF),
+                1.0f to Color(0x6690B8F8)
+            )
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -163,7 +180,8 @@ fun FloatingNavDock(
                     darkTheme = darkOn,
                     solidColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     solidBorder = MaterialTheme.colorScheme.outlineVariant,
-                    accentTintColor = MaterialTheme.colorScheme.primaryContainer
+                    accentTintColor = MaterialTheme.colorScheme.primaryContainer,
+                    enableTouchSpecular = true
                 )
             } else {
                 Modifier
@@ -177,20 +195,26 @@ fun FloatingNavDock(
                 AppTab.entries.forEach { tab ->
                     val selected = tab == selectedTab
                     val label = stringResource(tab.labelRes)
+                    val targetPillBg = when {
+                        !selected -> Color.Transparent
+                        glassOn && darkOn -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                        glassOn && !darkOn -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.86f)
+                        else -> MaterialTheme.colorScheme.primaryContainer
+                    }
                     val pillBgState = animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        targetValue = targetPillBg,
                         animationSpec = ZenithSprings.ExpressiveColor,
                         label = "dock_bg"
                     )
                     val iconScaleState = animateFloatAsState(
-                        targetValue = if (selected) 1.06f else 0.96f,
+                        targetValue = if (selected) 1.04f else 0.96f,
                         animationSpec = ZenithSprings.ExpressiveFastSpatial,
                         label = "dock_icon_scale"
                     )
                     val contentColor = when {
                         selected -> MaterialTheme.colorScheme.onPrimaryContainer
-                        glassOn && !darkOn -> Color(0xFF1F242D).copy(alpha = 0.80f)
-                        glassOn && darkOn -> Color.White.copy(alpha = 0.84f)
+                        glassOn && !darkOn -> Color(0xFF141821)
+                        glassOn && darkOn -> Color.White.copy(alpha = 0.92f)
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
 
@@ -199,9 +223,13 @@ fun FloatingNavDock(
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .drawBehind { drawRect(pillBgState.value) }
+                            .then(
+                                if (selected && glassOn) Modifier.border(0.9.dp, activeGlassRim, CircleShape)
+                                else Modifier
+                            )
                             .testTag(tab.testTag)
                             .zenithBounceClickable(
-                                pressedScale = 0.93f,
+                                pressedScale = 0.94f,
                                 onClick = { onSelectTab(tab) }
                             )
                             .padding(horizontal = if (selected) 16.dp else 13.dp, vertical = 12.dp),
@@ -223,9 +251,11 @@ fun FloatingNavDock(
                         AnimatedVisibility(
                             visible = selected,
                             enter = fadeIn() + expandHorizontally(
-                                animationSpec = spring(dampingRatio = 0.74f, stiffness = 460f)
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 480f)
                             ),
-                            exit = fadeOut() + shrinkHorizontally()
+                            exit = fadeOut() + shrinkHorizontally(
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f)
+                            )
                         ) {
                             Text(
                                 text = label,
@@ -292,11 +322,18 @@ fun NativeSectionCard(
     contentPadding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val glassOn = LocalLiquidGlassEnabled.current
+    val darkOn = LocalIsDarkTheme.current
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(SectionCardShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .liquidGlassSurface(
+                enabled = glassOn,
+                shape = SectionCardShape,
+                darkTheme = darkOn,
+                fallbackColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                fallbackBorder = Color.Transparent
+            )
             .padding(contentPadding),
         content = content
     )

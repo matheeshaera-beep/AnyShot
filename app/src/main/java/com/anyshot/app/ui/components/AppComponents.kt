@@ -62,7 +62,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.R
 import com.anyshot.app.data.ThumbnailCache
-import com.anyshot.app.ui.components.LiquidGlass.liquidGlassSurface
+import com.anyshot.app.data.HudBackdropStyle
+import com.anyshot.app.ui.components.LiquidGlass.liquidGlassChrome
 import com.anyshot.app.ui.theme.JetBrainsMonoFamily
 import com.anyshot.app.ui.theme.LocalIsDarkTheme
 import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
@@ -137,29 +138,32 @@ fun FloatingNavDock(
         )
     }
 
+    val glassOn = LocalLiquidGlassEnabled.current
+    val darkOn = LocalIsDarkTheme.current
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(scrimBrush)
+            .then(if (glassOn) Modifier else Modifier.background(scrimBrush))
             .navigationBarsPadding()
             .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        val glassOn = LocalLiquidGlassEnabled.current
-        val darkOn = LocalIsDarkTheme.current
         Surface(
             shape = CircleShape,
             color = if (glassOn) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
             tonalElevation = if (glassOn) 0.dp else 6.dp,
-            shadowElevation = if (glassOn) 12.dp else 6.dp,
+            shadowElevation = if (glassOn) 0.dp else 6.dp,
             border = if (glassOn) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = if (glassOn) {
-                Modifier.liquidGlassSurface(
-                    enabled = true,
+                Modifier.liquidGlassChrome(
+                    style = HudBackdropStyle.LIQUID_GLASS,
+                    blurStrength = 0.85f,
                     shape = CircleShape,
+                    cornerRadius = 32.dp,
                     darkTheme = darkOn,
-                    fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    fallbackBorder = MaterialTheme.colorScheme.outlineVariant
+                    solidColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    solidBorder = MaterialTheme.colorScheme.outlineVariant,
+                    accentTintColor = MaterialTheme.colorScheme.primaryContainer
                 )
             } else {
                 Modifier

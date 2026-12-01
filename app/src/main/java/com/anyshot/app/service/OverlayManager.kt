@@ -24,7 +24,13 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
+import android.graphics.Canvas
+import android.graphics.RectF
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
 import com.anyshot.app.data.HudBackdropStyle
+import com.anyshot.app.ui.components.FloatingBarStyleSpec
 import com.anyshot.app.ui.components.LiquidGlass
 import android.view.VelocityTracker
 import android.view.View
@@ -322,46 +328,41 @@ class OverlayManager(
         currentWinY = initY
 
         val blurStrength = settings.hudBlurStrength.coerceIn(0f, 1f)
+        val styleSpec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle)
         val pillBackground = when (settings.hudBackdropStyle) {
             HudBackdropStyle.LIQUID_GLASS -> GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 if (isDark) {
                     intArrayOf(
-                        Color.argb((84 + (blurStrength * 36)).roundToInt(), 56, 82, 128),
-                        Color.argb((66 + (blurStrength * 30)).roundToInt(), 20, 28, 44),
-                        Color.argb((88 + (blurStrength * 34)).roundToInt(), 14, 22, 38)
+                        Color.argb((styleSpec.fillAlphaDark * 255f).roundToInt(), 36, 48, 72),
+                        Color.argb(((styleSpec.fillAlphaDark * 0.72f) * 255f).roundToInt(), 16, 22, 34),
+                        Color.argb((styleSpec.fillAlphaDark * 255f).roundToInt(), 12, 18, 28)
                     )
                 } else {
                     intArrayOf(
-                        Color.argb((180 + (blurStrength * 35)).roundToInt(), 255, 255, 255),
-                        Color.argb((148 + (blurStrength * 32)).roundToInt(), 224, 238, 255),
-                        Color.argb((175 + (blurStrength * 35)).roundToInt(), 245, 250, 255)
+                        Color.argb(((styleSpec.fillAlphaLight + 0.14f) * 255f).roundToInt(), 255, 255, 255),
+                        Color.argb((styleSpec.fillAlphaLight * 255f).roundToInt(), 236, 245, 255),
+                        Color.argb(((styleSpec.fillAlphaLight + 0.10f) * 255f).roundToInt(), 248, 252, 255)
                     )
                 }
             ).apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = pillCornerPx
-                val stroke = (rimStrokePx * 1.4f).roundToInt().coerceAtLeast(2)
-                setStroke(stroke, if (isDark) Color.argb(150, 255, 255, 255) else Color.argb(235, 255, 255, 255))
             }
             HudBackdropStyle.FROSTED -> GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = pillCornerPx
-                val frostAlpha = (140 + (blurStrength * 55)).roundToInt().coerceIn(120, 210)
+                val frostAlpha = ((if (isDark) styleSpec.fillAlphaDark else styleSpec.fillAlphaLight) * 255f).roundToInt()
                 setColor(
-                    Color.argb(
-                        frostAlpha,
-                        Color.red(palette.surfaceContainerHigh),
-                        Color.green(palette.surfaceContainerHigh),
-                        Color.blue(palette.surfaceContainerHigh)
-                    )
+                    if (isDark) Color.argb(frostAlpha, 24, 26, 32)
+                    else Color.argb(frostAlpha, 244, 245, 248)
                 )
-                setStroke(rimStrokePx, if (isDark) Color.argb(95, 255, 255, 255) else Color.argb(170, 255, 255, 255))
+                setStroke(rimStrokePx, if (isDark) Color.argb(68, 255, 255, 255) else Color.argb(180, 255, 255, 255))
             }
             HudBackdropStyle.TINTED -> GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = pillCornerPx
-                val tintAlpha = (170 + (blurStrength * 45)).roundToInt().coerceIn(155, 225)
+                val tintAlpha = ((if (isDark) styleSpec.fillAlphaDark else styleSpec.fillAlphaLight) * 255f).roundToInt()
                 setColor(
                     Color.argb(
                         tintAlpha,
@@ -370,13 +371,13 @@ class OverlayManager(
                         Color.blue(palette.primaryContainer)
                     )
                 )
-                val stroke = (rimStrokePx * 1.3f).roundToInt().coerceAtLeast(2)
-                setStroke(stroke, Color.argb(150, Color.red(palette.primary), Color.green(palette.primary), Color.blue(palette.primary)))
+                val stroke = (rimStrokePx * 1.25f).roundToInt().coerceAtLeast(2)
+                setStroke(stroke, Color.argb(140, Color.red(palette.primary), Color.green(palette.primary), Color.blue(palette.primary)))
             }
             HudBackdropStyle.SOLID -> GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = pillCornerPx
-                setColor(palette.surfaceContainerHigh)
+                setColor(if (isDark) Color.rgb(20, 20, 24) else palette.surfaceContainerHigh)
                 setStroke(rimStrokePx, palette.outlineVariant)
             }
         }
@@ -560,8 +561,16 @@ class OverlayManager(
         val thumbBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = thumbCornerPx
-            setColor(palette.surfaceContainerHighest)
-            setStroke(rimStrokePx, palette.outlineVariant)
+            if (styleSpec.useMonolithicTransparentPods) {
+                setColor(Color.TRANSPARENT)
+                setStroke(
+                    (density * 0.75f).roundToInt().coerceAtLeast(1),
+                    if (isDark) Color.argb(72, 255, 255, 255) else Color.argb(90, 0, 0, 0)
+                )
+            } else {
+                setColor(palette.surfaceContainerHighest)
+                setStroke(rimStrokePx, palette.outlineVariant)
+            }
         }
         val thumbOutlineProvider = RoundedRectOutlineProvider(thumbCornerPx)
         val thumbCard = FrameLayout(themedContext).apply {
@@ -710,10 +719,26 @@ class OverlayManager(
             tintColor: Int,
             onClick: (FrameLayout, ImageView) -> Unit
         ): FrameLayout {
-            val drawable = pillDrawable(bgColor, dims.podCornerPx)
+            // Monolithic glass surface: eliminate overlapping opaque sub-panels ("different light panels" glitch)
+            val resolvedBg = if (styleSpec.useMonolithicTransparentPods) {
+                if (bgColor == palette.surfaceContainerHighest) {
+                    Color.TRANSPARENT
+                } else {
+                    val podAlpha = (styleSpec.podTintAlpha * 255f).roundToInt().coerceIn(0, 64)
+                    Color.argb(podAlpha, Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor))
+                }
+            } else {
+                bgColor
+            }
+            val resolvedTint = if (styleSpec.useMonolithicTransparentPods && bgColor == palette.surfaceContainerHighest) {
+                if (isDark) Color.WHITE else Color.rgb(20, 24, 34)
+            } else {
+                tintColor
+            }
+            val drawable = pillDrawable(resolvedBg, dims.podCornerPx)
             val iv = ImageView(themedContext).apply {
                 setImageResource(iconRes)
-                imageTintList = ColorStateList.valueOf(tintColor)
+                imageTintList = ColorStateList.valueOf(resolvedTint)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             val pod = FrameLayout(themedContext).apply {
@@ -1124,14 +1149,29 @@ class OverlayManager(
         )
 
         val glassOutlineProvider = RoundedRectOutlineProvider(pillCornerPx)
+        backdropView.visibility = View.GONE
+        val fresnelRimView = if (styleSpec.useDualArcFresnelRim) {
+            object : View(themedContext) {
+                private val boundsF = RectF()
+                override fun onDraw(canvas: Canvas) {
+                    if (width > 2 && height > 2) {
+                        boundsF.set(0f, 0f, width.toFloat(), height.toFloat())
+                        LiquidGlass.drawDualArcFresnelRim(canvas, boundsF, dims.pillCornerPx, density, isDark)
+                    }
+                }
+            }.apply {
+                isClickable = false
+                isFocusable = false
+            }
+        } else null
+
         val glassHost = FrameLayout(themedContext).apply {
             outlineProvider = glassOutlineProvider
             clipToOutline = true
-            elevation = dp(10f, density).toFloat()
+            elevation = if (styleSpec.shadowElevationDp > 0f) dp(styleSpec.shadowElevationDp, density).toFloat() else 0f
             if (!isVertical) {
                 minimumWidth = horizontalBarWidthPx
             }
-            addView(backdropView, FrameLayout.LayoutParams(0, 0))
             addView(
                 root,
                 FrameLayout.LayoutParams(
@@ -1139,6 +1179,12 @@ class OverlayManager(
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             )
+            if (fresnelRimView != null) {
+                addView(
+                    fresnelRimView,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
         }
 
         // Smooth live in-place pinch resizing without tearing down or recreating the Dialog
@@ -1269,12 +1315,7 @@ class OverlayManager(
         win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && settings.hudBackdropStyle != HudBackdropStyle.SOLID) {
             win.setBackgroundDrawable(pillBackground)
-            val liveBlurPx = when (settings.hudBackdropStyle) {
-                HudBackdropStyle.LIQUID_GLASS -> (76f * blurStrength).roundToInt().coerceIn(0, 80)
-                HudBackdropStyle.FROSTED -> (58f * blurStrength).roundToInt().coerceIn(0, 72)
-                HudBackdropStyle.TINTED -> (36f * blurStrength).roundToInt().coerceIn(0, 48)
-                HudBackdropStyle.SOLID -> 0
-            }
+            val liveBlurPx = (styleSpec.effectiveBlurDp(blurStrength) * density).roundToInt().coerceIn(0, 96)
             runCatching { win.setBackgroundBlurRadius(liveBlurPx) }
         } else {
             win.setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
@@ -1312,37 +1353,32 @@ class OverlayManager(
             if (!isVertical && win.attributes.width != horizontalBarWidthPx) {
                 win.setLayout(horizontalBarWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
-            // Apply Liquid Glass / Frosted / Tinted / Solid backdrop effect on GPU
-            val blurPx = when (settings.hudBackdropStyle) {
-                HudBackdropStyle.SOLID -> 0f
-                HudBackdropStyle.TINTED -> 14f * settings.hudBlurStrength
-                HudBackdropStyle.FROSTED -> 34f * settings.hudBlurStrength
-                HudBackdropStyle.LIQUID_GLASS -> 42f * settings.hudBlurStrength
-            }
-            glassHost.post {
-                LiquidGlass.applyToView(
-                    view = backdropView,
-                    blurRadiusPx = blurPx,
-                    cornerRadiusPx = 28f * density,
-                    liquidMode = settings.hudBackdropStyle == HudBackdropStyle.LIQUID_GLASS
-                )
-            }
-            // Silky GPU hardware-layer spring entrance (zero per-frame WindowManager IPC)
+            // Silky 120Hz AndroidX SpringAnimation entrance (zero per-frame WindowManager IPC, zero double-blur)
             applyWindowFrame(currentWinX, currentWinY, 1f)
             glassHost.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             glassHost.alpha = 0f
-            glassHost.scaleX = 0.88f
-            glassHost.scaleY = 0.88f
+            glassHost.scaleX = 0.90f
+            glassHost.scaleY = 0.90f
             glassHost.translationY = if (slideFromTop) -enterSlidePx else enterSlidePx
-            glassHost.animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .translationY(0f)
-                .setDuration(240L)
-                .setInterpolator(OvershootInterpolator(1.12f))
-                .withEndAction { glassHost.setLayerType(View.LAYER_TYPE_NONE, null) }
-                .start()
+            glassHost.animate().alpha(1f).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
+            val springScaleX = SpringAnimation(glassHost, DynamicAnimation.SCALE_X, 1f).apply {
+                spring.stiffness = 620f
+                spring.dampingRatio = 0.76f
+            }
+            val springScaleY = SpringAnimation(glassHost, DynamicAnimation.SCALE_Y, 1f).apply {
+                spring.stiffness = 620f
+                spring.dampingRatio = 0.76f
+            }
+            val springTransY = SpringAnimation(glassHost, DynamicAnimation.TRANSLATION_Y, 0f).apply {
+                spring.stiffness = 620f
+                spring.dampingRatio = 0.76f
+                addEndListener { _, _, _, _ ->
+                    glassHost.setLayerType(View.LAYER_TYPE_NONE, null)
+                }
+            }
+            springScaleX.start()
+            springScaleY.start()
+            springTransY.start()
             startCountdown(timeoutMs)
         } catch (_: Exception) {
             dismissOverlay(notifyClosed = true)

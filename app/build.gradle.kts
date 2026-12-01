@@ -128,6 +128,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.biometric)
+  implementation(libs.androidx.dynamicanimation)
   implementation(libs.coil.compose)
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)

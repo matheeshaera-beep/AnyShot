@@ -132,13 +132,8 @@ fun ExpressiveGroupedCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .liquidGlassSurface(
-                enabled = LocalLiquidGlassEnabled.current,
-                shape = shape,
-                darkTheme = LocalIsDarkTheme.current,
-                fallbackColor = containerColor,
-                fallbackBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-            )
+            .background(containerColor, shape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f), shape)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         content = content
     )

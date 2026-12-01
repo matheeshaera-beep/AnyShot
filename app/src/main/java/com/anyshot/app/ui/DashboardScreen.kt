@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anyshot.app.ui.components.AdaptiveNavRail
 import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
+import com.anyshot.app.ui.components.LiquidGlassBackdropHost
 import com.anyshot.app.ui.screens.ControlCenterScreen
 import com.anyshot.app.ui.screens.HudPositionPreviewScreen
 import com.anyshot.app.ui.screens.OnboardingSheet
@@ -380,36 +381,11 @@ fun DashboardScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         val liquidGlassOn = LocalLiquidGlassEnabled.current
-        val darkThemeOn = LocalIsDarkTheme.current
-        val bgBase = MaterialTheme.colorScheme.background
-        val bgPrimary = MaterialTheme.colorScheme.primary
-        val bgTertiary = MaterialTheme.colorScheme.tertiary
-        val rootBgModifier = if (liquidGlassOn) {
-            Modifier.background(
-                Brush.linearGradient(
-                    colors = if (darkThemeOn) {
-                        listOf(
-                            bgPrimary.copy(alpha = 0.24f),
-                            bgBase,
-                            bgTertiary.copy(alpha = 0.18f)
-                        )
-                    } else {
-                        listOf(
-                            bgPrimary.copy(alpha = 0.16f),
-                            Color(0xFFEEF4FF),
-                            bgTertiary.copy(alpha = 0.14f)
-                        )
-                    }
-                )
-            )
-        } else {
-            Modifier.background(bgBase)
-        }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .then(rootBgModifier)
+                .background(MaterialTheme.colorScheme.background)
         ) {
             val useNavRail = maxWidth >= 700.dp
 
@@ -430,7 +406,10 @@ fun DashboardScreen(
                     )
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                LiquidGlassBackdropHost(
+                    modifier = Modifier.weight(1f).fillMaxSize(),
+                    captureEnabled = liquidGlassOn && !useNavRail,
+                    backdropContent = {
                     AnimatedContent(
                         targetState = selectedTab,
                         transitionSpec = {
@@ -539,14 +518,17 @@ fun DashboardScreen(
                         }
                     }
 
-                    if (!useNavRail) {
-                        FloatingNavDock(
-                            selectedTab = selectedTab,
-                            onSelectTab = handleSelectTab,
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                        )
+                    },
+                    floatingOverlay = {
+                        if (!useNavRail) {
+                            FloatingNavDock(
+                                selectedTab = selectedTab,
+                                onSelectTab = handleSelectTab,
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
+                        }
                     }
-                }
+                )
             }
         }
     }

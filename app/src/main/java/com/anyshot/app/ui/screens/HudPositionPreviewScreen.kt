@@ -64,9 +64,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.R
+import androidx.compose.ui.graphics.Brush
 import com.anyshot.app.data.AppSettings
+import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.data.UserPreferences
+import com.anyshot.app.ui.components.FloatingBarStyleSpec
+import com.anyshot.app.ui.components.LiquidGlass.liquidGlassChrome
+import com.anyshot.app.ui.components.LiquidGlassBackdropHost
+import com.anyshot.app.ui.theme.LocalIsDarkTheme
 import kotlin.math.roundToInt
 
 /**
@@ -204,53 +210,79 @@ fun HudPositionPreviewScreen(
                                 }
                             }
                     ) {
-                        // Subtle safe-area dashed frame & alignment guides
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
-                            drawRoundRect(
-                                color = outlineColor.copy(alpha = 0.55f),
-                                topLeft = Offset(marginPx, marginPx),
-                                size = androidx.compose.ui.geometry.Size(
-                                    (size.width - marginPx * 2).coerceAtLeast(1f),
-                                    (size.height - marginPx * 2).coerceAtLeast(1f)
-                                ),
-                                cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
-                                style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash)
-                            )
-                            drawLine(
-                                color = guideColor,
-                                start = Offset(size.width / 2f, marginPx),
-                                end = Offset(size.width / 2f, size.height - marginPx),
-                                strokeWidth = 1.dp.toPx(),
-                                pathEffect = dash
-                            )
-                        }
+                        LiquidGlassBackdropHost(
+                            modifier = Modifier.fillMaxSize(),
+                            captureEnabled = settings.hudBackdropStyle != HudBackdropStyle.SOLID,
+                            backdropContent = {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(
+                                                Color(0xFF1D4ED8).copy(alpha = 0.28f),
+                                                Color(0xFF9333EA).copy(alpha = 0.22f),
+                                                Color(0xFF0EA5E9).copy(alpha = 0.26f)
+                                            )
+                                        )
+                                    )
+                                    drawCircle(
+                                        color = Color(0xFF38BDF8).copy(alpha = 0.35f),
+                                        radius = size.minDimension * 0.32f,
+                                        center = Offset(size.width * 0.22f, size.height * 0.28f)
+                                    )
+                                    drawCircle(
+                                        color = Color(0xFFF472B6).copy(alpha = 0.32f),
+                                        radius = size.minDimension * 0.34f,
+                                        center = Offset(size.width * 0.78f, size.height * 0.72f)
+                                    )
+                                    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 12f), 0f)
+                                    drawRoundRect(
+                                        color = outlineColor.copy(alpha = 0.55f),
+                                        topLeft = Offset(marginPx, marginPx),
+                                        size = androidx.compose.ui.geometry.Size(
+                                            (size.width - marginPx * 2).coerceAtLeast(1f),
+                                            (size.height - marginPx * 2).coerceAtLeast(1f)
+                                        ),
+                                        cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
+                                        style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash)
+                                    )
+                                    drawLine(
+                                        color = guideColor,
+                                        start = Offset(size.width / 2f, marginPx),
+                                        end = Offset(size.width / 2f, size.height - marginPx),
+                                        strokeWidth = 1.dp.toPx(),
+                                        pathEffect = dash
+                                    )
+                                }
 
-                        Text(
-                            text = if (hasCustomPlacement) {
-                                "Custom · ${(normX * 100).roundToInt()}%, ${(normY * 100).roundToInt()}%"
-                            } else {
-                                "Preset · ${hudPosition.label}"
+                                Text(
+                                    text = if (hasCustomPlacement) {
+                                        "Custom · ${(normX * 100).roundToInt()}%, ${(normY * 100).roundToInt()}% · ${settings.hudBackdropStyle.label}"
+                                    } else {
+                                        "Preset · ${hudPosition.label} · ${settings.hudBackdropStyle.label}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 18.dp)
+                                )
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 18.dp)
+                            floatingOverlay = {
+                                Box(
+                                    modifier = Modifier
+                                        .offset { IntOffset(offsetX, offsetY) }
+                                        .onSizeChanged { barSize = it }
+                                        .testTag("hud_preview_draggable_pill")
+                                ) {
+                                    ExpressiveHudReplicaPill(
+                                        scale = scale,
+                                        isVertical = isVertical,
+                                        backdropStyle = settings.hudBackdropStyle,
+                                        blurStrength = settings.hudBlurStrength
+                                    )
+                                }
+                            }
                         )
-
-                        // Material 3 Expressive Floating Bar Replica
-                        Box(
-                            modifier = Modifier
-                                .offset { IntOffset(offsetX, offsetY) }
-                                .onSizeChanged { barSize = it }
-                                .testTag("hud_preview_draggable_pill")
-                        ) {
-                            ExpressiveHudReplicaPill(
-                                scale = scale,
-                                isVertical = isVertical
-                            )
-                        }
                     }
                 }
 
@@ -358,7 +390,9 @@ fun HudPositionPreviewScreen(
 @Composable
 private fun ExpressiveHudReplicaPill(
     scale: Float,
-    isVertical: Boolean
+    isVertical: Boolean,
+    backdropStyle: HudBackdropStyle = HudBackdropStyle.LIQUID_GLASS,
+    blurStrength: Float = 0.75f
 ) {
     val pad = (9f * scale).dp
     val podCorner = (15f * scale).dp
@@ -368,12 +402,22 @@ private fun ExpressiveHudReplicaPill(
     val iconSize = (18f * scale).dp
     val padH = pad
     val padV = pad
+    val isDark = LocalIsDarkTheme.current
+    val spec = remember(backdropStyle) { FloatingBarStyleSpec.resolve(backdropStyle) }
+    val pillShape = RoundedCornerShape(pillCorner)
+    val podBgAlpha = if (spec.useMonolithicTransparentPods) spec.podTintAlpha else 1f
 
-    Surface(
-        shape = RoundedCornerShape(pillCorner),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 6.dp
+    Box(
+        modifier = Modifier.liquidGlassChrome(
+            style = backdropStyle,
+            blurStrength = blurStrength,
+            shape = pillShape,
+            cornerRadius = pillCorner,
+            darkTheme = isDark,
+            solidColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            solidBorder = MaterialTheme.colorScheme.outlineVariant,
+            accentTintColor = MaterialTheme.colorScheme.primaryContainer
+        )
     ) {
         Column(
             modifier = Modifier.padding(horizontal = padH, vertical = padV),
@@ -395,12 +439,12 @@ private fun ExpressiveHudReplicaPill(
                         modifier = Modifier.size(iconSize)
                     )
                 }
-                ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
-                ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
+                ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -420,12 +464,12 @@ private fun ExpressiveHudReplicaPill(
                             modifier = Modifier.size(iconSize)
                         )
                     }
-                    ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
-                    ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_keep, MaterialTheme.colorScheme.primaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onPrimaryContainer, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_timer, MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onTertiaryContainer, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_ocr, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_share, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurface, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_delete, MaterialTheme.colorScheme.errorContainer.copy(alpha = podBgAlpha), MaterialTheme.colorScheme.onErrorContainer, podSize, iconSize, scale)
+                    ReplicaPod(R.drawable.ic_hud_more, MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (spec.useMonolithicTransparentPods) 0f else 1f), MaterialTheme.colorScheme.onSurfaceVariant, podSize, iconSize, scale)
                 }
             }
 

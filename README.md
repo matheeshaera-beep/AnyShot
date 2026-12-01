@@ -1,7 +1,7 @@
 <div align="center">
 
-# AnyShot  
-**100% Offline Android Screenshot Vault & Floating Action HUD — Powered by Rust**
+# AnyShot
+**100% Offline Android Screenshot Vault and Floating Action Bar (Powered by Rust)**
 
 [![Version](https://img.shields.io/badge/Version-3.7.1-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.7.1)
 [![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-green.svg)]()
@@ -14,57 +14,83 @@
 
 ## Overview
 
-**AnyShot** is a 100% offline, zero-telemetry Android screenshot vault and instant triage manager built with a native **Rust JNI core** (`anyshot-core` + `anyshot-jni`) and **Kotlin + Jetpack Compose**. It pairs an event-driven, 0% idle battery capture engine with a single-window Compose floating action bar featuring live pill-only blur, Apple-inspired Liquid Glass optics, and a thumbnail perimeter countdown ring so every screenshot can be kept, organized, OCR-copied, redacted, pinned, shared, or auto-deleted in one tap.
+**AnyShot** is a lightweight, offline screenshot manager for Android built with **Rust** and **Kotlin (Jetpack Compose)**. Whenever you take a screenshot, a floating action bar slides in so you can keep, organize, copy text from, blur, share, or schedule it for auto-deletion in one tap, all with zero network access and 0% idle battery drain.
 
-## Core Capabilities
+---
 
-- **Native Rust JNI engine** — compiled for `arm64-v8a` and `armeabi-v7a` (`libanyshot_jni.so`) with zero `unsafe` image blocks and overflow-checked pixel operations for fast redaction, EXIF/metadata stripping, perceptual `dHash` duplicate clustering, area-sampled downscaling, and transparent-void-safe luminance calculation.
-- **0% idle battery footprint** — event-driven `MediaStore` observer and 0 ms `JobScheduler` trigger with exact-alarm expired screenshot cleanup and zero background polling loops or active lifecycles when hidden.
-- **Single-window Compose floating HUD with live pill-only blur** — hosted in one `WindowManager` window with `FLAG_LAYOUT_NO_LIMITS` (zero ghost panels, zero clipping walls) and Android 12–17 `Window.setBackgroundBlurRadius` bounded strictly to the rounded pill (never blurring the rest of the screen and always reflecting the live screen behind it).
-- **4 distinct surface styles (1:1 live preview parity)** — **Liquid Glass** (crystal-clear `12dp` optical blur + AGSL SDF bezel refraction, chromatic caustics, and dual-arc Fresnel rim), **Frosted** (heavy `28dp` matte blur), **Color** (`24dp` dynamic accent-tinted glass), and **Solid** (crisp opaque Material 3 pill), each tuned with optimal fixed blur.
-- **Thumbnail perimeter countdown & strict gesture rules** — rounded-rectangle `PathMeasure` countdown ring wrapped directly around the screenshot preview thumbnail (depleting clockwise from 12 o'clock, warming to amber under 20%, pausing automatically on touch/submenus/reposition). Swipe **Down / Left / Right** glides completely off-screen past the navigation bar and edges; swipe **Up** rubber-bands and never dismisses; **Lock bar position** disables all repositioning while unlocked supports **260 ms press-and-hold** to move freely.
-- **One-tap triage actions** — **Keep** (or long-press for Collections), **Auto-Delete Timer** (`1m`, `5m`, `15m`, `1h`, `24h`), **Offline OCR & QR** (ML Kit Text Recognition v2 with OTP detection), **Share / Share & Burn** (EXIF-stripped sharing with optional auto-delete), and **More Tools** (Pin to Screen, Smart Privacy Blur, Quick Crop & Markup, Reminder, and Soft-Delete Trash with Undo).
-- **4-tab Material 3 Expressive Vault app** —
-  - **Vault**: Auto-imports pre-existing screenshots, supports filter chips (`All`, `Timers`, `Kept`, `Collections`, `By App`, `Trash`, biometric-locked `Private`), perceptual-hash duplicate cleaner, multi-select PDF export, and zoomable detail viewer.
-  - **Search**: Room FTS4 full-text search across OCR text, notes, source apps, and collections with crisp bordered thumbnails.
-  - **Rules**: Default auto-delete timer, Trash retention (`Immediate`, `7 days`, `30 days`), Burn after use, Hide default system popup, Strip EXIF on share, Auto-detect PII before share, and Per-App Rules.
-  - **Settings**: Floating bar anchor, auto-hide (5 s default, 8 s, 12 s, Manual, or Custom), Backdrop style, App-wide Liquid Glass (with Light/Dark mode contrast parity), Lock bar position, Root & Shizuku toggles with live green/red status dots, Private Vault lock, Local ZIP Backup/Restore, and Theme switcher.
-- **Optional Root & Shizuku support** — official Shizuku SDK (`dev.rikka.shizuku:api` & `provider`) with direct in-app permission prompt and Authorized Apps registration, plus optional Magisk/su root support for silent deletion without system confirmation prompts.
+## Floating Action Bar
 
-## Permissions Explained
+* **One-tap actions:**
+  * **Keep:** Save permanently (long-press to file into a Collection).
+  * **Auto-Delete Timer:** Expire screenshots automatically in `1m`, `5m`, `15m`, `1h`, or `24h`.
+  * **Offline OCR and QR:** Extract text, scan QR codes, and detect OTP codes locally with ML Kit.
+  * **Share / Share and Burn:** Strip EXIF metadata before sharing, with an option to auto-delete right after.
+  * **More Tools:** Pin to Screen, Smart Privacy Blur, Quick Crop and Markup, Reminders, and Soft-Delete Trash with Undo.
+* **4 backdrop styles:** Pick between **Liquid Glass** (`12dp` clear optical blur with glass bezel refraction), **Frosted** (`28dp` matte blur), **Color** (`24dp` accent-tinted glass), and **Solid** (opaque Material 3 pill). On Android 12 to 17, live blur stays strictly inside the pill so the rest of your screen stays sharp.
+* **Countdown ring and gestures:** A countdown ring wraps around the thumbnail and pauses whenever you touch the bar or open a menu. Swipe **down, left, or right** to dismiss (swiping **up** bounces back so you never dismiss by mistake). Press and hold for `260 ms` to drag the bar anywhere, or lock its position in Settings.
 
-AnyShot declares **no `INTERNET` or `ACCESS_NETWORK_STATE` permissions** and never transmits data off your device.
+## The Vault App
 
-| Permission | Purpose | Required? |
-| :--- | :--- | :---: |
-| **Photos / Media (`READ_MEDIA_IMAGES`)** | Detect new screenshots and import existing screenshots into the Vault. | Required |
-| **Display Over Other Apps (`SYSTEM_ALERT_WINDOW`)** | Render the floating triage bar and Pin to Screen overlay. | Recommended |
-| **Notifications (`POST_NOTIFICATIONS`)** | Deliver screenshot reminders and fallback actions on Android 13+. | Recommended |
-| **Exact Alarms (`SCHEDULE_EXACT_ALARM`)** | Clean up expired screenshots reliably right on schedule. | Optional |
-| **All Files Access (`MANAGE_EXTERNAL_STORAGE`)** | Enables silent background deletion without system confirmation popups (falls back to `MediaStore` requests if not granted). | Optional |
-| **Accessibility Service** | Tags screenshots with their source app for Per-App Rules and assists with dismissing default popups on non-root devices. | Optional |
-| **Root / Shizuku** | Grants silent deletion and privileged system-popup dismissal with live green/red status indicators in Settings. | Optional |
+* **Vault:** Automatically imports existing screenshots. Filter by `All`, `Timers`, `Kept`, `Collections`, `By App`, `Trash`, or biometric-locked `Private`. Includes a duplicate cleaner, multi-select PDF export, and a zoomable viewer.
+* **Search:** Fast offline full-text search (Room FTS4) across OCR text, notes, source apps, and collections.
+* **Rules:** Set a default auto-delete timer, Trash retention (`Immediate`, `7 days`, `30 days`), Burn after use, EXIF stripping, automatic PII checks before sharing, system popup hiding, and Per-App Rules.
+* **Settings:** Customize bar anchor, auto-hide delay (`5s`, `8s`, `12s`, Manual, or Custom), backdrop style, app-wide Liquid Glass, bar position lock, Private Vault lock, local ZIP Backup/Restore, themes, and Root/Shizuku status toggles.
+
+## Under the Hood
+
+* **Native Rust core:** Compiled to `libanyshot_jni.so` (`arm64-v8a` and `armeabi-v7a`) with zero `unsafe` image blocks and overflow-checked pixel math for fast redaction, EXIF stripping, downscaling, and perceptual `dHash` duplicate grouping.
+* **0% idle battery footprint:** Uses an event-driven `MediaStore` observer, `JobScheduler`, and exact alarms for scheduled cleanup, with no background polling loops when hidden.
+* **Optional Root and Shizuku support:** Integrates the official Shizuku SDK (with in-app permission prompts) and optional Magisk/`su` root access for silent background deletion and hiding the default system screenshot popup.
+
+---
 
 ## Quick Start
 
-1. Download `AnyShot-v3.7.1.apk` from the [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) page and install it on Android 7.0+ (API 24+).
-2. Grant **Photos / Media** and **Display Over Other Apps** in the quick setup sheet.
-3. Take a screenshot — the floating bar slides in immediately with the thumbnail perimeter countdown ring so you can Keep, Timer, OCR-copy, Share, or Delete in one tap.
-4. *(Optional)* Choose **Backdrop style**, **App-wide Liquid Glass**, **Auto-hide**, **Lock bar position**, and **Root / Shizuku** in **Settings**, and configure timers or Per-App Rules in **Rules**.
+1. Download `AnyShot-v3.7.1.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
+2. Grant **Photos / Media** and **Display Over Other Apps** during setup.
+3. Take a screenshot. The floating bar appears right away so you can act on it in one tap.
+4. *(Optional)* Tune backdrop styles, auto-hide timing, and Root/Shizuku in **Settings**, or set default timers and Per-App Rules in **Rules**.
+
+---
+
+## Permissions Explained
+
+AnyShot removes `INTERNET` and `ACCESS_NETWORK_STATE` from its manifest and never sends data off your device.
+
+| Permission | What It Does | Required? |
+| :--- | :--- | :---: |
+| **Photos / Media (`READ_MEDIA_IMAGES`)** | Detects new screenshots and imports existing ones into the Vault. | Required |
+| **Display Over Other Apps (`SYSTEM_ALERT_WINDOW`)** | Draws the floating action bar and Pin to Screen overlays. | Recommended |
+| **Notifications (`POST_NOTIFICATIONS`)** | Shows screenshot reminders and fallback actions on Android 13+. | Recommended |
+| **Exact Alarms (`SCHEDULE_EXACT_ALARM`)** | Deletes expired screenshots right on schedule. | Optional |
+| **All Files Access (`MANAGE_EXTERNAL_STORAGE`)** | Allows silent background deletion without system confirmation prompts. | Optional |
+| **Accessibility Service** | Tags screenshots with their source app for Per-App Rules and helps hide default popups without root. | Optional |
+| **Root / Shizuku** | Enables silent deletion and system popup dismissal (with live status indicators in Settings). | Optional |
+
+---
+
+## Security & Privacy
+
+* **Zero network access:** All OCR, QR scanning, PII detection, EXIF stripping, and ZIP backups run completely on-device.
+* **Memory-safe image engine:** Native Rust image processing uses overflow-checked math with zero `unsafe` blocks, and Root/Shizuku helpers strictly sanitize file paths and inputs.
+* **No secrets in Git:** Keystores (`*.jks`, `.keystore.env`), local build caches (`.tools/`), and binaries are excluded via `.gitignore`.
+* **Verifiable builds:** Every GitHub Release ships with a signed APK and `SHA256SUMS.txt` so you can verify downloads before installing.
+
+---
 
 ## Building Locally
 
-### One-Click Script (Linux / Pop!_OS / Ubuntu)
+### One-Click Script (Linux / Ubuntu / Pop!_OS)
 
 ```bash
 ./BUILD_APK.sh
 ```
 
-Automatically sets up portable Eclipse Temurin JDK 21, Gradle 9.3.1, Android SDK/NDK (`28.2.13676358`), Rust Android targets, a persistent local release keystore (`anyshot-release.jks`, gitignored), compiles `libanyshot_jni.so`, and outputs a signed release APK.
+Sets up portable Eclipse Temurin JDK 21, Gradle 9.3.1, Android SDK/NDK (`28.2.13676358`), Rust Android targets, and a local release keystore (`anyshot-release.jks`), then builds `libanyshot_jni.so` and a signed release APK.
 
 ### Manual Build
 
-Requires **JDK 21**, **Rust** (`aarch64-linux-android` + `armv7-linux-androideabi` + `cargo-ndk`), **Android SDK 36**, **NDK 28.2.13676358**, and **Gradle 9.3.1**:
+**Requirements:** JDK 21, Rust (`aarch64-linux-android`, `armv7-linux-androideabi`, `cargo-ndk`), Android SDK 36, NDK `28.2.13676358`, and Gradle 9.3.1.
 
 ```bash
 # 1. Run Rust tests & build native JNI libraries
@@ -84,22 +110,17 @@ KEY_PASSWORD=... \
 gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.7.1
 ```
 
-### Release Signing Secrets (GitHub Actions)
+### GitHub Actions Release Signing
 
-To sign releases automatically via `.github/workflows/build-release.yml`, configure these repository secrets under **Settings → Secrets and variables → Actions**:
+For automated signed builds via `.github/workflows/build-release.yml`, add these secrets under **Settings > Secrets and variables > Actions**:
 
-- `KEYSTORE_BASE64` — Base64-encoded `.jks` / `.keystore` file
-- `KEYSTORE_PASSWORD` — Keystore password
-- `KEY_ALIAS` — Signing key alias (defaults to `upload`)
-- `KEY_PASSWORD` — Key password (optional if identical to `KEYSTORE_PASSWORD`)
+* `KEYSTORE_BASE64`: Base64-encoded `.jks` or `.keystore` file
+* `KEYSTORE_PASSWORD`: Keystore password
+* `KEY_ALIAS`: Signing key alias (defaults to `upload`)
+* `KEY_PASSWORD`: Key password (optional if identical to `KEYSTORE_PASSWORD`)
 
-## Security & Privacy
-
-- **Zero network access:** `INTERNET` and `ACCESS_NETWORK_STATE` are explicitly stripped from the manifest. All OCR, QR scanning, PII detection, EXIF stripping, and ZIP backups run 100% locally on-device.
-- **Hardened native & privilege code:** Rust image operations use overflow-checked math with zero `unsafe` blocks, and privileged Root/Shizuku shell helpers validate and sanitize paths/inputs strictly.
-- **No secrets in repository:** Release keystores (`*.jks`, `.keystore.env`), local build caches (`.tools/`), and compiled binaries are excluded via `.gitignore`.
-- **Verifiable releases:** Every GitHub Release includes the signed APK and its `SHA256SUMS.txt` checksum so you can verify downloads before installing.
+---
 
 ## License
 
-AnyShot is open-source software licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE).
+Licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE).

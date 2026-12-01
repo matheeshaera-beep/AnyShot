@@ -4,9 +4,12 @@ on:
   push:
     tags:
       - 'v*'
-    branches:
-      - main
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Release version name (e.g. 3.4.2)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -24,18 +27,41 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Set up Rust toolchain & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install Android NDK 28.2.13676358 & cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked
+
+      - name: Run Rust unit tests
+        working-directory: rust
+        run: cargo test --workspace
+
+      - name: Build Rust JNI native libraries
+        working-directory: rust
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -o ../app/src/main/jniLibs build --profile release-android -p anyshot-jni
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 'current'
+          gradle-version: '9.3.1'
 
       - name: Resolve release tag and version
         id: version
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
+            TAG="v${{ github.event.inputs.version_name }}"
           else
-            TAG="v2.1.${GITHUB_RUN_NUMBER}"
+            TAG="v3.4.${GITHUB_RUN_NUMBER}"
           fi
           VER_NAME="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -49,19 +75,12 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/anyshot-release.jks"
           if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ]; then
             echo "${KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
             EFFECTIVE_KEY_PASS="${KEY_PASSWORD:-${KEYSTORE_PASSWORD}}"
-            if [ -n "${KEY_ALIAS}" ] && [ "${KEY_ALIAS}" != "upload" ]; then
-              keytool -changealias \
-                -keystore "${KEYSTORE_FILE}" \
-                -storepass "${KEYSTORE_PASSWORD}" \
-                -alias "${KEY_ALIAS}" \
-                -destalias "upload" \
-                -keypass "${EFFECTIVE_KEY_PASS}"
-            fi
             echo "STORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${KEY_ALIAS:-upload}" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=${EFFECTIVE_KEY_PASS}" >> "$GITHUB_ENV"
           else
             echo "Release signing secrets not configured — generating fallback release keystore."
@@ -70,31 +89,35 @@ jobs:
               -storepass "anyshot-fallback-store" \
               -alias "upload" \
               -keypass "anyshot-fallback-store" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
+              -keyalg RSA -keysize 4096 -validity 10000 \
               -dname "CN=AnyShot Release,O=AnyShot,C=US"
             echo "STORE_PASSWORD=anyshot-fallback-store" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=upload" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=anyshot-fallback-store" >> "$GITHUB_ENV"
           fi
           echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
 
-      - name: Run unit tests
+      - name: Run Android unit tests
         run: gradle :app:testDebugUnitTest --no-daemon
 
       - name: Build signed minified Release APK
         run: |
-          gradle assembleRelease --no-daemon \
+          gradle :app:assembleRelease --no-daemon \
             -PanyshotVersionName="${{ steps.version.outputs.version_name }}"
 
-      - name: Rename release artifact
+      - name: Rename release artifact & checksum
         run: |
-          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          APK_SRC=$(ls -t app/build/outputs/apk/release/*.apk | head -n 1)
           mkdir -p dist
           cp "${APK_SRC}" "dist/AnyShot-${{ steps.version.outputs.tag }}.apk"
+          (cd dist && sha256sum "AnyShot-${{ steps.version.outputs.tag }}.apk" > SHA256SUMS.txt)
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: AnyShot ${{ steps.version.outputs.tag }}
-          files: dist/AnyShot-${{ steps.version.outputs.tag }}.apk
+          files: |
+            dist/AnyShot-${{ steps.version.outputs.tag }}.apk
+            dist/SHA256SUMS.txt
           generate_release_notes: true

@@ -1,6 +1,7 @@
 {
   "name": "AnyShot",
-  "description": "Offline-first Android screenshot vault with instant floating HUD, ML Kit OCR & QR search, smart PII redaction, collections, per-app rules, and zero-battery auto-delete.",
+  "version": "3.4.1",
+  "description": "100% offline Android screenshot vault and 120 Hz floating action HUD powered by a native Rust JNI core, featuring Liquid Glass & live blur, ML Kit OCR & QR search, smart PII redaction, Shizuku/Root support, per-app rules, and 0% idle battery auto-delete.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

@@ -7,15 +7,16 @@ plugins {
 val semverRegex = Regex("""^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-[A-Za-z0-9._-]+)?$""")
 val rawVersionTag = (project.findProperty("anyshotVersionName") as? String)
   ?: System.getenv("GITHUB_REF_NAME")?.takeIf { semverRegex.matches(it) }
-  ?: "2.1.0"
-val resolvedVersionName = rawVersionTag.removePrefix("v").ifBlank { "2.1.0" }
+  ?: "3.0.0"
+val resolvedVersionName = rawVersionTag.removePrefix("v").ifBlank { "3.0.0" }
 val resolvedVersionCode = (project.findProperty("anyshotVersionCode") as? String)?.toIntOrNull()
   ?: run {
     val parts = resolvedVersionName.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-    val major = parts.getOrElse(0) { 2 }
-    val minor = parts.getOrElse(1) { 1 }
+    val major = parts.getOrElse(0) { 3 }.coerceAtLeast(3)
+    val minor = parts.getOrElse(1) { 0 }
     val patch = parts.getOrElse(2) { 0 }
-    (major * 10000 + minor * 100 + patch).coerceAtLeast(1)
+    // Strictly monotonic >= 30000 (above legacy Kotlin v2.1.x = 20100)
+    (major * 10000 + minor * 100 + patch).coerceAtLeast(30000)
   }
 
 android {
@@ -30,15 +31,22 @@ android {
     versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
   }
 
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/anyshot-release.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+      keyPassword = System.getenv("KEY_PASSWORD") ?: System.getenv("STORE_PASSWORD")
+      enableV1Signing = true
+      enableV2Signing = true
+      enableV3Signing = true
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -50,6 +58,7 @@ android {
 
   buildTypes {
     release {
+      isDebuggable = false
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
@@ -57,6 +66,9 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // Distinct suffix so debug APKs never collide with your installed release APK
+      applicationIdSuffix = ".debug"
+      versionNameSuffix = "-debug"
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
@@ -82,6 +94,24 @@ android {
   }
 }
 
+// Fail fast if a release APK is built without a real persistent signing keystore (Gradle 9 config-cache safe)
+val releaseKeystoreFile = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/anyshot-release.jks")
+val releaseStorePassword = System.getenv("STORE_PASSWORD") ?: ""
+tasks.configureEach {
+  if (name == "assembleRelease" || name == "bundleRelease") {
+    val ksFile = releaseKeystoreFile
+    val storePass = releaseStorePassword
+    doFirst {
+      if (storePass.isBlank() || !ksFile.exists()) {
+        throw GradleException(
+          "Missing persistent release keystore (${ksFile.absolutePath}) or STORE_PASSWORD. " +
+          "Run ./scripts/generate-release-keystore.sh once and set KEYSTORE_PATH & STORE_PASSWORD so future APK updates never mismatch."
+        )
+      }
+    }
+  }
+}
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
@@ -99,6 +129,8 @@ dependencies {
   implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.biometric)
   implementation(libs.coil.compose)
+  implementation(libs.shizuku.api)
+  implementation(libs.shizuku.provider)
   implementation(libs.play.services.mlkit.text.recognition)
   implementation(libs.play.services.mlkit.barcode.scanning)
   implementation(libs.kotlinx.coroutines.android)

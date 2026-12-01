@@ -23,6 +23,9 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
+import com.anyshot.app.data.HudBackdropStyle
+import com.anyshot.app.ui.components.LiquidGlass
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -318,11 +321,64 @@ class OverlayManager(
         currentWinX = initX
         currentWinY = initY
 
-        val pillBackground = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = pillCornerPx
-            setColor(palette.surfaceContainerHigh)
-            setStroke(rimStrokePx, palette.outlineVariant)
+        val blurStrength = settings.hudBlurStrength.coerceIn(0f, 1f)
+        val pillBackground = when (settings.hudBackdropStyle) {
+            HudBackdropStyle.LIQUID_GLASS -> GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (isDark) {
+                    intArrayOf(
+                        Color.argb((84 + (blurStrength * 36)).roundToInt(), 56, 82, 128),
+                        Color.argb((66 + (blurStrength * 30)).roundToInt(), 20, 28, 44),
+                        Color.argb((88 + (blurStrength * 34)).roundToInt(), 14, 22, 38)
+                    )
+                } else {
+                    intArrayOf(
+                        Color.argb((180 + (blurStrength * 35)).roundToInt(), 255, 255, 255),
+                        Color.argb((148 + (blurStrength * 32)).roundToInt(), 224, 238, 255),
+                        Color.argb((175 + (blurStrength * 35)).roundToInt(), 245, 250, 255)
+                    )
+                }
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = pillCornerPx
+                val stroke = (rimStrokePx * 1.4f).roundToInt().coerceAtLeast(2)
+                setStroke(stroke, if (isDark) Color.argb(150, 255, 255, 255) else Color.argb(235, 255, 255, 255))
+            }
+            HudBackdropStyle.FROSTED -> GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = pillCornerPx
+                val frostAlpha = (140 + (blurStrength * 55)).roundToInt().coerceIn(120, 210)
+                setColor(
+                    Color.argb(
+                        frostAlpha,
+                        Color.red(palette.surfaceContainerHigh),
+                        Color.green(palette.surfaceContainerHigh),
+                        Color.blue(palette.surfaceContainerHigh)
+                    )
+                )
+                setStroke(rimStrokePx, if (isDark) Color.argb(95, 255, 255, 255) else Color.argb(170, 255, 255, 255))
+            }
+            HudBackdropStyle.TINTED -> GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = pillCornerPx
+                val tintAlpha = (170 + (blurStrength * 45)).roundToInt().coerceIn(155, 225)
+                setColor(
+                    Color.argb(
+                        tintAlpha,
+                        Color.red(palette.primaryContainer),
+                        Color.green(palette.primaryContainer),
+                        Color.blue(palette.primaryContainer)
+                    )
+                )
+                val stroke = (rimStrokePx * 1.3f).roundToInt().coerceAtLeast(2)
+                setStroke(stroke, Color.argb(150, Color.red(palette.primary), Color.green(palette.primary), Color.blue(palette.primary)))
+            }
+            HudBackdropStyle.SOLID -> GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = pillCornerPx
+                setColor(palette.surfaceContainerHigh)
+                setStroke(rimStrokePx, palette.outlineVariant)
+            }
         }
 
         fun applyWindowFrame(xPx: Int, yPx: Int, alphaVal: Float = 1f) {
@@ -419,6 +475,7 @@ class OverlayManager(
             context = themedContext,
             density = density,
             isDragLocked = { userPreferences.settings.value.hudPositionLocked },
+            onSwipeDismiss = { dismissOverlay(notifyClosed = true) },
             onTouchActiveChange = { active ->
                 if (active) pauseAutoHide() else resumeAutoHide()
             },
@@ -483,7 +540,11 @@ class OverlayManager(
         ).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = pillBackground
+            background = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && settings.hudBackdropStyle != HudBackdropStyle.SOLID) {
+                null
+            } else {
+                pillBackground
+            }
             if (!isVertical) {
                 minimumWidth = horizontalBarWidthPx
             }
@@ -575,7 +636,7 @@ class OverlayManager(
             )
         }
 
-        val timeoutMs = if (settings.hudTimeoutSeconds > 0) settings.hudTimeoutSeconds * 1000L else 0L
+        val timeoutMs = settings.hudTimeoutMillis.coerceAtLeast(0L)
 
         fun startCountdown(durationMs: Long) {
             progressAnimator?.cancel()
@@ -1206,7 +1267,21 @@ class OverlayManager(
         )
 
         win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        win.setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && settings.hudBackdropStyle != HudBackdropStyle.SOLID) {
+            win.setBackgroundDrawable(pillBackground)
+            val liveBlurPx = when (settings.hudBackdropStyle) {
+                HudBackdropStyle.LIQUID_GLASS -> (76f * blurStrength).roundToInt().coerceIn(0, 80)
+                HudBackdropStyle.FROSTED -> (58f * blurStrength).roundToInt().coerceIn(0, 72)
+                HudBackdropStyle.TINTED -> (36f * blurStrength).roundToInt().coerceIn(0, 48)
+                HudBackdropStyle.SOLID -> 0
+            }
+            runCatching { win.setBackgroundBlurRadius(liveBlurPx) }
+        } else {
+            win.setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { win.setBackgroundBlurRadius(0) }
+            }
+        }
         win.setLayout(targetWindowWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
 
         val attrs = win.attributes.apply {
@@ -1237,27 +1312,37 @@ class OverlayManager(
             if (!isVertical && win.attributes.width != horizontalBarWidthPx) {
                 win.setLayout(horizontalBarWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
-            // Spring entrance animation
-            glassHost.scaleX = 0.92f
-            glassHost.scaleY = 0.92f
+            // Apply Liquid Glass / Frosted / Tinted / Solid backdrop effect on GPU
+            val blurPx = when (settings.hudBackdropStyle) {
+                HudBackdropStyle.SOLID -> 0f
+                HudBackdropStyle.TINTED -> 14f * settings.hudBlurStrength
+                HudBackdropStyle.FROSTED -> 34f * settings.hudBlurStrength
+                HudBackdropStyle.LIQUID_GLASS -> 42f * settings.hudBlurStrength
+            }
+            glassHost.post {
+                LiquidGlass.applyToView(
+                    view = backdropView,
+                    blurRadiusPx = blurPx,
+                    cornerRadiusPx = 28f * density,
+                    liquidMode = settings.hudBackdropStyle == HudBackdropStyle.LIQUID_GLASS
+                )
+            }
+            // Silky GPU hardware-layer spring entrance (zero per-frame WindowManager IPC)
+            applyWindowFrame(currentWinX, currentWinY, 1f)
+            glassHost.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            glassHost.alpha = 0f
+            glassHost.scaleX = 0.88f
+            glassHost.scaleY = 0.88f
+            glassHost.translationY = if (slideFromTop) -enterSlidePx else enterSlidePx
             glassHost.animate()
+                .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(260L)
-                .setInterpolator(OvershootInterpolator(1.35f))
+                .translationY(0f)
+                .setDuration(240L)
+                .setInterpolator(OvershootInterpolator(1.12f))
+                .withEndAction { glassHost.setLayerType(View.LAYER_TYPE_NONE, null) }
                 .start()
-
-            windowAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
-                duration = 240L
-                interpolator = OvershootInterpolator(1.08f)
-                addUpdateListener { anim ->
-                    val f = anim.animatedValue as Float
-                    val dy = (if (slideFromTop) -enterSlidePx else enterSlidePx) * f
-                    val a = (1f - f).coerceIn(0f, 1f)
-                    applyWindowFrame(currentWinX, (currentWinY + dy).roundToInt(), a)
-                }
-                start()
-            }
             startCountdown(timeoutMs)
         } catch (_: Exception) {
             dismissOverlay(notifyClosed = true)
@@ -1496,7 +1581,7 @@ class OverlayManager(
      */
     private class DraggableOverlayContainer(
         context: Context,
-        density: Float,
+        private val density: Float,
         private val isDragLocked: () -> Boolean,
         private val onTouchActiveChange: (Boolean) -> Unit,
         private val onPinchStart: () -> Unit,
@@ -1504,7 +1589,8 @@ class OverlayManager(
         private val onPinchEnd: () -> Unit,
         private val onDragStart: () -> Unit,
         private val onDragDelta: (dx: Float, dy: Float) -> Unit,
-        private val onDragEnd: (velX: Float, velY: Float) -> Unit
+        private val onDragEnd: (velX: Float, velY: Float) -> Unit,
+        private val onSwipeDismiss: () -> Unit = {}
     ) : LinearLayout(context) {
 
         private val touchSlop = maxOf(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), 10f * density)
@@ -1588,11 +1674,23 @@ class OverlayManager(
             return super.dispatchTouchEvent(ev)
         }
 
+        private var isMoveMode = false
+        private var isSwipeDismiss = false
+        private val longPressUnlockRunnable = Runnable {
+            if (!isDragLocked() && !isSwipeDismiss && !isPinching) {
+                isMoveMode = true
+                isDragging = true
+                playSoundEffect(SoundEffectConstants.CLICK)
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                animate().scaleX(1.04f).scaleY(1.04f).setDuration(120L).start()
+                onDragStart()
+            }
+        }
+
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-            if (isPinching || ev.pointerCount >= 2) return true
-            if (isDragLocked()) {
-                isDragging = false
-                return false
+            if (isPinching || ev.pointerCount >= 2) {
+                removeCallbacks(longPressUnlockRunnable)
+                return true
             }
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1601,23 +1699,37 @@ class OverlayManager(
                     lastRawX = ev.rawX
                     lastRawY = ev.rawY
                     isDragging = false
+                    isMoveMode = false
+                    isSwipeDismiss = false
                     velocityTracker?.recycle()
                     velocityTracker = VelocityTracker.obtain().also { it.addMovement(ev) }
+                    if (!isDragLocked()) {
+                        postDelayed(longPressUnlockRunnable, 260L)
+                    }
                 }
                 MotionEvent.ACTION_MOVE -> {
                     velocityTracker?.addMovement(ev)
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
-                    if (!isDragging && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                    if (!isMoveMode && !isSwipeDismiss && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                        removeCallbacks(longPressUnlockRunnable)
+                        isSwipeDismiss = true
                         isDragging = true
                         lastRawX = ev.rawX
                         lastRawY = ev.rawY
                         onDragStart()
                         return true
                     }
+                    if (isMoveMode) return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(longPressUnlockRunnable)
+                    if (isMoveMode) {
+                        animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                    }
                     isDragging = false
+                    isMoveMode = false
+                    isSwipeDismiss = false
                     velocityTracker?.recycle()
                     velocityTracker = null
                 }
@@ -1628,7 +1740,6 @@ class OverlayManager(
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
             if (isPinching) return true
-            if (isDragLocked()) return false
             when (event.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     if (isDragging) {
@@ -1637,20 +1748,64 @@ class OverlayManager(
                         val dy = event.rawY - lastRawY
                         lastRawX = event.rawX
                         lastRawY = event.rawY
-                        onDragDelta(dx, dy)
+                        if (isMoveMode) {
+                            onDragDelta(dx, dy)
+                        } else if (isSwipeDismiss) {
+                            val totalDx = event.rawX - downRawX
+                            val totalDy = event.rawY - downRawY
+                            translationX = totalDx
+                            translationY = totalDy
+                            val dist = hypot(totalDx.toDouble(), totalDy.toDouble()).toFloat()
+                            alpha = (1f - (dist / (220f * density))).coerceIn(0.25f, 1f)
+                        }
                         return true
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(longPressUnlockRunnable)
                     if (isDragging) {
+                        val wasMove = isMoveMode
+                        val wasSwipe = isSwipeDismiss
                         isDragging = false
+                        isMoveMode = false
+                        isSwipeDismiss = false
                         val tracker = velocityTracker
                         tracker?.computeCurrentVelocity(1000)
                         val vx = tracker?.xVelocity ?: 0f
                         val vy = tracker?.yVelocity ?: 0f
                         tracker?.recycle()
                         velocityTracker = null
-                        onDragEnd(vx, vy)
+                        if (wasMove) {
+                            animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                            onDragEnd(vx, vy)
+                        } else if (wasSwipe) {
+                            val totalDx = event.rawX - downRawX
+                            val totalDy = event.rawY - downRawY
+                            val dist = hypot(totalDx.toDouble(), totalDy.toDouble()).toFloat()
+                            val speed = hypot(vx.toDouble(), vy.toDouble()).toFloat()
+                            if (dist > 54f * density || speed > 550f * density) {
+                                // Fluid directional exit in the exact swipe direction
+                                val flingX = if (abs(totalDx) >= abs(totalDy)) (if (totalDx >= 0f) 320f * density else -320f * density) else totalDx * 1.4f
+                                val flingY = if (abs(totalDy) > abs(totalDx)) (if (totalDy >= 0f) 260f * density else -260f * density) else totalDy * 1.4f
+                                animate()
+                                    .translationX(flingX)
+                                    .translationY(flingY)
+                                    .alpha(0f)
+                                    .setDuration(175L)
+                                    .setInterpolator(DecelerateInterpolator(1.7f))
+                                    .withEndAction { onSwipeDismiss() }
+                                    .start()
+                            } else {
+                                // Fluid spring snap-back if swipe was too short
+                                animate()
+                                    .translationX(0f)
+                                    .translationY(0f)
+                                    .alpha(1f)
+                                    .setDuration(200L)
+                                    .setInterpolator(OvershootInterpolator(1.1f))
+                                    .start()
+                            }
+                        }
                         return true
                     }
                 }

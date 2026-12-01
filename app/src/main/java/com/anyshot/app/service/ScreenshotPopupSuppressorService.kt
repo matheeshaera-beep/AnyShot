@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.anyshot.app.ScreenshotApplication
+import com.anyshot.rust.PrivilegeBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -231,7 +232,7 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
 
         if (!settings.monitorArmed) return
 
-        val shouldSuppress = settings.suppressSystemPopup && !settings.hudPosition.isVertical
+        val shouldSuppress = settings.suppressSystemPopup
         if (!shouldSuppress && !settings.overlayEnabled) return
 
         val isWindowListEvent = event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -262,12 +263,12 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
     private fun startVerifiedSweep(aggressive: Boolean, forceRestart: Boolean = false) {
         val app = application as? ScreenshotApplication ?: return
         val settings = app.userPreferences.settings.value
-        if (!settings.suppressSystemPopup || settings.hudPosition.isVertical) return
+        if (!settings.suppressSystemPopup) return
         if (!forceRestart && activeSweepJob?.isActive == true) return
 
         activeSweepJob?.cancel()
         activeSweepJob = scope.launch {
-            val scheduleMs = longArrayOf(0L, 85L, 95L, 120L, 150L, 200L)
+            val scheduleMs = longArrayOf(0L, 25L, 55L, 95L, 140L)
             var dismissedAtLeastOnce = false
 
             for (attempt in scheduleMs.indices) {
@@ -328,7 +329,7 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             val confirmed = when {
                 isDedicatedPkg && (isCompactOverlay || (isSystemOverlayWindow && (hasScreenshotEvidence || hasPreviewCard))) -> true
                 hasScreenshotEvidence && (isCompactOverlay || isSystemOverlayWindow || hasPreviewCard) -> true
-                aggressive && isSystemUi && (isCompactOverlay || hasPreviewCard) && containsScreenshotActionWords(root) -> true
+                aggressive && isSystemUi && hasScreenshotEvidence && (isCompactOverlay || hasPreviewCard) -> true
                 else -> false
             }
 
@@ -348,16 +349,25 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        if (now - lastGestureDispatchTime < 75L) return
+        if (now - lastGestureDispatchTime < 45L) return
         lastGestureDispatchTime = now
 
-        tryDirectionalSwipeDismiss(
+        val swiped = tryDirectionalSwipeDismiss(
             root = match.root,
             windowBounds = match.bounds,
             screenW = screenW,
             screenH = screenH,
             useAlternateDirection = attempt >= 2
         )
+        val settings = (application as? ScreenshotApplication)?.userPreferences?.settings?.value
+        if (settings?.useRootAccess == true) {
+            val rect = findPreviewCardBounds(match.root, screenW, screenH) ?: match.bounds
+            val cx = rect.centerX().coerceIn(24, screenW - 24)
+            val cy = rect.centerY().coerceIn(24, screenH - 24)
+            scope.launch(Dispatchers.IO) {
+                PrivilegeBridge.dismissPreviewSwipeViaRoot(cx, cy, 8, cy)
+            }
+        }
     }
 
     private fun containsScreenshotEvidence(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {

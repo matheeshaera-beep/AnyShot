@@ -4,7 +4,9 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,20 +34,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -54,6 +61,7 @@ import com.anyshot.app.BuildConfig
 import com.anyshot.app.R
 import com.anyshot.app.data.AppSettings
 import com.anyshot.app.data.AppThemeMode
+import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.ui.components.ExpressiveGroupedCard
 import com.anyshot.app.ui.components.ExpressiveIconBadge
@@ -64,6 +72,10 @@ import com.anyshot.app.ui.components.StatusPill
 import com.anyshot.app.ui.components.ZenithExpressiveSwitch
 import com.anyshot.app.ui.components.ZenithSlidingSegmentedControl
 import com.anyshot.app.ui.theme.AppTheme
+import com.anyshot.rust.PrivilegeBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class PermissionHealthStatus(
@@ -76,12 +88,8 @@ data class PermissionHealthStatus(
         get() = hasMediaAccess && hasOverlayAccess
 }
 
-private val HudTimeoutPresets = listOf(5 to "5s", 8 to "8s", 12 to "12s", 0 to "Manual")
-
 /**
  * Tab 3: Calm Zenith Settings screen.
- * Short, scannable grouped cards with zero engine jargon, zero parentheticals,
- * and single-pass verticalScroll for locked 120Hz fluidity.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +102,13 @@ fun ControlCenterScreen(
     onSetOverlayEnabled: (Boolean) -> Unit,
     onSetHudPosition: (HudPosition) -> Unit,
     onSetHudTimeout: (Int) -> Unit,
+    onSetHudTimeoutMillis: (Long) -> Unit = {},
+    onSetUseRootAccess: (Boolean) -> Unit = {},
+    onSetUseShizukuAccess: (Boolean) -> Unit = {},
+    onSetLiquidGlassEnabled: (Boolean) -> Unit = {},
+    onSetHudBackdropStyle: (HudBackdropStyle) -> Unit = {},
+    onSetHudBlurStrength: (Float) -> Unit = {},
+    onSetHudTintPreset: (Int) -> Unit = {},
     onSetHudPositionLocked: (Boolean) -> Unit,
     onOpenPositionAndSize: () -> Unit,
     onPreviewHud: () -> Unit,
@@ -111,6 +126,18 @@ fun ControlCenterScreen(
     val scrollState = rememberScrollState()
     var showBackupSheet by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var showCustomTimeoutDialog by remember { mutableStateOf(false) }
+    var customTimeoutInput by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val uiScope = rememberCoroutineScope()
+    var rootActive by remember { mutableStateOf(false) }
+    var shizukuActive by remember { mutableStateOf(false) }
+    LaunchedEffect(settings.useRootAccess, settings.useShizukuAccess) {
+        withContext(Dispatchers.IO) {
+            rootActive = settings.useRootAccess && PrivilegeBridge.isRootAvailable(forceRecheck = true)
+            shizukuActive = settings.useShizukuAccess && PrivilegeBridge.isShizukuActive(context)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -199,13 +226,56 @@ fun ControlCenterScreen(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    HudTimeoutPresets.forEach { (sec, label) ->
+                    val presetMillis = listOf(5_000L to "5s", 8_000L to "8s", 12_000L to "12s", 0L to "Manual")
+                    val isCustomTimeout = settings.hudTimeoutMillis > 0L && presetMillis.none { it.first == settings.hudTimeoutMillis }
+                    presetMillis.forEach { (ms, label) ->
                         ExpressiveMorphChip(
                             label = label,
-                            selected = settings.hudTimeoutSeconds == sec,
-                            onClick = { onSetHudTimeout(sec) }
+                            selected = settings.hudTimeoutMillis == ms,
+                            onClick = { onSetHudTimeoutMillis(ms) }
                         )
                     }
+                    val customLabel = if (isCustomTimeout) {
+                        if (settings.hudTimeoutMillis < 1000L) "Custom · ${settings.hudTimeoutMillis}ms"
+                        else "Custom · ${"%.1f".format(settings.hudTimeoutMillis / 1000f).removeSuffix(".0")}s"
+                    } else "Custom"
+                    ExpressiveMorphChip(
+                        label = customLabel,
+                        selected = isCustomTimeout,
+                        onClick = {
+                            customTimeoutInput = if (settings.hudTimeoutMillis > 0L) {
+                                "%.1f".format(settings.hudTimeoutMillis / 1000f).removeSuffix(".0")
+                            } else "5"
+                            showCustomTimeoutDialog = true
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Backdrop style", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                ZenithSlidingSegmentedControl(
+                    items = HudBackdropStyle.entries,
+                    selectedItem = settings.hudBackdropStyle,
+                    onSelect = onSetHudBackdropStyle,
+                    labelProvider = { it.label },
+                    testTagProvider = { "hud_backdrop_${it.name.lowercase()}" }
+                )
+                if (settings.hudBackdropStyle != HudBackdropStyle.SOLID) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Blur intensity", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${(settings.hudBlurStrength * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(value = settings.hudBlurStrength, onValueChange = onSetHudBlurStrength, valueRange = 0f..1f)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ExpressiveIconBadge(iconRes = R.drawable.ic_ui_sparkle, containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, size = 36.dp, iconSize = 18.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("App-wide Liquid Glass", style = MaterialTheme.typography.titleSmall)
+                        Text("Translucent refractive glass surfaces across the app", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    ZenithExpressiveSwitch(checked = settings.liquidGlassEnabled, onCheckedChange = onSetLiquidGlassEnabled)
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
@@ -265,22 +335,41 @@ fun ControlCenterScreen(
                 }
             }
 
-            ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
-                SettingToggleRow(
-                    iconRes = R.drawable.ic_ui_visibility_off,
-                    title = "Hide system popup",
-                    subtitle = if (permissions.hasAccessibilityAccess) {
-                        "Dismisses the default preview and detects source apps"
-                    } else {
-                        "Requires optional Accessibility helper"
-                    },
-                    checked = settings.suppressSystemPopup,
-                    testTag = "settings_suppress_popup_switch",
+            ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                PrivilegeToggleRow(
+                    iconRes = R.drawable.ic_ui_shield,
+                    title = "Root access",
+                    subtitle = if (rootActive) "Active · silent delete & instant popup hide" else "Not active · tap to grant via su",
+                    isActive = rootActive,
+                    checked = settings.useRootAccess,
+                    testTag = "settings_root_access_switch",
                     onCheckedChange = { enabled ->
-                        onSetSuppressPopup(enabled)
-                        if (enabled && !permissions.hasAccessibilityAccess) {
-                            onOpenAccessibilitySettings()
+                        onSetUseRootAccess(enabled)
+                        uiScope.launch(Dispatchers.IO) {
+                            if (enabled) {
+                                PrivilegeBridge.grantSilentPermissionsViaRoot(context.packageName)
+                                rootActive = PrivilegeBridge.isRootAvailable(forceRecheck = true)
+                            } else {
+                                rootActive = false
+                            }
                         }
+                    }
+                )
+            }
+            ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+                PrivilegeToggleRow(
+                    iconRes = R.drawable.ic_ui_sparkle,
+                    title = "Shizuku access",
+                    subtitle = if (shizukuActive) "Active · hides popup without Accessibility" else "Not active · tap to allow in Shizuku",
+                    isActive = shizukuActive,
+                    checked = settings.useShizukuAccess,
+                    testTag = "settings_shizuku_access_switch",
+                    onCheckedChange = { enabled ->
+                        onSetUseShizukuAccess(enabled)
+                        if (enabled) {
+                            PrivilegeBridge.requestShizukuPermission(context)
+                        }
+                        shizukuActive = enabled && PrivilegeBridge.isShizukuActive(context)
                     }
                 )
             }
@@ -315,28 +404,6 @@ fun ControlCenterScreen(
                         modifier = Modifier.testTag("settings_biometric_vault_switch")
                     )
                 }
-            }
-
-            ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
-                SettingToggleRow(
-                    iconRes = R.drawable.ic_ui_photo_meta,
-                    title = "Strip photo metadata before share",
-                    subtitle = "Removes EXIF, PNG metadata chunks, location, and timestamps from shared copies",
-                    checked = settings.stripExifOnShare,
-                    testTag = "toggle_strip_exif",
-                    onCheckedChange = onSetStripExif
-                )
-            }
-
-            ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
-                SettingToggleRow(
-                    iconRes = R.drawable.ic_hud_blur,
-                    title = "Check for sensitive info before share",
-                    subtitle = "Scans for emails, phone numbers, card digits, and OTPs so you can redact them first",
-                    checked = settings.autoDetectPiiBeforeShare,
-                    testTag = "toggle_auto_pii",
-                    onCheckedChange = onSetAutoDetectPii
-                )
             }
 
             ExpressiveGroupedCard(
@@ -529,6 +596,33 @@ fun ControlCenterScreen(
         }
     }
 
+    if (showCustomTimeoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomTimeoutDialog = false },
+            title = { Text("Custom") },
+            text = {
+                OutlinedTextField(
+                    value = customTimeoutInput,
+                    onValueChange = { customTimeoutInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    singleLine = true,
+                    label = { Text("Seconds") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val sec = customTimeoutInput.toFloatOrNull()
+                    if (sec != null && sec > 0f) {
+                        onSetHudTimeoutMillis((sec * 1000f).toLong())
+                    }
+                    showCustomTimeoutDialog = false
+                }) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomTimeoutDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
@@ -577,6 +671,54 @@ private fun SettingToggleRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ZenithExpressiveSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun PrivilegeToggleRow(
+    iconRes: Int,
+    title: String,
+    subtitle: String,
+    isActive: Boolean,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box {
+            ExpressiveIconBadge(
+                iconRes = iconRes,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(if (isActive) Color(0xFF22C55E) else Color(0xFFEF4444))
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         ZenithExpressiveSwitch(
             checked = checked,

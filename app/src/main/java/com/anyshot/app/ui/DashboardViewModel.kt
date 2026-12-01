@@ -15,6 +15,7 @@ import com.anyshot.app.data.AppThemeMode
 import com.anyshot.app.data.BackupSyncManager
 import com.anyshot.app.data.CollectionEntity
 import com.anyshot.app.data.DeletionOutcome
+import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.data.PendingMediaOperation
 import com.anyshot.app.data.ScreenshotEntity
@@ -227,6 +228,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     fun setOverlayEnabled(enabled: Boolean) = userPreferences.setOverlayEnabled(enabled)
     fun setThemeMode(mode: AppThemeMode) = userPreferences.setThemeMode(mode)
     fun setHudTimeoutSeconds(seconds: Int) = userPreferences.setHudTimeoutSeconds(seconds)
+    fun setHudTimeoutMillis(millis: Long) = userPreferences.setHudTimeoutMillis(millis)
+    fun setUseRootAccess(enabled: Boolean) = userPreferences.setUseRootAccess(enabled)
+    fun setUseShizukuAccess(enabled: Boolean) = userPreferences.setUseShizukuAccess(enabled)
+    fun setLiquidGlassEnabled(enabled: Boolean) = userPreferences.setLiquidGlassEnabled(enabled)
+    fun setHudBackdropStyle(style: HudBackdropStyle) = userPreferences.setHudBackdropStyle(style)
+    fun setHudBlurStrength(strength: Float) = userPreferences.setHudBlurStrength(strength)
+    fun setHudTintPreset(preset: Int) = userPreferences.setHudTintPreset(preset)
     fun setTrashRetentionDays(days: Int) = userPreferences.setTrashRetentionDays(days)
     fun setBurnAfterUseEnabled(enabled: Boolean) = userPreferences.setBurnAfterUseEnabled(enabled)
     fun setStripExifOnShare(enabled: Boolean) = userPreferences.setStripExifOnShare(enabled)

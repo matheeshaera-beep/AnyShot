@@ -2,6 +2,11 @@ package com.anyshot.app
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import com.anyshot.app.service.ZeroBatteryEngine
+import com.anyshot.app.service.ScreenshotDetector
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
@@ -34,6 +39,15 @@ class MainActivity : FragmentActivity() {
     private var pendingOpenReminder by mutableStateOf(false)
     private var pendingOpenNewCollection by mutableStateOf(false)
 
+    override fun onResume() {
+        super.onResume()
+        val app = application as ScreenshotApplication
+        lifecycleScope.launch(Dispatchers.IO) {
+            ZeroBatteryEngine.rescheduleAllPendingAlarms(applicationContext, app.repository)
+            ScreenshotDetector.importExistingScreenshots(applicationContext, app.repository)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -45,7 +59,7 @@ class MainActivity : FragmentActivity() {
             val viewModel: DashboardViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-            AnyShotTheme(themeMode = settings.themeMode) {
+            AnyShotTheme(themeMode = settings.themeMode, liquidGlassEnabled = settings.liquidGlassEnabled) {
                 DashboardScreen(
                     viewModel = viewModel,
                     initialFocusSearch = pendingFocusSearch,

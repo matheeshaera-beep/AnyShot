@@ -62,7 +62,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.R
 import com.anyshot.app.data.ThumbnailCache
+import com.anyshot.app.ui.components.LiquidGlass.liquidGlassSurface
 import com.anyshot.app.ui.theme.JetBrainsMonoFamily
+import com.anyshot.app.ui.theme.LocalIsDarkTheme
+import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -142,12 +145,25 @@ fun FloatingNavDock(
             .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center
     ) {
+        val glassOn = LocalLiquidGlassEnabled.current
+        val darkOn = LocalIsDarkTheme.current
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
-            tonalElevation = 6.dp,
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            color = if (glassOn) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+            tonalElevation = if (glassOn) 0.dp else 6.dp,
+            shadowElevation = if (glassOn) 12.dp else 6.dp,
+            border = if (glassOn) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = if (glassOn) {
+                Modifier.liquidGlassSurface(
+                    enabled = true,
+                    shape = CircleShape,
+                    darkTheme = darkOn,
+                    fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    fallbackBorder = MaterialTheme.colorScheme.outlineVariant
+                )
+            } else {
+                Modifier
+            }
         ) {
             Row(
                 modifier = Modifier.padding(6.dp),

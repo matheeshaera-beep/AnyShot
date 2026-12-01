@@ -3,10 +3,10 @@ package com.anyshot.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // --- Native Android Material 3 Expressive Fallback Palette (Dark) ---
-val NativeDarkBg = Color(0xFF0E1014)
-val NativeDarkSurface = Color(0xFF161920)
-val NativeDarkContainer = Color(0xFF20252F)
-val NativeDarkBorder = Color(0xFF2A303D)
+val NativeDarkBg = Color(0xFF0A0C10)
+val NativeDarkSurface = Color(0xFF12151C)
+val NativeDarkContainer = Color(0xFF1A1E28)
+val NativeDarkBorder = Color(0xFF2E3646)
 val NativeDarkOnSurface = Color(0xFFF1F4F9)
 val NativeDarkOnSurfaceVariant = Color(0xFF9AA3B5)
 

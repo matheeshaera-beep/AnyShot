@@ -208,9 +208,13 @@ fun SearchScreen(
     var showMoveCollectionDialog by remember { mutableStateOf(false) }
     var showBatchTimerDialog by remember { mutableStateOf(false) }
 
+    var lastImeToggleMs by remember { mutableStateOf(0L) }
     fun dismissSearchKeyboard() {
-        focusManager.clearFocus(force = true)
+        val now = System.currentTimeMillis()
+        if (now - lastImeToggleMs < 260L) return
+        lastImeToggleMs = now
         keyboardController?.hide()
+        focusManager.clearFocus(force = true)
     }
 
     LaunchedEffect(searchFocusRequest) {
@@ -303,20 +307,16 @@ fun SearchScreen(
             .onGloballyPositioned { rootCoordinates = it }
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(
-                        requireUnconsumed = false,
-                        pass = PointerEventPass.Initial
-                    )
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
                     if (isSearchBarFocused) {
                         val coords = rootCoordinates
                         val barBounds = searchBarBoundsInRoot
                         if (coords != null && coords.isAttached && barBounds != null) {
                             val rootPos = coords.localToRoot(down.position)
-                            if (!barBounds.contains(rootPos)) {
+                            val inBottomNav = down.position.y > (coords.size.height - 220)
+                            if (!barBounds.contains(rootPos) && !inBottomNav) {
                                 dismissSearchKeyboard()
                             }
-                        } else {
-                            dismissSearchKeyboard()
                         }
                     }
                 }
@@ -1010,10 +1010,10 @@ private fun ScreenshotGridItem(
             }
             .clip(cardCorner)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .then(
-                if (borderWidth > 0.dp) {
-                    Modifier.border(borderWidth, MaterialTheme.colorScheme.primary, cardCorner)
-                } else Modifier
+            .border(
+                width = if (borderWidth > 0.dp) borderWidth else 1.dp,
+                color = if (borderWidth > 0.dp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
+                shape = cardCorner
             )
             .clickable(onClick = onClick)
             .testTag("search_grid_item_${screenshot.id}")

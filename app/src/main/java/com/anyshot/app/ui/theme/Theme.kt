@@ -65,6 +65,8 @@ private val LightSemantic = SemanticColors(
     violetBg = LightVioletBg
 )
 
+val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
+val LocalIsDarkTheme = staticCompositionLocalOf { true }
 val LocalSemanticColors = staticCompositionLocalOf { DarkSemantic }
 
 private val FallbackDarkScheme = darkColorScheme(
@@ -134,6 +136,7 @@ private val FallbackLightScheme = lightColorScheme(
 @Composable
 fun AnyShotTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    liquidGlassEnabled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -173,7 +176,11 @@ fun AnyShotTheme(
 
     val semantic = if (useDark) DarkSemantic else LightSemantic
 
-    CompositionLocalProvider(LocalSemanticColors provides semantic) {
+    CompositionLocalProvider(
+        LocalSemanticColors provides semantic,
+        LocalLiquidGlassEnabled provides liquidGlassEnabled,
+        LocalIsDarkTheme provides useDark
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

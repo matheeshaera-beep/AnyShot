@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.anyshot.app.MainActivity
 import com.anyshot.app.R
 import com.anyshot.app.ScreenshotApplication
+import com.anyshot.rust.PrivilegeBridge
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.data.UserPreferences
@@ -202,8 +203,16 @@ class ScreenshotMonitorService : Service() {
 
     private suspend fun showCaptureHudAndAlert(screenshot: ScreenshotEntity) {
         val settings = userPreferences.settings.value
-        if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
-            ScreenshotPopupSuppressorService.requestImmediateSweep()
+        if (settings.suppressSystemPopup) {
+            val swept = ScreenshotPopupSuppressorService.requestImmediateSweep()
+            if ((settings.useShizukuAccess || settings.useRootAccess) && !swept) {
+                val dm = resources.displayMetrics
+                val cx = (dm.widthPixels * 0.12f).toInt()
+                val cy = (dm.heightPixels * 0.81f).toInt()
+                serviceScope.launch(Dispatchers.IO) {
+                    PrivilegeBridge.dismissPreviewSwipePrivileged(this@ScreenshotMonitorService, cx, cy, 4, cy)
+                }
+            }
         }
         withContext(Dispatchers.Main) {
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
@@ -383,7 +392,7 @@ class ScreenshotMonitorService : Service() {
                         // Android 11+ scoped storage cannot show MediaStore confirmation from a background service;
                         // mark as expired PENDING so Vault's one-tap cleanup banner handles it.
                         repository.updateStatus(screenshot.id, "PENDING", System.currentTimeMillis())
-                        Toast.makeText(this@ScreenshotMonitorService, "Queued for cleanup in Vault", Toast.LENGTH_SHORT).show()
+                        // Silent cleanup
                     }
                 }
                 is OverlayManager.OverlayAction.UndoTrash -> {
@@ -418,7 +427,7 @@ class ScreenshotMonitorService : Service() {
                 stripExif = stripExif
             )
             if (burnAfter && screenshot.id > 0L && shared) {
-                Toast.makeText(this@ScreenshotMonitorService, "Auto-deleting shortly after share", Toast.LENGTH_SHORT).show()
+                // Silent burn
                 NotificationManagerCompat.from(this@ScreenshotMonitorService)
                     .cancel(NOTIFICATION_ID_ALERT_PREFIX + screenshot.id.toInt())
                 val burnAt = System.currentTimeMillis() + BURN_AFTER_SHARE_DELAY_MS

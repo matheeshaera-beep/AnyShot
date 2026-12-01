@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import com.anyshot.rust.PrivilegeBridge
 
 sealed class DeletionOutcome {
     data class Completed(val affectedIds: List<Long>) : DeletionOutcome()
@@ -46,7 +47,7 @@ object DeletionStrategy {
 
     fun hasLegacyDirectStorageAccess(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager()
+            return Environment.isExternalStorageManager() || PrivilegeBridge.isRootAvailable()
         }
         return ContextCompat.checkSelfPermission(
             context,

@@ -61,6 +61,7 @@ import com.anyshot.app.ui.components.ExpressiveScallopBadge
 import com.anyshot.app.ui.components.GroupedCardPosition
 import com.anyshot.app.ui.components.NativeSectionLabel
 import com.anyshot.app.ui.components.ZenithExpressiveSwitch
+import com.anyshot.app.ui.components.ZenithSlidingSegmentedControl
 import com.anyshot.app.ui.components.formatTimerPresetLabel
 import com.anyshot.app.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +87,9 @@ fun RulesScreen(
     onSetDefaultTimerMinutes: (Long) -> Unit,
     onSetTrashRetentionDays: (Int) -> Unit,
     onSetBurnAfterUse: (Boolean) -> Unit,
+    onSetStripExif: (Boolean) -> Unit = {},
+    onSetAutoDetectPii: (Boolean) -> Unit = {},
+    onSetSuppressPopup: (Boolean) -> Unit = {},
     onSaveAppRule: (AppRuleEntity) -> Unit,
     onDeleteAppRule: (String) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -207,19 +211,13 @@ fun RulesScreen(
                         Text("Trash retention", style = MaterialTheme.typography.titleSmall)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TrashRetentionPresets.forEach { (days, label) ->
-                            ExpressiveMorphChip(
-                                label = label,
-                                selected = settings.trashRetentionDays == days,
-                                onClick = { onSetTrashRetentionDays(days) },
-                                modifier = Modifier.testTag("rule_trash_$days")
-                            )
-                        }
-                    }
+                    ZenithSlidingSegmentedControl(
+                        items = TrashRetentionPresets.map { it.first },
+                        selectedItem = settings.trashRetentionDays,
+                        onSelect = onSetTrashRetentionDays,
+                        labelProvider = { d -> TrashRetentionPresets.firstOrNull { it.first == d }?.second ?: "${d}d" },
+                        testTagProvider = { d -> "rule_trash_$d" }
+                    )
                 }
 
                 ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
@@ -235,7 +233,44 @@ fun RulesScreen(
             }
         }
 
-        // 2. Per-App Rules
+        // 2. Privacy & Popup Rules
+        item(key = "rules_privacy_automation", contentType = "section") {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                NativeSectionLabel("Privacy & Popup Rules")
+                ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ExpressiveIconBadge(iconRes = R.drawable.ic_ui_visibility_off, containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Hide default system popup", style = MaterialTheme.typography.titleSmall)
+                            Text("Automatically suppress system screenshot preview", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        ZenithExpressiveSwitch(checked = settings.suppressSystemPopup, onCheckedChange = onSetSuppressPopup)
+                    }
+                }
+                ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ExpressiveIconBadge(iconRes = R.drawable.ic_ui_photo_meta, containerColor = semantic.cyanBg, contentColor = semantic.cyan)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Strip EXIF on share", style = MaterialTheme.typography.titleSmall)
+                            Text("Remove device and location metadata before sharing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        ZenithExpressiveSwitch(checked = settings.stripExifOnShare, onCheckedChange = onSetStripExif)
+                    }
+                }
+                ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ExpressiveIconBadge(iconRes = R.drawable.ic_ui_shield, containerColor = semantic.amberBg, contentColor = semantic.amber)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto-detect PII before share", style = MaterialTheme.typography.titleSmall)
+                            Text("Flag cards, OTPs, emails, and phones before sharing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        ZenithExpressiveSwitch(checked = settings.autoDetectPiiBeforeShare, onCheckedChange = onSetAutoDetectPii)
+                    }
+                }
+            }
+        }
+
+        // 3. Per-App Rules
         item(key = "rules_per_app", contentType = "section") {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(

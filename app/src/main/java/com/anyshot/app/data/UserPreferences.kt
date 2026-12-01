@@ -13,6 +13,13 @@ enum class HudPosition(val label: String, val isVertical: Boolean) {
     RIGHT_VERTICAL("Side", true)
 }
 
+enum class HudBackdropStyle(val label: String) {
+    LIQUID_GLASS("Liquid Glass"),
+    FROSTED("Frosted"),
+    TINTED("Color"),
+    SOLID("Solid")
+}
+
 enum class AppThemeMode(val label: String) {
     SYSTEM("System"),
     DARK("Dark"),
@@ -31,7 +38,14 @@ data class AppSettings(
     val defaultAutoDeleteMinutes: Long = 0L, // 0 = Ask each time
     val overlayEnabled: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val hudTimeoutSeconds: Int = 8,
+    val hudTimeoutSeconds: Int = 5,
+    val hudTimeoutMillis: Long = 5_000L,
+    val useRootAccess: Boolean = false,
+    val useShizukuAccess: Boolean = false,
+    val liquidGlassEnabled: Boolean = false,
+    val hudBackdropStyle: HudBackdropStyle = HudBackdropStyle.LIQUID_GLASS,
+    val hudBlurStrength: Float = 0.75f,
+    val hudTintPreset: Int = 0,
     val trashRetentionDays: Int = 7, // 0 = Off (instant delete), 7 = 7 days, 30 = 30 days
     val burnAfterUseEnabled: Boolean = false,
     val stripExifOnShare: Boolean = true,
@@ -85,7 +99,21 @@ class UserPreferences(context: Context) {
             defaultAutoDeleteMinutes = prefs.getLong(KEY_DEFAULT_TIMER_MINUTES, 0L),
             overlayEnabled = prefs.getBoolean(KEY_OVERLAY_ENABLED, true),
             themeMode = themeMode,
-            hudTimeoutSeconds = prefs.getInt(KEY_HUD_TIMEOUT_SECONDS, 8),
+            hudTimeoutSeconds = prefs.getInt(KEY_HUD_TIMEOUT_SECONDS, 5),
+            hudTimeoutMillis = if (prefs.contains(KEY_HUD_TIMEOUT_MILLIS)) {
+                prefs.getLong(KEY_HUD_TIMEOUT_MILLIS, 5_000L)
+            } else {
+                val legacySec = prefs.getInt(KEY_HUD_TIMEOUT_SECONDS, 5)
+                if (legacySec <= 0) 0L else (legacySec * 1000L).coerceIn(MIN_CUSTOM_HUD_TIMEOUT_MS, MAX_CUSTOM_HUD_TIMEOUT_MS)
+            },
+            useRootAccess = prefs.getBoolean(KEY_USE_ROOT_ACCESS, false),
+            useShizukuAccess = prefs.getBoolean(KEY_USE_SHIZUKU_ACCESS, false),
+            liquidGlassEnabled = prefs.getBoolean(KEY_LIQUID_GLASS, false),
+            hudBackdropStyle = runCatching {
+                HudBackdropStyle.valueOf(prefs.getString(KEY_HUD_BACKDROP_STYLE, HudBackdropStyle.LIQUID_GLASS.name) ?: HudBackdropStyle.LIQUID_GLASS.name)
+            }.getOrDefault(HudBackdropStyle.LIQUID_GLASS),
+            hudBlurStrength = prefs.getFloat(KEY_HUD_BLUR_STRENGTH, 0.75f).coerceIn(0f, 1f),
+            hudTintPreset = prefs.getInt(KEY_HUD_TINT_PRESET, 0).coerceIn(0, 6),
             trashRetentionDays = prefs.getInt(KEY_TRASH_RETENTION_DAYS, 7),
             burnAfterUseEnabled = burnAfterUse,
             stripExifOnShare = prefs.getBoolean(KEY_STRIP_EXIF, true),
@@ -139,7 +167,30 @@ class UserPreferences(context: Context) {
     fun setOverlayEnabled(enabled: Boolean) = update(KEY_OVERLAY_ENABLED, enabled)
     fun setThemeMode(mode: AppThemeMode) = updateString(KEY_THEME_MODE, mode.name)
     fun setHudTimeoutSeconds(seconds: Int) {
-        prefs.edit().putInt(KEY_HUD_TIMEOUT_SECONDS, seconds).apply()
+        val ms = if (seconds <= 0) 0L else (seconds * 1000L).coerceIn(MIN_CUSTOM_HUD_TIMEOUT_MS, MAX_CUSTOM_HUD_TIMEOUT_MS)
+        setHudTimeoutMillis(ms)
+    }
+
+    fun setHudTimeoutMillis(millis: Long) {
+        val clamped = if (millis <= 0L) 0L else millis.coerceIn(MIN_CUSTOM_HUD_TIMEOUT_MS, MAX_CUSTOM_HUD_TIMEOUT_MS)
+        val sec = if (clamped <= 0L) 0 else ((clamped + 500L) / 1000L).toInt().coerceAtLeast(1)
+        prefs.edit()
+            .putLong(KEY_HUD_TIMEOUT_MILLIS, clamped)
+            .putInt(KEY_HUD_TIMEOUT_SECONDS, sec)
+            .apply()
+        _settings.value = readSettings()
+    }
+
+    fun setUseRootAccess(enabled: Boolean) = update(KEY_USE_ROOT_ACCESS, enabled)
+    fun setUseShizukuAccess(enabled: Boolean) = update(KEY_USE_SHIZUKU_ACCESS, enabled)
+    fun setLiquidGlassEnabled(enabled: Boolean) = update(KEY_LIQUID_GLASS, enabled)
+    fun setHudBackdropStyle(style: HudBackdropStyle) = updateString(KEY_HUD_BACKDROP_STYLE, style.name)
+    fun setHudBlurStrength(strength: Float) {
+        prefs.edit().putFloat(KEY_HUD_BLUR_STRENGTH, strength.coerceIn(0f, 1f)).apply()
+        _settings.value = readSettings()
+    }
+    fun setHudTintPreset(preset: Int) {
+        prefs.edit().putInt(KEY_HUD_TINT_PRESET, preset.coerceIn(0, 6)).apply()
         _settings.value = readSettings()
     }
     fun setTrashRetentionDays(days: Int) {
@@ -177,7 +228,16 @@ class UserPreferences(context: Context) {
         private const val KEY_DEFAULT_TIMER_MINUTES = "default_timer_minutes"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
         private const val KEY_THEME_MODE = "theme_mode"
+        const val MIN_CUSTOM_HUD_TIMEOUT_MS = 500L
+        const val MAX_CUSTOM_HUD_TIMEOUT_MS = 40_000L
         private const val KEY_HUD_TIMEOUT_SECONDS = "hud_timeout_seconds"
+        private const val KEY_HUD_TIMEOUT_MILLIS = "hud_timeout_millis"
+        private const val KEY_USE_ROOT_ACCESS = "use_root_access"
+        private const val KEY_USE_SHIZUKU_ACCESS = "use_shizuku_access"
+        private const val KEY_LIQUID_GLASS = "liquid_glass_enabled"
+        private const val KEY_HUD_BACKDROP_STYLE = "hud_backdrop_style"
+        private const val KEY_HUD_BLUR_STRENGTH = "hud_blur_strength"
+        private const val KEY_HUD_TINT_PRESET = "hud_tint_preset"  
         private const val KEY_TRASH_RETENTION_DAYS = "trash_retention_days"
         private const val KEY_BURN_AFTER_USE = "burn_after_use"
         private const val KEY_LEGACY_COPY_AND_BURN = "copy_and_burn"

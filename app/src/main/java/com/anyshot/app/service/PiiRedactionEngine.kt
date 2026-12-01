@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import kotlin.math.max
 import kotlin.math.min
+import com.anyshot.rust.AnyShotNative
+import java.nio.ByteBuffer
 
 enum class PiiKind(val label: String) {
     EMAIL("Email"),
@@ -177,6 +179,21 @@ object PiiRedactionEngine {
         style: RedactionStyle = RedactionStyle.BLACKOUT
     ): Bitmap {
         val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        if (AnyShotNative.isLoaded && regions.isNotEmpty()) {
+            val nativeOut = runCatching {
+                val buf = ByteBuffer.allocate(out.byteCount)
+                out.copyPixelsToBuffer(buf)
+                val regionsJson = regions.joinToString(prefix = "[", postfix = "]") { r ->
+                    "{\"left\":${r.left},\"top\":${r.top},\"right\":${r.right},\"bottom\":${r.bottom}}"
+                }
+                val redacted = AnyShotNative.redactRgba(buf.array(), out.width, out.height, regionsJson, if (style == RedactionStyle.BLACKOUT) 1 else 0)
+                if (redacted != null && redacted.size == out.byteCount) {
+                    out.copyPixelsFromBuffer(ByteBuffer.wrap(redacted))
+                    out
+                } else null
+            }.getOrNull()
+            if (nativeOut != null) return nativeOut
+        }
         val canvas = Canvas(out)
         val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK

@@ -16,3 +16,20 @@
 local.properties
 .env
 debug.keystore
+
+# Local one-click APK builder caches & persistent signing key (NEVER commit!)
+.tools/
+.keystore.env
+anyshot-release.jks
+AnyShot-v*.apk
+local.properties
+app/src/main/jniLibs/
+
+# Rust build artifacts & keystores (public repo safety)
+rust/target/
+*.jks
+*.keystore
+*.p12
+SHA256SUMS.txt
+
+build/

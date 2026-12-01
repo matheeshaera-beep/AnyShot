@@ -3,7 +3,10 @@ package com.anyshot.app.service
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
+import android.os.Bundle
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -162,10 +165,7 @@ object ScreenshotActions {
             val chooser = Intent.createChooser(intent, "Share ${uris.size} screenshots").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching {
-                context.startActivity(chooser)
-                true
-            }.getOrDefault(false)
+            startChooserFromAnywhere(context, chooser)
         }
     }
 
@@ -189,6 +189,40 @@ object ScreenshotActions {
         }
     }
 
+    private fun balAllowedBundle(): Bundle? {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return runCatching {
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    .toBundle()
+            }.getOrNull()
+        }
+        return null
+    }
+
+    private fun startChooserFromAnywhere(context: Context, chooser: Intent): Boolean {
+        val balOpts = balAllowedBundle()
+        // Try PendingIntent.send() first on Android 14+ to bypass Service BAL restrictions cleanly
+        if (Build.VERSION.SDK_INT >= 34 && context !is android.app.Activity) {
+            val sent = runCatching {
+                val pi = PendingIntent.getActivity(
+                    context,
+                    (System.currentTimeMillis() and 0xFFFFFFF).toInt(),
+                    chooser,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    balOpts
+                )
+                pi.send(context, 0, null, null, null, null, balOpts)
+                true
+            }.getOrDefault(false)
+            if (sent) return true
+        }
+        return runCatching {
+            if (balOpts != null) context.startActivity(chooser, balOpts) else context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
     fun shareUri(
         context: Context,
         uri: Uri,
@@ -204,10 +238,7 @@ object ScreenshotActions {
         val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(chooser)
-            true
-        }.getOrDefault(false)
+        return startChooserFromAnywhere(context, chooser)
     }
 
     fun openEditor(
@@ -220,7 +251,7 @@ object ScreenshotActions {
             putExtra(EditorActivity.EXTRA_START_MODE, startMode)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(intent) }
+        startChooserFromAnywhere(context, intent)
     }
 
     fun copyTextToClipboard(

@@ -69,7 +69,7 @@ object ZeroBatteryEngine {
                 )
             )
             .setTriggerContentUpdateDelay(0L)
-            .setTriggerContentMaxDelay(45L)
+            .setTriggerContentMaxDelay(0L)
             .build()
 
         _isZeroBatteryArmed.value = (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS)
@@ -210,7 +210,7 @@ class ScreenshotTriggerJobService : JobService() {
 
                 if (detected != null && detected.shouldShowHud) {
                     val settings = app.userPreferences.settings.value
-                    if (settings.suppressSystemPopup && !settings.hudPosition.isVertical) {
+                    if (settings.suppressSystemPopup) {
                         ScreenshotPopupSuppressorService.requestImmediateSweep()
                     }
                     val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
@@ -268,6 +268,8 @@ class DeletionAlarmReceiver : BroadcastReceiver() {
                     screenshot.deletionTime > 0L
                 ) {
                     app.repository.deleteScreenshotPhysically(context.applicationContext, screenshot)
+                // Sweep any other expired timers
+                ZeroBatteryEngine.rescheduleAllPendingAlarms(context.applicationContext, app.repository)
                 }
             } finally {
                 pendingResult.finish()

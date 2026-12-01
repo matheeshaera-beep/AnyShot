@@ -32,6 +32,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import com.anyshot.app.ui.theme.LocalIsDarkTheme
+import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
+import com.anyshot.app.ui.components.LiquidGlass.liquidGlassSurface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -81,9 +84,9 @@ import kotlin.math.sin
  * Material 3 Expressive (Zenith-inspired) spring physics tokens.
  */
 object ZenithSprings {
-    val ExpressiveFastSpatial = spring<Float>(dampingRatio = 0.62f, stiffness = 760f)
-    val ExpressiveDefaultSpatial = spring<Float>(dampingRatio = 0.72f, stiffness = 430f)
-    val ExpressiveSlowSpatial = spring<Float>(dampingRatio = 0.80f, stiffness = 250f)
+    val ExpressiveFastSpatial = spring<Float>(dampingRatio = 0.68f, stiffness = 900f)
+    val ExpressiveDefaultSpatial = spring<Float>(dampingRatio = 0.76f, stiffness = 520f)
+    val ExpressiveSlowSpatial = spring<Float>(dampingRatio = 0.92f, stiffness = 360f)
     val ExpressiveIntOffset = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 450f)
     val ExpressiveColor = spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 620f)
 }
@@ -129,8 +132,13 @@ fun ExpressiveGroupedCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(containerColor)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
+            .liquidGlassSurface(
+                enabled = LocalLiquidGlassEnabled.current,
+                shape = shape,
+                darkTheme = LocalIsDarkTheme.current,
+                fallbackColor = containerColor,
+                fallbackBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         content = content
     )

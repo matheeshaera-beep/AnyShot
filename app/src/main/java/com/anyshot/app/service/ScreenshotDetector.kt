@@ -294,4 +294,64 @@ object ScreenshotDetector {
             combined.contains("screencapture") ||
             combined.contains("screen_capture")
     }
+
+    /** Imports existing screenshots from MediaStore (taken before AnyShot was installed) into the Vault. */
+    suspend fun importExistingScreenshots(
+        context: Context,
+        repository: ScreenshotRepository,
+        limit: Int = 200
+    ): Int = withContext(Dispatchers.IO) {
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.DATA,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.RELATIVE_PATH
+        )
+        var imported = 0
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${MediaStore.Images.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+                val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+                val relCol = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                while (cursor.moveToNext() && imported < limit) {
+                    val id = if (idCol >= 0) cursor.getLong(idCol) else continue
+                    val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                    val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                    val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
+                    val isShot = rel.contains("screenshot", ignoreCase = true) ||
+                        path.contains("screenshot", ignoreCase = true) ||
+                        name.startsWith("Screenshot", ignoreCase = true)
+                    if (!isShot) continue
+                    val uriStr = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString()).toString()
+                    if (repository.getScreenshotByUri(uriStr) != null) continue
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                    val dateSec = if (dateCol >= 0) cursor.getLong(dateCol) else (System.currentTimeMillis() / 1000L)
+                    repository.insertScreenshot(
+                        ScreenshotEntity(
+                            uriString = uriStr,
+                            filePath = path,
+                            fileName = name.ifBlank { "Screenshot_$id.png" },
+                            capturedTime = dateSec * 1000L,
+                            deletionTime = -1L,
+                            status = "KEPT",
+                            fileSizeBytes = size
+                        )
+                    )
+                    imported++
+                }
+            }
+        }
+        imported
+    }
 }

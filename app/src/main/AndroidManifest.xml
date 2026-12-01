@@ -34,6 +34,7 @@
     <application
         android:name=".ScreenshotApplication"
         android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -147,6 +148,14 @@
                 android:resource="@xml/anyshot_search_widget_info" />
         </receiver>
 
+        <!-- Official Shizuku Provider so AnyShot appears in Shizuku Authorized Apps & prompts directly -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 
 </manifest>

@@ -32,3 +32,15 @@
     public static int d(...);
     public static int i(...);
 }
+
+# Preserve Rust JNI bridge (libanyshot_jni.so) and Play-Safe permission/updater helpers
+-keep class com.anyshot.rust.AnyShotNative {
+    public static <methods>;
+    native <methods>;
+}
+-keep class com.anyshot.rust.PermissionGuard { *; }
+-keep class com.anyshot.rust.SafeApkUpdater { *; }
+
+# Keep Shizuku API & Provider
+-keep class rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**

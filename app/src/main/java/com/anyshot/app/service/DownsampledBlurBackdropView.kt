@@ -9,6 +9,8 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.anyshot.app.data.HudPosition
+import com.anyshot.rust.AnyShotNative
+import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -85,6 +87,25 @@ class DownsampledBlurBackdropView(
                 return downsampled
             }
 
+            if (AnyShotNative.isLoaded) {
+                val nativeBlurred = runCatching {
+                    val argb = if (downsampled.config == Bitmap.Config.ARGB_8888) downsampled
+                    else downsampled.copy(Bitmap.Config.ARGB_8888, false)
+                    val buf = ByteBuffer.allocate(argb.byteCount)
+                    argb.copyPixelsToBuffer(buf)
+                    val outBytes = AnyShotNative.buildHudBlurBackdrop(
+                        buf.array(), argb.width, argb.height, hudPosition.ordinal
+                    )
+                    if (outBytes != null && outBytes.size == argb.byteCount) {
+                        val outBmp = Bitmap.createBitmap(argb.width, argb.height, Bitmap.Config.ARGB_8888)
+                        outBmp.copyPixelsFromBuffer(ByteBuffer.wrap(outBytes))
+                        if (argb !== downsampled) argb.recycle()
+                        downsampled.recycle()
+                        outBmp
+                    } else null
+                }.getOrNull()
+                if (nativeBlurred != null) return nativeBlurred
+            }
             return fastBoxBlurSoftware(downsampled, radius = 5)
         }
 

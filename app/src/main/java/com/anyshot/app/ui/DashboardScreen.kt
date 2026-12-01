@@ -47,6 +47,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.anyshot.app.ui.theme.LocalIsDarkTheme
+import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -375,11 +379,37 @@ fun DashboardScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
+        val liquidGlassOn = LocalLiquidGlassEnabled.current
+        val darkThemeOn = LocalIsDarkTheme.current
+        val bgBase = MaterialTheme.colorScheme.background
+        val bgPrimary = MaterialTheme.colorScheme.primary
+        val bgTertiary = MaterialTheme.colorScheme.tertiary
+        val rootBgModifier = if (liquidGlassOn) {
+            Modifier.background(
+                Brush.linearGradient(
+                    colors = if (darkThemeOn) {
+                        listOf(
+                            bgPrimary.copy(alpha = 0.24f),
+                            bgBase,
+                            bgTertiary.copy(alpha = 0.18f)
+                        )
+                    } else {
+                        listOf(
+                            bgPrimary.copy(alpha = 0.16f),
+                            Color(0xFFEEF4FF),
+                            bgTertiary.copy(alpha = 0.14f)
+                        )
+                    }
+                )
+            )
+        } else {
+            Modifier.background(bgBase)
+        }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .then(rootBgModifier)
         ) {
             val useNavRail = maxWidth >= 700.dp
 
@@ -461,6 +491,9 @@ fun DashboardScreen(
                                 onSetDefaultTimerMinutes = viewModel::setDefaultTimerMinutes,
                                 onSetTrashRetentionDays = viewModel::setTrashRetentionDays,
                                 onSetBurnAfterUse = viewModel::setBurnAfterUseEnabled,
+                                onSetStripExif = viewModel::setStripExifOnShare,
+                                onSetAutoDetectPii = viewModel::setAutoDetectPiiBeforeShare,
+                                onSetSuppressPopup = viewModel::setSuppressSystemPopup,
                                 onSaveAppRule = viewModel::saveAppRule,
                                 onDeleteAppRule = viewModel::removeAppRule,
                                 onOpenAccessibilitySettings = ::openAccessibilitySettings
@@ -475,6 +508,13 @@ fun DashboardScreen(
                                 onSetOverlayEnabled = viewModel::setOverlayEnabled,
                                 onSetHudPosition = viewModel::setHudPosition,
                                 onSetHudTimeout = viewModel::setHudTimeoutSeconds,
+                                onSetHudTimeoutMillis = viewModel::setHudTimeoutMillis,
+                                onSetUseRootAccess = viewModel::setUseRootAccess,
+                                onSetUseShizukuAccess = viewModel::setUseShizukuAccess,
+                                onSetLiquidGlassEnabled = viewModel::setLiquidGlassEnabled,
+                                onSetHudBackdropStyle = viewModel::setHudBackdropStyle,
+                                onSetHudBlurStrength = viewModel::setHudBlurStrength,
+                                onSetHudTintPreset = viewModel::setHudTintPreset,
                                 onSetHudPositionLocked = viewModel::setHudPositionLocked,
                                 onOpenPositionAndSize = { showHudPositionPreview = true },
                                 onPreviewHud = viewModel::previewFloatingHud,

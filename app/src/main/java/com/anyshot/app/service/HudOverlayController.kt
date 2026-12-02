@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * ApplicationContext-scoped singleton controller for the Liquid Glass Floating Pill
@@ -191,10 +192,14 @@ object HudOverlayController {
             // Strict single-engine mutual exclusion: Root ONLY -> Shizuku ONLY -> Accessibility ONLY
             if (settings.useRootAccess || settings.useShizukuAccess) {
                 val dm = appContext.resources.displayMetrics
-                val cx = (dm.widthPixels * 0.12f).toInt()
-                val cy = (dm.heightPixels * 0.81f).toInt()
-                ioScope.launch {
-                    PrivilegeBridge.dismissPreviewSwipePrivileged(appContext, cx, cy, 4, cy)
+                val startX = (dm.widthPixels * 0.26f).toInt()
+                val cy = (dm.heightPixels * 0.85f).toInt()
+                // Run BEFORE showing AnyShot's overlay so the swipe dismisses SystemUI's popup
+                // instead of hitting and dismissing AnyShot's own bottom floating bar!
+                withTimeoutOrNull(450L) {
+                    withContext(Dispatchers.IO) {
+                        PrivilegeBridge.dismissPreviewSwipePrivileged(appContext, startX, cy, 4, cy)
+                    }
                 }
             } else {
                 ScreenshotPopupSuppressorService.requestImmediateSweep()

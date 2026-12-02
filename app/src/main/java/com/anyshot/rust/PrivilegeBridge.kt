@@ -184,7 +184,7 @@ object PrivilegeBridge {
         val sy1 = y1.coerceIn(0, 10000)
         val sx2 = x2.coerceIn(0, 10000)
         val sy2 = y2.coerceIn(0, 10000)
-        val cmd = "input swipe $sx1 $sy1 $sx2 $sy2 28"
+        val cmd = "input swipe $sx1 $sy1 $sx2 $sy2 60"
         // Strict single-engine priority: Root ONLY if Root enabled; else Shizuku ONLY if Shizuku enabled
         if (isRootSettingEnabled(context)) {
             if (isRootAvailable() && execRoot(cmd)) {

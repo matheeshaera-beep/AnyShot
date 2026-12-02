@@ -47,6 +47,8 @@ class ScreenshotRepository(
     suspend fun getScreenshotByUri(uri: String): ScreenshotEntity? = screenshotDao.getByUri(uri)
     suspend fun getScreenshotById(id: Long): ScreenshotEntity? = screenshotDao.getById(id)
     suspend fun getScheduledDeletionsList(): List<ScreenshotEntity> = screenshotDao.getScheduledDeletionsList()
+    suspend fun getOverdueDeletionsList(nowMillis: Long = System.currentTimeMillis()): List<ScreenshotEntity> =
+        screenshotDao.getOverdueDeletionsList(nowMillis)
     suspend fun getPendingRemindersList(): List<ScreenshotEntity> = screenshotDao.getPendingRemindersList()
     suspend fun getKeptScreenshotsList(): List<ScreenshotEntity> = screenshotDao.getKeptScreenshotsList()
     suspend fun getTrashedScreenshotsList(): List<ScreenshotEntity> = screenshotDao.getTrashedScreenshotsList()

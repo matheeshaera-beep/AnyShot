@@ -247,10 +247,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             postStatus("Enable the floating bar permission first")
             return
         }
-        val intent = Intent(ctx, ScreenshotMonitorService::class.java).apply {
-            action = ScreenshotMonitorService.ACTION_PREVIEW_OVERLAY
-        }
-        runCatching { ctx.startService(intent) }
+        com.anyshot.app.service.HudOverlayController.showPreview(ctx)
     }
 
     fun pinScreenshotToScreen(screenshotId: Long) {
@@ -259,11 +256,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             postStatus("Enable the floating bar permission to pin screenshots")
             return
         }
-        val intent = Intent(ctx, ScreenshotMonitorService::class.java).apply {
-            action = ScreenshotMonitorService.ACTION_PIN_SCREENSHOT
-            putExtra(ScreenshotMonitorService.EXTRA_SCREENSHOT_ID, screenshotId)
-        }
-        runCatching { ctx.startService(intent) }
+        com.anyshot.app.service.HudOverlayController.pinScreenshot(ctx, screenshotId)
     }
 
     // --- Vault Actions ---

@@ -388,6 +388,60 @@ pub fn strip_jpeg_metadata(jpeg_bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Zero-decode PNG ancillary metadata chunk stripper.
+/// Removes `tEXt`, `iTXt`, `zTXt`, `eXIf`, and `tIME` chunks while copying all other chunks
+/// (`IHDR`, `PLTE`, `IDAT`, `IEND`, `sRGB`, `iCCP`, `gAMA`, `pHYs`, `tRNS`, etc.) byte-for-byte.
+/// Returns the input unchanged if the PNG signature is invalid or any chunk is truncated/malformed.
+pub fn strip_png_metadata(png_bytes: &[u8]) -> Vec<u8> {
+    const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if png_bytes.len() < 8 || png_bytes[..8] != PNG_SIG {
+        return png_bytes.to_vec();
+    }
+
+    let mut out = Vec::with_capacity(png_bytes.len());
+    out.extend_from_slice(&PNG_SIG);
+    let mut pos: usize = 8;
+
+    while pos < png_bytes.len() {
+        let Some(header_end) = pos.checked_add(8) else {
+            return png_bytes.to_vec();
+        };
+        if header_end > png_bytes.len() {
+            return png_bytes.to_vec();
+        }
+
+        let data_len = u32::from_be_bytes([
+            png_bytes[pos],
+            png_bytes[pos + 1],
+            png_bytes[pos + 2],
+            png_bytes[pos + 3],
+        ]) as usize;
+        let chunk_type = &png_bytes[pos + 4..pos + 8];
+
+        let Some(chunk_end) = pos.checked_add(12).and_then(|v| v.checked_add(data_len)) else {
+            return png_bytes.to_vec();
+        };
+        if chunk_end > png_bytes.len() {
+            return png_bytes.to_vec();
+        }
+
+        let is_metadata = matches!(
+            chunk_type,
+            b"tEXt" | b"iTXt" | b"zTXt" | b"eXIf" | b"tIME"
+        );
+        if !is_metadata {
+            out.extend_from_slice(&png_bytes[pos..chunk_end]);
+        }
+
+        pos = chunk_end;
+        if chunk_type == b"IEND" {
+            break;
+        }
+    }
+
+    out
+}
+
 /// Computes fast strided Rec.601 mean luminance in [0.0, 1.0] from an RGBA8888 buffer.
 /// Ignores fully transparent pixels (alpha == 0) so unpainted voids never skew luminance to 0.0.
 pub fn compute_mean_luminance_rgba(rgba: &[u8], width: u32, height: u32) -> f32 {
@@ -552,5 +606,71 @@ mod tests {
         let out = downscale_and_blur_rgba(&img, 64, 64, 16, 16, 2, 2).unwrap();
         assert_eq!(out.len(), 16 * 16 * 4);
         assert_eq!(out[3], 255);
+    }
+
+    fn make_png_chunk(chunk_type: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut chunk = Vec::with_capacity(12 + data.len());
+        chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        chunk.extend_from_slice(chunk_type);
+        chunk.extend_from_slice(data);
+        chunk.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]); // dummy CRC for structural test
+        chunk
+    }
+
+    #[test]
+    fn strip_png_metadata_removes_ancillary_chunks_and_preserves_image_chunks() {
+        let sig = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let ihdr = make_png_chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+        let srgb = make_png_chunk(b"sRGB", &[0]);
+        let text = make_png_chunk(b"tEXt", b"Software\0AnyShot");
+        let itxt = make_png_chunk(b"iTXt", b"Comment\0\0\0\0\0secret");
+        let ztxt = make_png_chunk(b"zTXt", b"Author\0\0compressed");
+        let exif = make_png_chunk(b"eXIf", b"Exif\0\0GPS");
+        let time = make_png_chunk(b"tIME", &[0x07, 0xEA, 12, 2, 10, 0, 0]);
+        let idat = make_png_chunk(b"IDAT", &[1, 2, 3, 4, 5, 6]);
+        let iend = make_png_chunk(b"IEND", &[]);
+
+        let mut png = Vec::new();
+        png.extend_from_slice(&sig);
+        png.extend_from_slice(&ihdr);
+        png.extend_from_slice(&srgb);
+        png.extend_from_slice(&text);
+        png.extend_from_slice(&itxt);
+        png.extend_from_slice(&ztxt);
+        png.extend_from_slice(&exif);
+        png.extend_from_slice(&time);
+        png.extend_from_slice(&idat);
+        png.extend_from_slice(&iend);
+
+        let cleaned = strip_png_metadata(&png);
+
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&sig);
+        expected.extend_from_slice(&ihdr);
+        expected.extend_from_slice(&srgb);
+        expected.extend_from_slice(&idat);
+        expected.extend_from_slice(&iend);
+
+        assert_eq!(cleaned, expected);
+    }
+
+    #[test]
+    fn strip_png_metadata_handles_invalid_and_truncated_inputs_safely() {
+        let non_png = b"not a png file".to_vec();
+        assert_eq!(strip_png_metadata(&non_png), non_png);
+
+        let empty: Vec<u8> = Vec::new();
+        assert_eq!(strip_png_metadata(&empty), empty);
+
+        // Valid signature + truncated chunk header
+        let truncated_hdr = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
+        assert_eq!(strip_png_metadata(&truncated_hdr), truncated_hdr);
+
+        // Valid signature + chunk declaring huge length (overflow / out-of-bounds guard)
+        let overflow_len = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A,
+            0xFF, 0xFF, 0xFF, 0xFF, b't', b'E', b'X', b't',
+        ];
+        assert_eq!(strip_png_metadata(&overflow_len), overflow_len);
     }
 }

@@ -53,6 +53,8 @@ object AnyShotNative {
 
     external fun stripJpegExif(jpegBytes: ByteArray): ByteArray?
 
+    external fun stripPngMetadata(pngBytes: ByteArray): ByteArray?
+
     external fun resolveAppRuleJson(
         ruleJson: String,
         defaultMinutes: Long,
@@ -62,6 +64,11 @@ object AnyShotNative {
     fun safeMeanLuminanceRgba(rgbaBytes: ByteArray, width: Int, height: Int): Float {
         if (!isLoaded) return 0.5f
         return runCatching { computeMeanLuminanceRgba(rgbaBytes, width, height) }.getOrDefault(0.5f)
+    }
+
+    fun safeStripPngMetadata(pngBytes: ByteArray): ByteArray? {
+        if (!isLoaded) return null
+        return runCatching { stripPngMetadata(pngBytes) }.getOrNull()
     }
 
     fun safeDownscaleAndBlurRgba(

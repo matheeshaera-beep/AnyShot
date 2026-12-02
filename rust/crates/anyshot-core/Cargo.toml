@@ -4,11 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+full = ["dep:rusqlite", "dep:zip", "dep:parking_lot", "dep:serde_json", "dep:thiserror"]
+
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
 regex.workspace = true
-rusqlite.workspace = true
-parking_lot.workspace = true
-thiserror.workspace = true
-zip.workspace = true
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+parking_lot = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }

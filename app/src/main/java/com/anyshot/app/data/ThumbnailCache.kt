@@ -14,11 +14,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Memory-bounded LRU ImageBitmap thumbnail cache (6 MB cap) + full-res bitmap loader.
+ * Non-Compose bitmap decoder utility (OverlayManager, ReminderAlarmReceiver, OcrAndBarcodeEngine)
+ * with a minimal 2 MB LRU cap. Compose grids use the unified Coil ImageLoader.
  */
 object ThumbnailCache {
 
-    private const val MAX_CACHE_KB = 16 * 1024
+    private const val MAX_CACHE_KB = 2 * 1024
     private val decodeDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     private data class CachedEntry(
@@ -34,6 +35,19 @@ object ThumbnailCache {
 
     fun evict(prefix: String) {
         cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
+    }
+
+    fun evictWithCoil(context: Context, uriString: String, filePath: String = "") {
+        evict(uriString)
+        if (filePath.isNotBlank()) evict(filePath)
+        runCatching {
+            val memCache = coil.Coil.imageLoader(context).memoryCache ?: return@runCatching
+            val keysToRemove = memCache.keys.filter { key ->
+                (uriString.isNotBlank() && key.key.contains(uriString)) ||
+                    (filePath.isNotBlank() && key.key.contains(filePath))
+            }
+            keysToRemove.forEach { memCache.remove(it) }
+        }
     }
 
     fun trimToSize(maxKb: Int) {

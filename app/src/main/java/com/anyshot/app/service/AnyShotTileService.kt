@@ -26,13 +26,7 @@ class AnyShotTileService : TileService() {
             ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
         } else {
             ZeroBatteryEngine.disarmZeroBatteryWatcher(applicationContext)
-            runCatching {
-                startService(
-                    Intent(applicationContext, ScreenshotMonitorService::class.java).apply {
-                        action = ScreenshotMonitorService.ACTION_STOP
-                    }
-                )
-            }
+            HudOverlayController.dismissAll()
         }
         syncTileState()
     }

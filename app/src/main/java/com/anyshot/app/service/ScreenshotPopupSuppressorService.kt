@@ -562,14 +562,7 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
                 val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
                     Settings.canDrawOverlays(applicationContext)
                 if (settings.overlayEnabled && canOverlay) {
-                    val hudIntent = Intent(applicationContext, ScreenshotMonitorService::class.java).apply {
-                        action = ScreenshotMonitorService.ACTION_SHOW_HUD
-                        putExtra(ScreenshotMonitorService.EXTRA_SCREENSHOT_ID, detected.entity.id)
-                    }
-                    val started = runCatching { startService(hudIntent) }.isSuccess
-                    if (!started) {
-                        ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
-                    }
+                    HudOverlayController.showHud(applicationContext, detected.entity.id)
                 } else {
                     ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
                 }

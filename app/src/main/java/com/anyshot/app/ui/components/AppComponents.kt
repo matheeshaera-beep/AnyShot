@@ -63,7 +63,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyshot.app.R
 import com.anyshot.app.data.HudBackdropStyle
-import com.anyshot.app.data.ThumbnailCache
+import android.net.Uri
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import java.io.File
 import com.anyshot.app.ui.components.LiquidGlass.liquidGlassChrome
 import com.anyshot.app.ui.components.LiquidGlass.liquidGlassSurface
 import com.anyshot.app.ui.theme.JetBrainsMonoFamily
@@ -378,15 +382,22 @@ fun ScreenshotThumbnail(
     reqHeight: Int = 360
 ) {
     val context = LocalContext.current
-    val cacheKey = remember(uriString, filePath, reqWidth, reqHeight) {
-        "$uriString|$filePath|$reqWidth|$reqHeight"
-    }
-    var bitmap by remember(cacheKey) { mutableStateOf<ImageBitmap?>(ThumbnailCache.getCached(cacheKey)) }
-
-    LaunchedEffect(cacheKey) {
-        if (bitmap == null) {
-            bitmap = ThumbnailCache.loadThumbnail(context, uriString, filePath, reqWidth, reqHeight)
+    val modelData = remember(uriString, filePath) {
+        val file = if (filePath.isNotBlank()) File(filePath) else null
+        when {
+            file != null && file.exists() && file.canRead() -> file
+            uriString.isNotBlank() -> runCatching { Uri.parse(uriString) }.getOrNull()
+            else -> null
         }
+    }
+    val imageRequest = remember(modelData, reqWidth, reqHeight) {
+        ImageRequest.Builder(context)
+            .data(modelData)
+            .size(reqWidth, reqHeight)
+            .allowRgb565(true)
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .crossfade(160)
+            .build()
     }
 
     val boxModifier = if (cornerRadius > 0.dp) {
@@ -402,10 +413,9 @@ fun ScreenshotThumbnail(
         modifier = boxModifier,
         contentAlignment = Alignment.Center
     ) {
-        val loaded = bitmap
-        if (loaded != null) {
-            Image(
-                bitmap = loaded,
+        if (modelData != null) {
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

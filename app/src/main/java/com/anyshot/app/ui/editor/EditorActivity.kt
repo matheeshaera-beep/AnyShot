@@ -51,7 +51,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -400,6 +403,8 @@ class EditorActivity : ComponentActivity() {
             return cropped
         }
 
+        var replaceOriginal by remember { mutableStateOf(false) }
+
         fun saveAndFinish(shareAfter: Boolean) {
             if (saveState != EditorSaveState.IDLE) return
             scope.launch {
@@ -417,16 +422,86 @@ class EditorActivity : ComponentActivity() {
                     ScreenshotActions.shareBitmap(this@EditorActivity, rendered, "AnyShot_Edited")
                     rendered.recycle()
                 } else {
-                    val saved = withContext(Dispatchers.IO) {
+                    val src = screenshot
+                    var fallbackToast: String? = null
+                    val savedOk = withContext(Dispatchers.IO) {
                         val tmp = File(cacheDir, "edited_${System.currentTimeMillis()}.png")
                         try {
                             FileOutputStream(tmp).use { fos -> rendered.compress(Bitmap.CompressFormat.PNG, 100, fos) }
                             val fileSize = tmp.length()
+
+                            if (replaceOriginal && src != null) {
+                                // 1. Attempt direct overwrite on internal/Private Vault file or MediaStore URI
+                                val isAppOwned = src.isPrivateVault ||
+                                    src.filePath.startsWith(filesDir.absolutePath) ||
+                                    src.filePath.startsWith(cacheDir.absolutePath)
+
+                                val directOverwritten = runCatching {
+                                    if (isAppOwned && src.filePath.isNotBlank()) {
+                                        val target = File(src.filePath)
+                                        FileOutputStream(target, false).use { out ->
+                                            tmp.inputStream().use { input -> input.copyTo(out) }
+                                        }
+                                        true
+                                    } else if (src.uriString.isNotBlank()) {
+                                        val uri = android.net.Uri.parse(src.uriString)
+                                        contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                                            tmp.inputStream().use { input -> input.copyTo(out) }
+                                            true
+                                        } ?: false
+                                    } else {
+                                        false
+                                    }
+                                }.getOrDefault(false)
+
+                                if (directOverwritten) {
+                                    app.repository.updateFileLocation(
+                                        id = src.id,
+                                        filePath = src.filePath,
+                                        uriString = src.uriString,
+                                        fileSizeBytes = fileSize
+                                    )
+                                    ThumbnailCache.evictWithCoil(this@EditorActivity, src.uriString, src.filePath)
+                                    return@withContext true
+                                }
+
+                                // 2. Scoped storage blocked direct overwrite: save edited copy first, then try silent delete of original
+                                val now = System.currentTimeMillis()
+                                val name = "AnyShot_Edited_$now.png"
+                                val written = DeletionStrategy.writeFileBackToScreenshotsGallery(this@EditorActivity, tmp, name)
+                                if (written != null) {
+                                    app.repository.insertScreenshot(
+                                        ScreenshotEntity(
+                                            uriString = written.first,
+                                            filePath = written.second,
+                                            fileName = name,
+                                            capturedTime = now,
+                                            deletionTime = -1L,
+                                            status = "KEPT",
+                                            fileSizeBytes = fileSize,
+                                            sourcePackage = src.sourcePackage,
+                                            sourceAppLabel = src.sourceAppLabel,
+                                            collectionId = src.collectionId,
+                                            note = src.note
+                                        )
+                                    )
+                                    val delOutcome = DeletionStrategy.deletePermanently(this@EditorActivity, listOf(src))
+                                    if (delOutcome is com.anyshot.app.data.DeletionOutcome.Completed) {
+                                        app.repository.markDeleted(src.id)
+                                        ThumbnailCache.evictWithCoil(this@EditorActivity, src.uriString, src.filePath)
+                                    } else {
+                                        fallbackToast = "Saved as copy — system blocked overwriting original"
+                                    }
+                                    return@withContext true
+                                }
+                                return@withContext false
+                            }
+
+                            // Default: Save as Copy
                             val now = System.currentTimeMillis()
                             val name = "AnyShot_Edited_$now.png"
                             val written = DeletionStrategy.writeFileBackToScreenshotsGallery(this@EditorActivity, tmp, name)
                             if (written != null) {
-                                val src = screenshot
                                 app.repository.insertScreenshot(
                                     ScreenshotEntity(
                                         uriString = written.first,
@@ -442,21 +517,26 @@ class EditorActivity : ComponentActivity() {
                                         note = src?.note
                                     )
                                 )
+                                true
+                            } else {
+                                false
                             }
-                            written
                         } finally {
                             tmp.delete()
                         }
                     }
                     rendered.recycle()
-                    if (saved != null) {
+                    if (savedOk) {
+                        fallbackToast?.let {
+                            Toast.makeText(this@EditorActivity, it, Toast.LENGTH_LONG).show()
+                        }
                         saveState = EditorSaveState.SAVED
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         delay(550L)
                         onClose()
                     } else {
                         saveState = EditorSaveState.IDLE
-                        Toast.makeText(this@EditorActivity, "Could not save copy", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@EditorActivity, "Could not save screenshot", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -506,6 +586,24 @@ class EditorActivity : ComponentActivity() {
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = "Reset changes")
                             }
+                        }
+                        Surface(
+                            onClick = { if (saveState == EditorSaveState.IDLE) replaceOriginal = !replaceOriginal },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (replaceOriginal) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .testTag("editor_replace_toggle")
+                        ) {
+                            Text(
+                                text = if (replaceOriginal) "Replace" else "Copy",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (replaceOriginal) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
                         }
                         IconButton(
                             onClick = { saveAndFinish(shareAfter = false) },

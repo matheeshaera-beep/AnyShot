@@ -116,6 +116,7 @@ fun VaultScreen(
     uiState: DashboardUiState,
     openNewCollectionTrigger: Int,
     isPrivateUnlocked: Boolean,
+    onPrivateTabVisibleChanged: (Boolean) -> Unit = {},
     onRequestBiometricUnlock: (onUnlocked: () -> Unit) -> Unit,
     onToggleMonitoringArmed: (Boolean) -> Unit,
     onPreviewHud: () -> Unit,
@@ -138,6 +139,9 @@ fun VaultScreen(
     val semantic = AppTheme.semantic
 
     var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
+    LaunchedEffect(activeFilter) {
+        onPrivateTabVisibleChanged(activeFilter == VaultFilter.PRIVATE)
+    }
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
     var selectedAppLabel by remember { mutableStateOf<String?>(null) }
 

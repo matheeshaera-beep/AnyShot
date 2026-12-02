@@ -217,14 +217,7 @@ class ScreenshotTriggerJobService : JobService() {
                         Settings.canDrawOverlays(applicationContext)
 
                     if (settings.overlayEnabled && canOverlay) {
-                        val hudIntent = Intent(applicationContext, ScreenshotMonitorService::class.java).apply {
-                            action = ScreenshotMonitorService.ACTION_SHOW_HUD
-                            putExtra(ScreenshotMonitorService.EXTRA_SCREENSHOT_ID, detected.entity.id)
-                        }
-                        val started = runCatching { startService(hudIntent) }.isSuccess
-                        if (!started) {
-                            ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
-                        }
+                        HudOverlayController.showHud(applicationContext, detected.entity.id)
                     } else {
                         ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
                     }
@@ -268,8 +261,14 @@ class DeletionAlarmReceiver : BroadcastReceiver() {
                     screenshot.deletionTime > 0L
                 ) {
                     app.repository.deleteScreenshotPhysically(context.applicationContext, screenshot)
-                // Sweep any other expired timers
-                ZeroBatteryEngine.rescheduleAllPendingAlarms(context.applicationContext, app.repository)
+                }
+                // Sweep only overdue items without touching or re-registering future alarms
+                val now = System.currentTimeMillis()
+                val overdue = app.repository.getOverdueDeletionsList(now)
+                for (item in overdue) {
+                    if (item.id != screenshotId) {
+                        app.repository.deleteScreenshotPhysically(context.applicationContext, item)
+                    }
                 }
             } finally {
                 pendingResult.finish()

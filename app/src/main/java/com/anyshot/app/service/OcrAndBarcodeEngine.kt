@@ -3,15 +3,26 @@ package com.anyshot.app.service
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.net.Uri
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
 import com.google.android.gms.tasks.Task
+import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -45,8 +56,71 @@ data class OcrScanResult(
 
 /**
  * On-device ML Kit Text Recognition & Barcode/QR scanning.
+ * Lazily caches ML Kit clients protected by a Mutex and automatically closes them
+ * after 60 seconds of inactivity so idle RAM and battery remain 0%.
  */
 object OcrAndBarcodeEngine {
+
+    private const val IDLE_CLOSE_DELAY_MS = 60_000L
+
+    private val clientMutex = Mutex()
+    private val idleScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var cachedTextRecognizer: TextRecognizer? = null
+    private var cachedBarcodeScanner: BarcodeScanner? = null
+    private var activeScanCount: Int = 0
+    private var idleCloseJob: Job? = null
+
+    private suspend fun acquireTextRecognizer(): TextRecognizer = clientMutex.withLock {
+        idleCloseJob?.cancel()
+        idleCloseJob = null
+        activeScanCount++
+        cachedTextRecognizer ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            .also { cachedTextRecognizer = it }
+    }
+
+    private suspend fun acquireBarcodeScanner(): BarcodeScanner = clientMutex.withLock {
+        idleCloseJob?.cancel()
+        idleCloseJob = null
+        activeScanCount++
+        cachedBarcodeScanner ?: BarcodeScanning.getClient()
+            .also { cachedBarcodeScanner = it }
+    }
+
+    private suspend fun acquireBothClients(): Pair<TextRecognizer, BarcodeScanner> = clientMutex.withLock {
+        idleCloseJob?.cancel()
+        idleCloseJob = null
+        activeScanCount++
+        val recognizer = cachedTextRecognizer
+            ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                .also { cachedTextRecognizer = it }
+        val scanner = cachedBarcodeScanner
+            ?: BarcodeScanning.getClient()
+                .also { cachedBarcodeScanner = it }
+        recognizer to scanner
+    }
+
+    private suspend fun releaseScanSlot() = clientMutex.withLock {
+        activeScanCount = (activeScanCount - 1).coerceAtLeast(0)
+        if (activeScanCount == 0) {
+            scheduleIdleCloseLocked()
+        }
+    }
+
+    private fun scheduleIdleCloseLocked() {
+        idleCloseJob?.cancel()
+        idleCloseJob = idleScope.launch {
+            delay(IDLE_CLOSE_DELAY_MS)
+            clientMutex.withLock {
+                if (activeScanCount == 0) {
+                    runCatching { cachedTextRecognizer?.close() }
+                    runCatching { cachedBarcodeScanner?.close() }
+                    cachedTextRecognizer = null
+                    cachedBarcodeScanner = null
+                    idleCloseJob = null
+                }
+            }
+        }
+    }
 
     private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
         addOnSuccessListener { result ->
@@ -86,8 +160,7 @@ object OcrAndBarcodeEngine {
 
     suspend fun scanBitmap(bitmap: Bitmap): OcrScanResult = withContext(Dispatchers.IO) {
         val image = InputImage.fromBitmap(bitmap, 0)
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        val barcodeScanner = BarcodeScanning.getClient()
+        val (recognizer, barcodeScanner) = acquireBothClients()
 
         try {
             val visionText = runCatching { recognizer.process(image).awaitResult() }
@@ -151,8 +224,68 @@ object OcrAndBarcodeEngine {
                 errorMessage = null
             )
         } finally {
-            runCatching { recognizer.close() }
-            runCatching { barcodeScanner.close() }
+            releaseScanSlot()
+        }
+    }
+
+    private val HTTP_URL_REGEX = Regex("https?://[^\\s<>\"'\\)]+", RegexOption.IGNORE_CASE)
+
+    fun extractFirstHttpUrl(text: String?): String? {
+        if (text.isNullOrBlank()) return null
+        val match = HTTP_URL_REGEX.find(text)?.value?.trimEnd('.', ',', ';', '!', '?') ?: return null
+        return validateHttpUrl(match)
+    }
+
+    fun validateHttpUrl(raw: String?): String? {
+        val candidate = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.trim() ?: return null
+        if (host.isBlank() || !host.contains('.')) return null
+        return candidate
+    }
+
+    fun extractCleanHost(url: String): String {
+        val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+        return host.removePrefix("www.").ifBlank { url }
+    }
+
+    /**
+     * Lightweight, fast QR/barcode URL detector for the Floating Pill's "Open Site" indicator.
+     * Reuses existing OCR text if already scanned; otherwise runs ONLY the cached BarcodeScanner
+     * on a downscaled (1280px) bitmap without running full-page OCR.
+     */
+    suspend fun detectFirstActionableUrl(
+        context: Context,
+        screenshot: ScreenshotEntity
+    ): String? = withContext(Dispatchers.IO) {
+        if (screenshot.id < 0L) return@withContext null
+
+        // Reuse URL if OCR has already run on this screenshot
+        extractFirstHttpUrl(screenshot.ocrText)?.let { return@withContext it }
+
+        val bitmap = ThumbnailCache.loadFullBitmap(
+            context = context,
+            uriString = screenshot.uriString,
+            filePath = screenshot.filePath,
+            maxEdgePx = 1280
+        ) ?: return@withContext null
+
+        val scanner = acquireBarcodeScanner()
+        try {
+            val image = InputImage.fromBitmap(bitmap, 0)
+            val barcodes = runCatching { scanner.process(image).awaitResult() }.getOrDefault(emptyList())
+            for (barcode in barcodes) {
+                if (barcode.valueType == Barcode.TYPE_URL) {
+                    validateHttpUrl(barcode.url?.url)?.let { return@withContext it }
+                }
+                validateHttpUrl(barcode.rawValue)?.let { return@withContext it }
+            }
+            null
+        } finally {
+            releaseScanSlot()
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 }

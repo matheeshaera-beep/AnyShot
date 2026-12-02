@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -265,11 +269,15 @@ fun FloatingBarPill(
     isRepositioning: Boolean = false,
     backdropLuminance: Float? = null,
     hasWindowBlurBehind: Boolean = false,
+    useHybridAgslBackdrop: Boolean = true,
     onOpenViewer: () -> Unit = {},
     onKeep: () -> Unit = {},
     onOpenTimer: () -> Unit = {},
     onSelectTimerMinutes: (Long) -> Unit = {},
     onRunOcr: () -> Unit = {},
+    onCopyImage: () -> Unit = {},
+    actionableUrl: String? = null,
+    onOpenUrl: (String) -> Unit = {},
     onShare: () -> Unit = {},
     onDelete: () -> Unit = {},
     onUndoDelete: () -> Unit = {},
@@ -302,6 +310,12 @@ fun FloatingBarPill(
     val screenBackdropImg = remember(screenBackdropBitmap) {
         screenBackdropBitmap?.asImageBitmap()
     }
+    // Smooth 120ms Hybrid AGSL crossfade: 1f at rest over real screenshot, 0f during drag/swipe or Test Live
+    val agslBackdropAlpha by animateFloatAsState(
+        targetValue = if (useHybridAgslBackdrop && screenBackdropImg != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "hybrid_agsl_crossfade"
+    )
     val overlayGlassLayer = rememberGraphicsLayer()
     val effectHolder = remember { LiquidGlass.CachedRenderEffectHolder() }
 
@@ -411,7 +425,7 @@ fun FloatingBarPill(
 
                 // 1. When captured screenshot backdrop is ready, refract & blur the exact screen-aligned slice
                 //    through the cached AGSL Liquid Glass shader (zero per-frame shader recompilation).
-                if (screenBackdropImg != null && size.width > 1f && size.height > 1f) {
+                if (screenBackdropImg != null && agslBackdropAlpha > 0.01f && size.width > 1f && size.height > 1f) {
                     val bmpW = screenBackdropImg.width.coerceAtLeast(1)
                     val bmpH = screenBackdropImg.height.coerceAtLeast(1)
                     val sx = bmpW.toFloat() / screenWidthPx.coerceAtLeast(1).toFloat()
@@ -447,6 +461,7 @@ fun FloatingBarPill(
                             touchIntensity = touchIntensity.value
                         )
                     }
+                    overlayGlassLayer.alpha = agslBackdropAlpha
                     clipRect {
                         drawLayer(overlayGlassLayer)
                     }
@@ -463,7 +478,8 @@ fun FloatingBarPill(
                     !isDark && backdropLuminance < 0.28f -> 0.14f
                     else -> 0f
                 }
-                val noLiveBackdropBoost = if (screenBackdropImg == null && !hasWindowBlurBehind) 0.34f else 0f
+                val liveFallbackFactor = (1f - agslBackdropAlpha).coerceIn(0f, 1f)
+                val noLiveBackdropBoost = if (!hasWindowBlurBehind) 0.36f * liveFallbackFactor else 0f
 
                 val veilColor = when (backdropStyle) {
                     HudBackdropStyle.FROSTED -> {
@@ -477,19 +493,16 @@ fun FloatingBarPill(
                         primaryContainer.copy(alpha = (baseAlpha + lumBoost * 0.5f).coerceIn(0.42f, 0.84f))
                     }
                     HudBackdropStyle.LIQUID_GLASS -> {
-                        if (screenBackdropImg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            // Shader already draws the optical veil; only add tiny contrast lift on extreme scenes
-                            if (lumBoost > 0f) {
-                                (if (isDark) Color(0xFF0E1420) else Color.White).copy(alpha = lumBoost)
-                            } else {
-                                Color.Transparent
-                            }
+                        val shaderOwnsVeil = screenBackdropImg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        val base = if (isDark) spec.fillAlphaDark else spec.fillAlphaLight
+                        val liveAlpha = (base + 0.08f + lumBoost + noLiveBackdropBoost).coerceIn(0.22f, 0.76f)
+                        val restAlpha = if (shaderOwnsVeil) lumBoost else liveAlpha
+                        val blendedAlpha = (restAlpha * agslBackdropAlpha + liveAlpha * liveFallbackFactor).coerceIn(0f, 0.78f)
+                        if (blendedAlpha > 0.005f) {
+                            if (isDark) Color(0xFF121826).copy(alpha = blendedAlpha)
+                            else Color(0xFFFAFCFF).copy(alpha = blendedAlpha)
                         } else {
-                            // Live OS blur-behind or pre-API 33 glass sheen
-                            val base = if (isDark) spec.fillAlphaDark else spec.fillAlphaLight
-                            val alpha = (base + 0.08f + lumBoost + noLiveBackdropBoost).coerceIn(0.24f, 0.76f)
-                            if (isDark) Color(0xFF121826).copy(alpha = alpha)
-                            else Color(0xFFFAFCFF).copy(alpha = alpha)
+                            Color.Transparent
                         }
                     }
                     HudBackdropStyle.SOLID -> surfaceHigh
@@ -499,7 +512,7 @@ fun FloatingBarPill(
                 }
 
                 // Subtle top luminous inner caustic highlight for Liquid Glass when OS blur-behind is active
-                if (backdropStyle == HudBackdropStyle.LIQUID_GLASS && screenBackdropImg == null) {
+                if (backdropStyle == HudBackdropStyle.LIQUID_GLASS && agslBackdropAlpha < 0.99f) {
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             0.0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.42f),
@@ -638,6 +651,17 @@ fun FloatingBarPill(
                                 iconSize = iconSize,
                                 corner = podCorner,
                                 onClick = onRunOcr
+                            )
+                            HudActionPod(
+                                iconRes = R.drawable.ic_hud_copy,
+                                desc = "Copy image",
+                                bg = neutralPodBg,
+                                borderColor = podBorderColor,
+                                tint = neutralInk,
+                                size = podSize,
+                                iconSize = iconSize,
+                                corner = podCorner,
+                                onClick = onCopyImage
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_share,
@@ -815,6 +839,49 @@ fun FloatingBarPill(
             }
         }
 
+        val openSiteChip: @Composable () -> Unit = {
+            AnimatedVisibility(
+                visible = !actionableUrl.isNullOrBlank() && activeSlot == FloatingBarSlot.MAIN,
+                enter = fadeIn(tween(160)) + expandVertically(animationSpec = tween(160)),
+                exit = fadeOut(tween(110)) + shrinkVertically(animationSpec = tween(110))
+            ) {
+                val url = actionableUrl ?: return@AnimatedVisibility
+                val cleanHost = remember(url) {
+                    com.anyshot.app.service.OcrAndBarcodeEngine.extractCleanHost(url)
+                }
+                val chipShape = RoundedCornerShape(podCorner)
+                Row(
+                    modifier = Modifier
+                        .clip(chipShape)
+                        .background(keepPodBg)
+                        .then(
+                            if (podBorderColor != Color.Transparent) Modifier.border(0.75.dp, podBorderColor, chipShape)
+                            else Modifier
+                        )
+                        .clickable { onOpenUrl(url) }
+                        .padding(horizontal = (10f * scale).dp, vertical = (5f * scale).dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_ui_arrow_diag),
+                        contentDescription = "Open site",
+                        tint = keepInk,
+                        modifier = Modifier.size((13f * scale).dp)
+                    )
+                    Text(
+                        text = cleanHost,
+                        color = keepInk,
+                        fontSize = (11.5f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = (if (isVertical) 64f else 180f * scale).dp)
+                    )
+                }
+            }
+        }
+
         if (isVertical) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -831,23 +898,30 @@ fun FloatingBarPill(
                     onClick = onOpenViewer
                 )
                 content()
+                openSiteChip()
             }
         } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy((7f * scale).dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy((6f * scale).dp)
             ) {
-                ThumbnailCountdownPreview(
-                    thumbnail = thumbnail,
-                    size = (38f * scale).dp,
-                    cornerRadius = (12f * scale).dp,
-                    progress = countdownProgress,
-                    showCountdown = showCountdown,
-                    isDark = isDark,
-                    isGlassMode = isGlass,
-                    onClick = onOpenViewer
-                )
-                content()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((7f * scale).dp)
+                ) {
+                    ThumbnailCountdownPreview(
+                        thumbnail = thumbnail,
+                        size = (38f * scale).dp,
+                        cornerRadius = (12f * scale).dp,
+                        progress = countdownProgress,
+                        showCountdown = showCountdown,
+                        isDark = isDark,
+                        isGlassMode = isGlass,
+                        onClick = onOpenViewer
+                    )
+                    content()
+                }
+                openSiteChip()
             }
         }
     }

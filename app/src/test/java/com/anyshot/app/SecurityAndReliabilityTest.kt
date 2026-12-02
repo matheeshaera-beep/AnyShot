@@ -321,4 +321,44 @@ class SecurityAndReliabilityTest {
             File(dbFile.path + "-shm").delete()
         }
     }
+
+    @Test
+    fun matchesScreenshotHeuristicRejectsAnyShotEditedAndRestoredFiles() {
+        assertFalse(
+            "anyshot_edited_* must be rejected even inside Pictures/Screenshots",
+            ScreenshotDetector.matchesScreenshotHeuristic(
+                name = "anyshot_edited_1700000000.png",
+                path = "/storage/emulated/0/Pictures/Screenshots/anyshot_edited_1700000000.png",
+                bucket = "Screenshots",
+                relativePath = "Pictures/Screenshots/"
+            )
+        )
+        assertFalse(
+            "anyshot_restored_* must be rejected even inside Pictures/Screenshots",
+            ScreenshotDetector.matchesScreenshotHeuristic(
+                name = "anyshot_restored_1700000000.png",
+                path = "/storage/emulated/0/Pictures/Screenshots/anyshot_restored_1700000000.png",
+                bucket = "Screenshots",
+                relativePath = "Pictures/Screenshots/"
+            )
+        )
+        assertTrue(
+            "Standard Screenshot_* must be accepted",
+            ScreenshotDetector.matchesScreenshotHeuristic(
+                name = "Screenshot_20261202-120000.png",
+                path = "/storage/emulated/0/Pictures/Screenshots/Screenshot_20261202-120000.png",
+                bucket = "Screenshots",
+                relativePath = "Pictures/Screenshots/"
+            )
+        )
+        assertTrue(
+            "OEM screencapture/screen_shot variants must be accepted",
+            ScreenshotDetector.matchesScreenshotHeuristic(
+                name = "ScreenCapture_01.png",
+                path = "/storage/emulated/0/DCIM/Camera/ScreenCapture_01.png",
+                bucket = "Camera",
+                relativePath = "DCIM/Camera/"
+            )
+        )
+    }
 }

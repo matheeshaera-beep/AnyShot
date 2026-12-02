@@ -28,6 +28,11 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import com.anyshot.app.R
+import java.util.function.Consumer
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -103,6 +108,8 @@ class OverlayManager(
         data object KeepForever : OverlayAction()
         data class DeleteAfter(val minutes: Long) : OverlayAction()
         data class RunOcrAndQr(val onResult: (OcrOverlayFeedback) -> Unit) : OverlayAction()
+        data object CopyImage : OverlayAction()
+        data class OpenUrl(val url: String) : OverlayAction()
         data object Share : OverlayAction()
         data object MoveToTrash : OverlayAction()
         data object UndoTrash : OverlayAction()
@@ -157,10 +164,13 @@ class OverlayManager(
     private val calmGlassInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
 
     private var overlayDialog: Dialog? = null
+    private var blurBoundsDrawable: GradientDrawable? = null
+    private var crossWindowBlurListener: Consumer<Boolean>? = null
     private var rootHost: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var mediaLoadJob: Job? = null
+    private var urlScanJob: Job? = null
     private var activeAnimator: ValueAnimator? = null
     private var isClosing = false
 
@@ -169,14 +179,20 @@ class OverlayManager(
     private var activeThumbnail by mutableStateOf<ImageBitmap?>(null)
     private var activeBackdropBitmap by mutableStateOf<Bitmap?>(null)
     private var activeBackdropLuminance by mutableStateOf<Float?>(null)
+    private var detectedActionableUrl by mutableStateOf<String?>(null)
     private var activeSlot by mutableStateOf(FloatingBarSlot.MAIN)
     private var ocrSummaryText by mutableStateOf("Copied")
     private var isPaused by mutableStateOf(false)
     private var isRepositioning by mutableStateOf(false)
+    private var isDraggingOrMoving by mutableStateOf(false)
+    private var overlayContentAlpha by mutableFloatStateOf(0f)
+    private var liveCrossWindowBlurEnabled by mutableStateOf(false)
     private var countdownResetToken by mutableIntStateOf(0)
     private var activeTimeoutMs by mutableLongStateOf(5_000L)
     private var liveWinX by mutableIntStateOf(0)
     private var liveWinY by mutableIntStateOf(0)
+
+    fun isShowing(): Boolean = rootHost != null || overlayDialog != null
 
     fun destroy() {
         dismissOverlay(notifyClosed = false)
@@ -193,8 +209,10 @@ class OverlayManager(
             activeSlot = FloatingBarSlot.MAIN
             isPaused = false
             activeTimeoutMs = settings.hudTimeoutMillis.coerceAtLeast(0L)
+            detectedActionableUrl = null
             countdownResetToken++
             loadThumbnailAndBackdrop(screenshot)
+            detectActionableUrlAsync(screenshot)
             return
         }
 
@@ -203,11 +221,14 @@ class OverlayManager(
         activeScreenshot = screenshot
         activeThumbnail = null
         activeBackdropBitmap = null
+        detectedActionableUrl = null
         activeBackdropLuminance = null
         activeSlot = FloatingBarSlot.MAIN
         ocrSummaryText = "Copied"
         isPaused = false
         isRepositioning = false
+        isDraggingOrMoving = false
+        overlayContentAlpha = 0f
         activeTimeoutMs = settings.hudTimeoutMillis.coerceAtLeast(0L)
         countdownResetToken++
 
@@ -246,12 +267,14 @@ class OverlayManager(
             }
         }
 
-        fun updateWindowPosition(x: Int, y: Int, alpha: Float = 1f) {
+        fun updateWindowPosition(x: Int, y: Int, contentAlpha: Float = 1f) {
             val win = overlayDialog?.window ?: return
             val lp = layoutParams ?: return
             lp.x = x
             lp.y = y
-            lp.alpha = alpha.coerceIn(0f, 1f)
+            // Always keep WindowManager lp.alpha = 1f so SurfaceFlinger never drops/flickers background blur
+            lp.alpha = 1f
+            overlayContentAlpha = contentAlpha.coerceIn(0f, 1f)
             liveWinX = x
             liveWinY = y
             runCatching { win.attributes = lp }
@@ -345,6 +368,7 @@ class OverlayManager(
                     isMoveMode = true
                     isDragging = true
                     isRepositioning = true
+                    isDraggingOrMoving = true
                     isPaused = true
                     playSoundEffect(SoundEffectConstants.CLICK)
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -380,6 +404,7 @@ class OverlayManager(
                             mainHandler.removeCallbacks(longPressRunnable)
                             isSwipeMode = true
                             isDragging = true
+                            isDraggingOrMoving = true
                             return true
                         }
                         if (isMoveMode) return true
@@ -432,6 +457,7 @@ class OverlayManager(
                             isMoveMode = false
                             isDragging = false
                             isRepositioning = false
+                            isDraggingOrMoving = false
                             val (cx, cy) = clampedXY(liveWinX, liveWinY)
                             restX = cx
                             restY = cy
@@ -480,6 +506,7 @@ class OverlayManager(
                                     }
                                     start()
                                 }
+                                isDraggingOrMoving = false
                                 isPaused = activeSlot != FloatingBarSlot.MAIN
                             }
                             return true
@@ -540,8 +567,10 @@ class OverlayManager(
                         defaultTimerMinutes = curSettings.defaultAutoDeleteMinutes,
                         ocrSummaryText = ocrSummaryText,
                         isRepositioning = isRepositioning,
-                        backdropLuminance = activeBackdropLuminance,
-                        hasWindowBlurBehind = crossWindowBlurActive,
+                        backdropLuminance = null,
+                        hasWindowBlurBehind = liveCrossWindowBlurEnabled,
+                        useHybridAgslBackdrop = false,
+                        modifier = Modifier.graphicsLayer { alpha = overlayContentAlpha },
                         onOpenViewer = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.OpenViewer) },
                         onKeep = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.KeepForever) },
                         onOpenTimer = {
@@ -569,6 +598,9 @@ class OverlayManager(
                                 }
                             })
                         },
+                        onCopyImage = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.CopyImage) },
+                        actionableUrl = detectedActionableUrl,
+                        onOpenUrl = { url -> animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.OpenUrl(url)) },
                         onShare = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.Share) },
                         onDelete = {
                             val shot = activeScreenshot ?: return@FloatingBarPill
@@ -625,8 +657,8 @@ class OverlayManager(
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
 
-        val themedContext = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_NoActionBar)
-        val dialog = Dialog(themedContext).apply {
+        val themedContext = ContextThemeWrapper(context, R.style.Theme_AnyShot_OverlayDialog)
+        val dialog = Dialog(themedContext, R.style.Theme_AnyShot_OverlayDialog).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             setCancelable(false)
             setCanceledOnTouchOutside(false)
@@ -639,30 +671,52 @@ class OverlayManager(
             dismissOverlay(notifyClosed = true)
             return
         }
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        win.setType(overlayType)
         win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        // Bounded pill-only live SurfaceFlinger blur via setBackgroundBlurRadius (NEVER FLAG_BLUR_BEHIND!)
-        val pillCornerPx = (24f * scale) * density
-        val blurBoundsDrawable = GradientDrawable().apply {
+        win.setDimAmount(0f)
+
+        // Exact scaled pill corner radius synced with FloatingBarPill (podCorner 15dp + pad 9dp = 24dp * scale)
+        val exactPillCornerPx = ((15f * scale) + (9f * scale)) * density
+        val pillDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = pillCornerPx
+            cornerRadius = exactPillCornerPx
             setColor(Color.TRANSPARENT)
         }
-        win.setBackgroundDrawable(blurBoundsDrawable)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val fixedBlurPx = if (crossWindowBlurActive) {
-                (styleSpec.effectiveBlurDp(1.0f) * density).roundToInt().coerceIn(12, 84)
-            } else 0
-            runCatching { win.setBackgroundBlurRadius(fixedBlurPx) }
+        blurBoundsDrawable = pillDrawable
+        win.setBackgroundDrawable(pillDrawable)
+
+        liveCrossWindowBlurEnabled = crossWindowBlurActive
+        fun applyDialogBlurRadius(enabled: Boolean) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val fixedBlurPx = if (enabled && wantsWindowBlur) {
+                    (styleSpec.effectiveBlurDp(1.0f) * density).roundToInt().coerceIn(12, 84)
+                } else 0
+                runCatching { win.setBackgroundBlurRadius(fixedBlurPx) }
+            }
         }
+        applyDialogBlurRadius(crossWindowBlurActive)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = Consumer<Boolean> { enabled ->
+                mainHandler.post {
+                    liveCrossWindowBlurEnabled = enabled && wantsWindowBlur
+                    applyDialogBlurRadius(enabled)
+                }
+            }
+            crossWindowBlurListener = listener
+            runCatching { windowManager.addCrossWindowBlurEnabledListener(context.mainExecutor, listener) }
+        }
+
         win.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
 
         val lp = win.attributes.apply {
-            type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
+            type = overlayType
             flags = baseFlags
             format = PixelFormat.TRANSLUCENT
             width = WindowManager.LayoutParams.WRAP_CONTENT
@@ -670,7 +724,9 @@ class OverlayManager(
             gravity = Gravity.TOP or Gravity.START
             x = enterStartX
             y = enterStartY
-            alpha = 0f
+            dimAmount = 0f
+            // Keep WindowManager alpha = 1f permanently so SurfaceFlinger never drops/flickers blur
+            alpha = 1f
             windowAnimations = 0
         }
         win.attributes = lp
@@ -687,6 +743,11 @@ class OverlayManager(
             if (w > 0 && h > 0 && (w != measuredW || h != measuredH || !hasPositioned)) {
                 measuredW = w
                 measuredH = h
+                val curScale = userPreferences.settings.value.hudScale.coerceIn(
+                    UserPreferences.MIN_HUD_SCALE, UserPreferences.MAX_HUD_SCALE
+                )
+                val syncedCorner = minOf(((15f * curScale) + (9f * curScale)) * density, minOf(w, h) * 0.5f)
+                blurBoundsDrawable?.cornerRadius = syncedCorner
                 if (!hasPositioned) {
                     hasPositioned = true
                     val (exactX, exactY) = resolveRestXY()
@@ -720,8 +781,24 @@ class OverlayManager(
         try {
             dialog.show()
             loadThumbnailAndBackdrop(screenshot)
+            detectActionableUrlAsync(screenshot)
         } catch (_: Exception) {
             dismissOverlay(notifyClosed = true)
+        }
+    }
+
+    private fun detectActionableUrlAsync(screenshot: ScreenshotEntity) {
+        urlScanJob?.cancel()
+        if (screenshot.id < 0L || (screenshot.uriString.isBlank() && screenshot.filePath.isBlank())) return
+        urlScanJob = bgScope.launch {
+            val url = OcrAndBarcodeEngine.detectFirstActionableUrl(context, screenshot)
+            if (url != null) {
+                withContext(Dispatchers.Main) {
+                    if (rootHost != null && !isClosing && activeScreenshot?.id == screenshot.id) {
+                        detectedActionableUrl = url
+                    }
+                }
+            }
         }
     }
 
@@ -737,15 +814,10 @@ class OverlayManager(
                     reqWidth = 200,
                     reqHeight = 200
                 )
-                val (backdrop, luma) = loadDownscaledBackdropBitmap(screenshot)
-                if (thumb != null || backdrop != null) {
+                if (thumb != null) {
                     withContext(Dispatchers.Main) {
                         if (rootHost != null && !isClosing) {
-                            thumb?.let { activeThumbnail = it.asImageBitmap() }
-                            if (backdrop != null) {
-                                activeBackdropBitmap = backdrop
-                                activeBackdropLuminance = luma
-                            }
+                            activeThumbnail = thumb.asImageBitmap()
                         }
                     }
                     break
@@ -844,9 +916,23 @@ class OverlayManager(
         activeAnimator = null
         mediaLoadJob?.cancel()
         mediaLoadJob = null
+        urlScanJob?.cancel()
+        urlScanJob = null
+        detectedActionableUrl = null
         mainHandler.removeCallbacksAndMessages(null)
 
-        val host = rootHost
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            crossWindowBlurListener?.let { listener ->
+                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
+            }
+        }
+        crossWindowBlurListener = null
+        blurBoundsDrawable = null
+        isDraggingOrMoving = false
+        overlayContentAlpha = 0f
+
+        val dlg = overlayDialog
+        overlayDialog = null
         rootHost = null
         layoutParams = null
         val owner = lifecycleOwner
@@ -859,8 +945,8 @@ class OverlayManager(
         isPaused = false
         isRepositioning = false
 
-        if (host != null) {
-            runCatching { windowManager.removeViewImmediate(host) }
+        if (dlg != null) {
+            runCatching { dlg.dismiss() }
         }
         owner?.onDestroy()
 

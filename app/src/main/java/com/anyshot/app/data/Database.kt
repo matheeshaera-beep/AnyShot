@@ -184,6 +184,9 @@ interface ScreenshotDao {
     @Query("SELECT * FROM screenshots WHERE (status = 'PENDING' OR status = 'TRASHED') AND deletionTime > 0 ORDER BY deletionTime ASC")
     suspend fun getScheduledDeletionsList(): List<ScreenshotEntity>
 
+    @Query("SELECT * FROM screenshots WHERE (status = 'PENDING' OR status = 'TRASHED') AND deletionTime > 0 AND deletionTime <= :nowMillis ORDER BY deletionTime ASC")
+    suspend fun getOverdueDeletionsList(nowMillis: Long): List<ScreenshotEntity>
+
     @Query("SELECT * FROM screenshots WHERE reminderAtMillis IS NOT NULL AND reminderAtMillis > 0 AND status != 'DELETED'")
     suspend fun getPendingRemindersList(): List<ScreenshotEntity>
 

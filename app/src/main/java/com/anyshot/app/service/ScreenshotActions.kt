@@ -88,28 +88,38 @@ object ScreenshotActions {
             val dest = File(shareDir, "anyshot_share_${System.currentTimeMillis()}_${screenshot.id}.$ext")
             if (!DeletionStrategy.copyScreenshotToFile(context, screenshot, dest)) return@runCatching null
 
-            // ExifInterface does not strip PNG tEXt/iTXt/zTXt chunks and can fail on some formats.
-            // Re-encode clean pixels whenever the file is PNG or EXIF stripping fails.
-            val exifOk = if (ext == "jpg" || ext == "jpeg") {
-                val nativeStripped = if (AnyShotNative.isLoaded) {
+            // Strip metadata without pixel re-encoding whenever native JPEG/PNG strippers are available.
+            val exifOk = when (ext) {
+                "png" -> {
                     runCatching {
                         val rawBytes = dest.readBytes()
-                        val cleanBytes = AnyShotNative.stripJpegExif(rawBytes)
-                        if (cleanBytes != null && cleanBytes.size >= 4) {
+                        val cleanBytes = AnyShotNative.safeStripPngMetadata(rawBytes)
+                        if (cleanBytes != null && cleanBytes.size >= 8) {
                             dest.writeBytes(cleanBytes)
                             true
                         } else false
                     }.getOrDefault(false)
-                } else false
+                }
+                "jpg", "jpeg" -> {
+                    val nativeStripped = if (AnyShotNative.isLoaded) {
+                        runCatching {
+                            val rawBytes = dest.readBytes()
+                            val cleanBytes = AnyShotNative.stripJpegExif(rawBytes)
+                            if (cleanBytes != null && cleanBytes.size >= 4) {
+                                dest.writeBytes(cleanBytes)
+                                true
+                            } else false
+                        }.getOrDefault(false)
+                    } else false
 
-                nativeStripped || runCatching {
-                    val exif = ExifInterface(dest.absolutePath)
-                    EXIF_TAGS_TO_STRIP.forEach { tag -> exif.setAttribute(tag, null) }
-                    exif.saveAttributes()
-                    true
-                }.getOrDefault(false)
-            } else {
-                false
+                    nativeStripped || runCatching {
+                        val exif = ExifInterface(dest.absolutePath)
+                        EXIF_TAGS_TO_STRIP.forEach { tag -> exif.setAttribute(tag, null) }
+                        exif.saveAttributes()
+                        true
+                    }.getOrDefault(false)
+                }
+                else -> false
             }
 
             if (!exifOk) {

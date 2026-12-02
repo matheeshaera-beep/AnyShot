@@ -254,7 +254,27 @@ object DeletionStrategy {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            val uris = externalItems.mapNotNull { item ->
+            val deletedExternalIds = mutableListOf<Long>()
+            val remainingExternal = mutableListOf<ScreenshotEntity>()
+            val canUsePrivilege = PrivilegeBridge.isShizukuActive(context) || PrivilegeBridge.isRootAvailable()
+
+            for (item in externalItems) {
+                if (canUsePrivilege &&
+                    item.filePath.isNotBlank() &&
+                    PrivilegeBridge.deleteFileSilently(context, item.filePath)
+                ) {
+                    cleanupMediaStoreAfterPrivilegedDelete(context, item)
+                    deletedExternalIds.add(item.id)
+                } else {
+                    remainingExternal.add(item)
+                }
+            }
+
+            if (remainingExternal.isEmpty()) {
+                return@withContext DeletionOutcome.Completed(deletedInternalIds + deletedExternalIds)
+            }
+
+            val uris = remainingExternal.mapNotNull { item ->
                 runCatching { Uri.parse(item.uriString) }.getOrNull()?.takeIf { it.scheme == "content" }
             }
             if (uris.isNotEmpty()) {
@@ -264,13 +284,18 @@ object DeletionStrategy {
                 if (sender != null) {
                     return@withContext DeletionOutcome.RequiresUserConfirmation(
                         intentSender = sender,
-                        screenshotIds = externalItems.map { it.id },
+                        screenshotIds = remainingExternal.map { it.id },
                         operation = PendingMediaOperation.DELETE_PERMANENT,
-                        alreadyCompletedIds = deletedInternalIds
+                        alreadyCompletedIds = deletedInternalIds + deletedExternalIds
                     )
                 }
             }
-            return@withContext DeletionOutcome.Failed("Permission required to delete screenshot")
+            val allCompleted = deletedInternalIds + deletedExternalIds
+            return@withContext if (allCompleted.isNotEmpty()) {
+                DeletionOutcome.Completed(allCompleted)
+            } else {
+                DeletionOutcome.Failed("Permission required to delete screenshot")
+            }
         }
 
         val deletedExternalIds = mutableListOf<Long>()
@@ -306,6 +331,15 @@ object DeletionStrategy {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val canUsePrivilege = PrivilegeBridge.isShizukuActive(context) || PrivilegeBridge.isRootAvailable()
+            if (canUsePrivilege &&
+                screenshot.filePath.isNotBlank() &&
+                PrivilegeBridge.deleteFileSilently(context, screenshot.filePath)
+            ) {
+                cleanupMediaStoreAfterPrivilegedDelete(context, screenshot)
+                return@withContext DeletionOutcome.Completed(listOf(screenshot.id))
+            }
+
             val uri = runCatching { Uri.parse(screenshot.uriString) }.getOrNull()
             if (uri != null && uri.scheme == "content") {
                 val sender = runCatching {
@@ -322,6 +356,22 @@ object DeletionStrategy {
         }
 
         DeletionOutcome.Failed("Copied to Private Vault, but original could not be removed from Gallery")
+    }
+
+    private fun cleanupMediaStoreAfterPrivilegedDelete(context: Context, item: ScreenshotEntity) {
+        if (item.uriString.isNotBlank()) {
+            runCatching {
+                val uri = Uri.parse(item.uriString)
+                if (uri.scheme == "content") {
+                    context.contentResolver.delete(uri, null, null)
+                }
+            }
+        }
+        if (item.filePath.isNotBlank()) {
+            runCatching {
+                MediaScannerConnection.scanFile(context, arrayOf(item.filePath), null, null)
+            }
+        }
     }
 
     fun deleteExternalMediaDirectly(context: Context, screenshot: ScreenshotEntity): Boolean {

@@ -3,6 +3,7 @@ package com.anyshot.app.ui
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.view.WindowManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -95,6 +96,7 @@ fun DashboardScreen(
     var activeDetailId by remember { mutableStateOf<Long?>(null) }
     var openDetailReminder by remember { mutableStateOf(false) }
     var isPrivateUnlocked by remember { mutableStateOf(false) }
+    var isViewingPrivateVaultTab by remember { mutableStateOf(false) }
     var pendingSearchFocusRequest by remember { mutableStateOf(SearchFocusRequest.NONE) }
     var openNewCollectionTrigger by remember { mutableIntStateOf(0) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
@@ -291,14 +293,11 @@ fun DashboardScreen(
             return
         }
         val bm = BiometricManager.from(activity)
-        val preferredAuth = BiometricManager.Authenticators.BIOMETRIC_WEAK or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL
         val strongAuth = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
         val deviceOnlyAuth = BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
         val chosenAuth = when {
-            bm.canAuthenticate(preferredAuth) == BiometricManager.BIOMETRIC_SUCCESS -> preferredAuth
             bm.canAuthenticate(strongAuth) == BiometricManager.BIOMETRIC_SUCCESS -> strongAuth
             bm.canAuthenticate(deviceOnlyAuth) == BiometricManager.BIOMETRIC_SUCCESS -> deviceOnlyAuth
             else -> {
@@ -361,6 +360,22 @@ fun DashboardScreen(
     }
 
     val activeDetailEntity = if (isPrivateDetailBlocked) null else rawDetailEntity
+
+    val isPrivateContentVisible = (isPrivateUnlocked || !uiState.settings.biometricVaultEnabled) && (
+        (selectedTab == AppTab.VAULT && isViewingPrivateVaultTab) ||
+            (activeDetailEntity?.isPrivateVault == true)
+    )
+    DisposableEffect(isPrivateContentVisible) {
+        val window = findFragmentActivity(context)?.window
+        if (isPrivateContentVisible) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (isPrivateContentVisible) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
     val activeDetailSiblings = remember(
         activeDetailEntity,
         uiState.publicScreenshots,
@@ -424,6 +439,7 @@ fun DashboardScreen(
                                 uiState = uiState,
                                 openNewCollectionTrigger = openNewCollectionTrigger,
                                 isPrivateUnlocked = isPrivateUnlocked,
+                                onPrivateTabVisibleChanged = { isViewingPrivateVaultTab = it },
                                 onRequestBiometricUnlock = { onUnlocked -> authenticatePrivateVault(onUnlocked) },
                                 onToggleMonitoringArmed = viewModel::setMonitoringArmed,
                                 onPreviewHud = viewModel::previewFloatingHud,

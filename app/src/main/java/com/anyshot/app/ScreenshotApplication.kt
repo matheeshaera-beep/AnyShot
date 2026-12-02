@@ -6,6 +6,11 @@ import android.app.NotificationManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Build
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.imageLoader
+import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import com.anyshot.app.data.AppDatabase
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.data.ThumbnailCache
@@ -16,7 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class ScreenshotApplication : Application() {
+class ScreenshotApplication : Application(), ImageLoaderFactory {
 
     private val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -36,6 +41,18 @@ class ScreenshotApplication : Application() {
         UserPreferences(this)
     }
 
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.15)
+                    .build()
+            }
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .crossfade(true)
+            .build()
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
@@ -53,14 +70,17 @@ class ScreenshotApplication : Application() {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             ThumbnailCache.clear()
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
-            ThumbnailCache.trimToSize(1024)
+            runCatching { imageLoader.memoryCache?.clear() }
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            ThumbnailCache.trimToSize(512)
+            runCatching { imageLoader.memoryCache?.trimMemory(level) }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         ThumbnailCache.clear()
+        runCatching { imageLoader.memoryCache?.clear() }
     }
 
     private fun createNotificationChannels() {

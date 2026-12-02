@@ -307,6 +307,7 @@ object ScreenshotDetector {
             MediaStore.Images.Media.DATA,
             MediaStore.Images.Media.SIZE,
             MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Images.Media.RELATIVE_PATH
         )
         var imported = 0
@@ -323,16 +324,15 @@ object ScreenshotDetector {
                 val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
                 val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
                 val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+                val bucketCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
                 val relCol = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
                 while (cursor.moveToNext() && imported < limit) {
                     val id = if (idCol >= 0) cursor.getLong(idCol) else continue
                     val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
                     val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                    val bucket = if (bucketCol >= 0) cursor.getString(bucketCol).orEmpty() else ""
                     val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
-                    val isShot = rel.contains("screenshot", ignoreCase = true) ||
-                        path.contains("screenshot", ignoreCase = true) ||
-                        name.startsWith("Screenshot", ignoreCase = true)
-                    if (!isShot) continue
+                    if (!matchesScreenshotHeuristic(name = name, path = path, bucket = bucket, relativePath = rel)) continue
                     val uriStr = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString()).toString()
                     if (repository.getScreenshotByUri(uriStr) != null) continue
                     val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L

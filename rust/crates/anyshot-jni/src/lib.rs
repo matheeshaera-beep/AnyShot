@@ -3,7 +3,7 @@
 
 use anyshot_core::image_ops::{
     build_hud_blur_backdrop, compute_dhash_rgba, compute_mean_luminance_rgba,
-    downscale_and_blur_rgba, redact_rgba_in_place, strip_jpeg_metadata,
+    downscale_and_blur_rgba, redact_rgba_in_place, strip_jpeg_metadata, strip_png_metadata,
 };
 use anyshot_core::model::{AppRule, HudPosition};
 use anyshot_core::pii::{detect_pii_matches, RectI32, RedactionStyle};
@@ -119,6 +119,21 @@ pub extern "system" fn Java_com_anyshot_rust_AnyShotNative_stripJpegExif(
         return std::ptr::null_mut();
     };
     let clean = strip_jpeg_metadata(&bytes);
+    env.byte_array_from_slice(&clean)
+        .map(|arr| arr.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_anyshot_rust_AnyShotNative_stripPngMetadata(
+    env: JNIEnv,
+    _class: JClass,
+    png_bytes: JByteArray,
+) -> jbyteArray {
+    let Ok(bytes) = env.convert_byte_array(png_bytes) else {
+        return std::ptr::null_mut();
+    };
+    let clean = strip_png_metadata(&bytes);
     env.byte_array_from_slice(&clean)
         .map(|arr| arr.into_raw())
         .unwrap_or(std::ptr::null_mut())

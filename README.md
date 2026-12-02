@@ -3,7 +3,7 @@
 # AnyShot
 **100% Offline Android Screenshot Vault and Floating Action Bar (Powered by Rust)**
 
-[![Version](https://img.shields.io/badge/Version-3.8.4-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.8.4)
+[![Version](https://img.shields.io/badge/Version-3.8.5-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.8.5)
 [![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-green.svg)]()
 [![Core](https://img.shields.io/badge/Core-Rust%20%2B%20Kotlin-orange.svg)]()
 [![Size](https://img.shields.io/badge/Size-~5.9MB-purple.svg)]()
@@ -68,15 +68,16 @@
 ## Under the Hood
 
 * **Slimmed Native Rust core:** Compiled to `libanyshot_jni.so` (`arm64-v8a` and `armeabi-v7a`) with unused `rusqlite`/`zip` crates gated behind an opt-in `full` Cargo feature. Handles zero-decode JPEG & PNG metadata stripping, overflow-checked in-place RGBA redaction, luminance sampling, downscale+blur, and 64-bit perceptual `dHash` grouping.
-* **Android 14–16 Background HUD Reliability:** `HudOverlayController` attaches `TYPE_APPLICATION_OVERLAY` windows directly via `ApplicationContext` without `startService()`, eliminating `BackgroundServiceStartNotAllowedException` drops when AnyShot is backgrounded or swiped away.
+* **Android 14–17 Background HUD & Settings Overlay Reliability:** `HudOverlayController` opens the floating bar immediately without blocking shell timeouts, prefers `TYPE_ACCESSIBILITY_OVERLAY` when Accessibility is active so the bar stays visible over Android Settings (`HIDE_NON_SYSTEM_OVERLAY_WINDOWS`), and falls back to `TYPE_APPLICATION_OVERLAY` directly via `ApplicationContext`.
+* **Bundled LSPosed / Vector Zero-Flash Hook (Android 14–17):** Includes an optional Xposed/LSPosed hook (`SystemUiScreenshotHook`) with self-hook detection (`XposedHookStatus`) that routes SystemUI through `HeadlessScreenshotHandler` (Android 15–16) or `ScreenshotController#saveScreenshotInBackground` (Android 17+) for true zero-flash capture without attaching `ScreenshotWindow`.
 * **0% idle battery footprint:** Uses an event-driven `MediaStore` `JobScheduler` trigger and scoped exact alarms (sweeping only overdue items on fire), with zero background polling loops and immediate overlay/ML Kit idle cleanup.
-* **Optional Root and Shizuku support:** Integrates the official Shizuku SDK and optional Magisk/`su` root access for silent background deletion (wired directly into `DeletionStrategy` for permanent delete and Private Vault moves) and hiding the default system screenshot popup.
+* **Optional Root and Shizuku support:** Integrates the official Shizuku SDK (with sticky binder lifecycle listeners) and optional Magisk/`su` root access for one-tap permission setup and fallback silent deletion when All Files Access isn't granted.
 
 ---
 
 ## Quick Start
 
-1. Download `AnyShot-v3.8.4.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
+1. Download `AnyShot-v3.8.5.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
 2. Grant **Photos / Media** and **Display Over Other Apps** during setup.
 3. Take a screenshot. The floating bar appears right away so you can act on it in one tap.
 4. *(Optional)* Tune backdrop styles, auto-hide timing, and Root/Shizuku in **Settings**, or set default timers and Per-App Rules in **Rules**.
@@ -94,8 +95,9 @@ AnyShot removes `INTERNET` and `ACCESS_NETWORK_STATE` from its manifest and neve
 | **Notifications (`POST_NOTIFICATIONS`)** | Shows screenshot reminders and fallback actions on Android 13+. | Recommended |
 | **Exact Alarms (`SCHEDULE_EXACT_ALARM`)** | Deletes expired screenshots right on schedule. | Optional |
 | **All Files Access (`MANAGE_EXTERNAL_STORAGE`)** | Allows silent background deletion without system confirmation prompts. | Optional |
-| **Accessibility Service** | Tags screenshots with their source app for Per-App Rules and helps hide default popups without root. | Optional |
-| **Root / Shizuku** | Enables silent deletion and system popup dismissal (with live status indicators in Settings). | Optional |
+| **Accessibility Service** | Draws the floating bar over Android Settings, tags source apps for Per-App Rules, and dismisses the system popup when LSPosed isn't active. | Optional |
+| **LSPosed / Vector Module** | Enables true zero-flash SystemUI popup suppression on Android 14–17 (scope: `com.android.systemui` + `com.anyshot.app`). | Optional |
+| **Root / Shizuku** | One-tap permission auto-grant and fallback silent deletion without All Files Access. | Optional |
 
 ---
 
@@ -139,7 +141,7 @@ KEYSTORE_PATH=/path/to/anyshot-release.jks \
 STORE_PASSWORD=... \
 KEY_ALIAS=upload \
 KEY_PASSWORD=... \
-gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.8.3
+gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.8.5
 ```
 
 ### GitHub Actions Release Signing

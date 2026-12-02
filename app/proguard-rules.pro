@@ -39,8 +39,8 @@
     native <methods>;
 }
 
-# Keep LSPosed SystemUI screenshot hook (loaded by reflection via assets/xposed_init)
--keep class com.anyshot.xposed.SystemUiScreenshotHook { *; }
+# Keep LSPosed SystemUI screenshot hook and anonymous XC_MethodHook subclasses (loaded via assets/xposed_init)
+-keep class com.anyshot.xposed.** { *; }
 -dontwarn de.robv.android.xposed.**
 
 # Keep Shizuku API & Provider

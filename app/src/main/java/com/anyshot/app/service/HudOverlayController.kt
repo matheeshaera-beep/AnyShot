@@ -15,6 +15,7 @@ import com.anyshot.app.data.DeletionOutcome
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.ui.editor.EditorActivity
 import com.anyshot.rust.PrivilegeBridge
+import com.anyshot.xposed.XposedHookStatus
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -115,13 +116,19 @@ object HudOverlayController {
 
     fun showHud(context: Context, screenshotId: Long) {
         if (screenshotId <= 0L) return
+        ioScope.launch {
+            showHudSuspending(context, screenshotId)
+        }
+    }
+
+    suspend fun showHudSuspending(context: Context, screenshotId: Long) {
+        if (screenshotId <= 0L) return
         val appContext = context.applicationContext
         val app = appContext as? ScreenshotApplication ?: return
-
-        ioScope.launch {
-            val entity = app.repository.getScreenshotById(screenshotId) ?: return@launch
-            showCaptureHudAndAlert(appContext, app, entity)
-        }
+        val entity = withContext(Dispatchers.IO) {
+            app.repository.getScreenshotById(screenshotId)
+        } ?: return
+        showCaptureHudAndAlert(appContext, app, entity)
     }
 
     fun showPreview(context: Context) {
@@ -191,23 +198,13 @@ object HudOverlayController {
         screenshot: ScreenshotEntity
     ) {
         val settings = app.userPreferences.settings.value
-        if (settings.suppressSystemPopup) {
-            var dismissedPrivileged = false
-            if (settings.useRootAccess || settings.useShizukuAccess) {
-                dismissedPrivileged = withTimeoutOrNull(750L) {
-                    withContext(Dispatchers.IO) {
-                        runInterruptible {
-                            PrivilegeBridge.dismissSystemScreenshotPopupPrivileged(appContext)
-                        }
-                    }
-                } ?: false
-            }
-            if (!dismissedPrivileged) {
-                ScreenshotPopupSuppressorService.requestImmediateSweep(forceFallback = true)
-            }
-        }
+        val hookActive = XposedHookStatus.isHookActive()
 
         withContext(Dispatchers.Main) {
+            if (settings.suppressSystemPopup && !hookActive) {
+                ScreenshotPopupSuppressorService.requestImmediateSweep(forceFallback = true)
+            }
+
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
                 Settings.canDrawOverlays(appContext) ||
                 ScreenshotPopupSuppressorService.activeService() != null
@@ -223,6 +220,17 @@ object HudOverlayController {
             } else {
                 ScreenshotMonitorService.postHeadsUpNotification(appContext, screenshot)
                 cleanupIfIdle()
+            }
+        }
+
+        // Best-effort non-blocking privileged dismiss without delaying HUD or gating Accessibility
+        if (settings.suppressSystemPopup && !hookActive && (settings.useRootAccess || settings.useShizukuAccess)) {
+            ioScope.launch {
+                withTimeoutOrNull(750L) {
+                    runInterruptible {
+                        PrivilegeBridge.dismissSystemScreenshotPopupPrivileged(appContext)
+                    }
+                }
             }
         }
     }

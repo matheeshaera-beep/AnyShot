@@ -68,7 +68,8 @@ object ScreenshotDetector {
         inFlightUris.clear()
     }
 
-    private val retryDelaysMs = longArrayOf(40L, 65L, 95L)
+    // ~1.35 s retry window so MediaStore IS_PENDING = 1 -> 0 commits are caught
+    private val retryDelaysMs = longArrayOf(60L, 100L, 140L, 180L, 220L, 280L, 370L)
 
     private data class CandidateMedia(
         val uriString: String,
@@ -96,15 +97,28 @@ object ScreenshotDetector {
                     return@withContext null
                 }
 
-                if (candidate.isPending && attempt < 2) {
-                    delay(retryDelaysMs[attempt])
-                    continue
+                if (candidate.isPending) {
+                    if (attempt < retryDelaysMs.size) {
+                        delay(retryDelaysMs[attempt])
+                        continue
+                    }
+                    return@withContext null
                 }
 
                 val ageMillis = abs(System.currentTimeMillis() - candidate.dateAddedMillis)
-                if (ageMillis > 25_000L) return@withContext null
+                if (ageMillis > 25_000L) {
+                    if (attempt < retryDelaysMs.size) {
+                        delay(retryDelaysMs[attempt])
+                        continue
+                    }
+                    return@withContext null
+                }
 
                 if (!claimUriInFlight(candidate.uriString)) {
+                    if (attempt < retryDelaysMs.size) {
+                        delay(retryDelaysMs[attempt])
+                        continue
+                    }
                     return@withContext null
                 }
 
@@ -113,6 +127,10 @@ object ScreenshotDetector {
                     if (repository.getScreenshotByUri(candidate.uriString) != null) {
                         markUriProcessed(candidate.uriString)
                         processed = true
+                        if (attempt < retryDelaysMs.size) {
+                            delay(retryDelaysMs[attempt])
+                            continue
+                        }
                         return@withContext null
                     }
 
@@ -211,7 +229,10 @@ object ScreenshotDetector {
         val queryUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val queryArgs = Bundle().apply {
-                putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED))
+                putStringArray(
+                    ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                    arrayOf(MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media._ID)
+                )
                 putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
                 putInt(ContentResolver.QUERY_ARG_LIMIT, 4)
             }
@@ -222,7 +243,7 @@ object ScreenshotDetector {
                 projection,
                 null,
                 null,
-                "${MediaStore.Images.Media.DATE_ADDED} DESC"
+                "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
             )
         }
 

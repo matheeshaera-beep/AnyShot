@@ -5,8 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Looper
 import com.anyshot.app.ScreenshotApplication
 import com.anyshot.app.service.ScreenshotPopupSuppressorService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
 import java.io.File
@@ -39,11 +45,40 @@ object PrivilegeBridge {
         return false
     }
 
+    private const val ROOT_CACHE_TTL_MS = 45_000L
+
     @Volatile
     private var cachedRootAvailable: Boolean? = null
 
     @Volatile
-    private var lastPrivilegedSwipeMs: Long = 0L
+    private var cachedRootCheckedAtMs: Long = 0L
+
+    @Volatile
+    private var shizukuBinderReady: Boolean = false
+
+    private val _shizukuBinderState = MutableStateFlow(false)
+    val shizukuBinderState: StateFlow<Boolean> = _shizukuBinderState.asStateFlow()
+
+    fun onShizukuBinderReceived() {
+        shizukuBinderReady = true
+        _shizukuBinderState.value = true
+    }
+
+    fun onShizukuBinderDead() {
+        shizukuBinderReady = false
+        _shizukuBinderState.value = false
+    }
+
+    fun invalidateRootCache() {
+        cachedRootAvailable = null
+        cachedRootCheckedAtMs = 0L
+    }
+
+    private fun isMainThread(): Boolean =
+        runCatching { Looper.getMainLooper()?.thread === Thread.currentThread() }.getOrDefault(false)
+
+    private fun hasFreshPositiveRootCache(nowMs: Long = System.currentTimeMillis()): Boolean =
+        cachedRootAvailable == true && (nowMs - cachedRootCheckedAtMs) in 0L until ROOT_CACHE_TTL_MS
 
     fun isRootSettingEnabled(context: Context): Boolean {
         val app = context.applicationContext as? ScreenshotApplication ?: return false
@@ -65,26 +100,52 @@ object PrivilegeBridge {
         return isRootAvailable()
     }
 
+    /**
+     * Checks root (`su`) availability with a 45s TTL for positive results only;
+     * failures are never cached and invalidate any prior cached value.
+     * Never spawns `su` on the Main thread (returns fresh cached value or `false`).
+     */
     fun isRootAvailable(forceRecheck: Boolean = false): Boolean {
-        if (!forceRecheck) cachedRootAvailable?.let { return it }
+        val now = System.currentTimeMillis()
+        if (isMainThread()) {
+            return hasFreshPositiveRootCache(now)
+        }
+        if (!forceRecheck && hasFreshPositiveRootCache(now)) {
+            return true
+        }
         val available = runCatching {
             val out = execRootOutput("id", timeoutMs = 4_000L)
             out.contains("uid=0")
         }.getOrDefault(false)
-        cachedRootAvailable = available
+        if (available) {
+            cachedRootAvailable = true
+            cachedRootCheckedAtMs = System.currentTimeMillis()
+        } else {
+            invalidateRootCache()
+        }
         return available
     }
+
+    suspend fun checkRootAvailable(forceRecheck: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) { isRootAvailable(forceRecheck) }
 
     fun isShizukuInstalled(context: Context): Boolean = runCatching {
         context.packageManager.getPackageInfo(SHIZUKU_PKG, 0)
         true
     }.getOrDefault(false)
 
-    fun isShizukuBinderAlive(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+    fun isShizukuBinderAlive(): Boolean {
+        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        if (alive != shizukuBinderReady) {
+            shizukuBinderReady = alive
+            _shizukuBinderState.value = alive
+        }
+        return alive
+    }
 
     fun isShizukuActive(context: Context): Boolean {
         if (!isShizukuInstalled(context)) return false
-        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val alive = isShizukuBinderAlive()
         if (!alive) {
             runCatching { ShizukuProvider.requestBinderForNonProviderProcess(context.applicationContext) }
             return false
@@ -206,30 +267,13 @@ object PrivilegeBridge {
     }
 
     /**
-     * Dismisses stock SystemUI ScreenshotUI / ScreenshotShelf via pure IPC
-     * (`ACTION_CLOSE_SYSTEM_DIALOGS` targeted strictly to `com.android.systemui`).
-     * Zero touch injection = zero stray clicks or swipes on underlying apps.
-     * Falls back cleanly from Root -> Shizuku if Root is enabled but unavailable.
+     * Unsupported on Android 12+ (API 31+): `ACTION_CLOSE_SYSTEM_DIALOGS` does not dismiss
+     * the stock SystemUI screenshot shelf and previously returned false positives.
+     * Retained as a safe `false`-returning stub for existing callers until removed;
+     * popup dismissal is handled by Accessibility or the optional LSPosed hook.
      */
-    fun dismissSystemScreenshotPopupPrivileged(context: Context): Boolean {
-        val now = System.currentTimeMillis()
-        if (now - lastPrivilegedSwipeMs < 900L) return false
-
-        val rootEnabled = isRootSettingEnabled(context)
-        val shizukuEnabled = isShizukuSettingEnabled(context)
-        if (!rootEnabled && !shizukuEnabled) return false
-
-        val cmd = "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS -p com.android.systemui"
-        if (rootEnabled && isRootAvailable() && execRoot(cmd, timeoutMs = 2_000L)) {
-            lastPrivilegedSwipeMs = System.currentTimeMillis()
-            return true
-        }
-        if (shizukuEnabled && isShizukuActive(context) && execViaShizuku(cmd, timeoutMs = 2_000L)) {
-            lastPrivilegedSwipeMs = System.currentTimeMillis()
-            return true
-        }
-        return false
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun dismissSystemScreenshotPopupPrivileged(context: Context): Boolean = false
 
     private fun awaitProcess(proc: Process, timeoutMs: Long, captureStdout: Boolean): Pair<Boolean, String> {
         val stdoutBuf = StringBuilder()
@@ -254,21 +298,29 @@ object PrivilegeBridge {
             }
         }.apply { isDaemon = true; start() }
 
-        val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        } else {
-            val deadline = System.currentTimeMillis() + timeoutMs
-            var done = false
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    proc.exitValue()
-                    done = true
-                    break
-                } catch (_: IllegalThreadStateException) {
-                    Thread.sleep(25L)
+        val finished = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            } else {
+                val deadline = System.currentTimeMillis() + timeoutMs
+                var done = false
+                while (System.currentTimeMillis() < deadline) {
+                    try {
+                        proc.exitValue()
+                        done = true
+                        break
+                    } catch (_: IllegalThreadStateException) {
+                        Thread.sleep(25L)
+                    }
                 }
+                done
             }
-            done
+        } catch (_: InterruptedException) {
+            runCatching { proc.destroyForcibly() }
+            Thread.currentThread().interrupt()
+            runCatching { outThread.interrupt() }
+            runCatching { errThread.interrupt() }
+            return false to ""
         }
 
         if (!finished) {
@@ -277,12 +329,24 @@ object PrivilegeBridge {
             runCatching { errThread.join(200L) }
             return false to ""
         }
-        runCatching { outThread.join(500L) }
-        runCatching { errThread.join(500L) }
+        try {
+            outThread.join(500L)
+            errThread.join(500L)
+        } catch (_: InterruptedException) {
+            runCatching { proc.destroyForcibly() }
+            Thread.currentThread().interrupt()
+            return false to ""
+        }
         val exitOk = runCatching { proc.exitValue() == 0 }.getOrDefault(false)
         return exitOk to stdoutBuf.toString()
     }
 
+    /**
+     * Hardened reflection fallback for `Shizuku.newProcess`.
+     * AIDL (`buildFeatures.aidl = true`) and a bound `Shizuku.UserService` are not configured
+     * in `app/build.gradle.kts` yet; until a dedicated UserService is wired, guard reflection
+     * with live binder + permission checks and safe casting.
+     */
     private val shizukuNewProcessMethod by lazy {
         runCatching {
             Shizuku::class.java.getDeclaredMethod(
@@ -294,27 +358,45 @@ object PrivilegeBridge {
         }.getOrNull()
     }
 
+    private fun startShizukuShellProcess(cmd: String): Process? {
+        if (!isShizukuBinderAlive()) return null
+        val granted = runCatching {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        if (!granted) return null
+        val method = shizukuNewProcessMethod ?: return null
+        return runCatching {
+            method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as? Process
+        }.getOrNull()
+    }
+
     private fun execViaShizuku(cmd: String, timeoutMs: Long = 8_000L): Boolean = runCatching {
-        val method = shizukuNewProcessMethod ?: return false
-        val proc = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+        val proc = startShizukuShellProcess(cmd) ?: return false
         awaitProcess(proc, timeoutMs, captureStdout = false).first
     }.getOrDefault(false)
 
     private fun execViaShizukuOutputResult(cmd: String, timeoutMs: Long = 4_000L): Pair<Boolean, String> = runCatching {
-        val method = shizukuNewProcessMethod ?: return false to ""
-        val proc = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+        val proc = startShizukuShellProcess(cmd) ?: return false to ""
         awaitProcess(proc, timeoutMs, captureStdout = true)
     }.getOrDefault(false to "")
 
-    private fun execRoot(cmd: String, timeoutMs: Long = 8_000L): Boolean = runCatching {
-        val proc = ProcessBuilder("su", "-c", cmd).start()
-        awaitProcess(proc, timeoutMs, captureStdout = false).first
-    }.getOrDefault(false)
+    private fun execRoot(cmd: String, timeoutMs: Long = 8_000L): Boolean {
+        val ok = runCatching {
+            val proc = ProcessBuilder("su", "-c", cmd).start()
+            awaitProcess(proc, timeoutMs, captureStdout = false).first
+        }.getOrDefault(false)
+        if (!ok) invalidateRootCache()
+        return ok
+    }
 
-    private fun execRootOutputResult(cmd: String, timeoutMs: Long = 8_000L): Pair<Boolean, String> = runCatching {
-        val proc = ProcessBuilder("su", "-c", cmd).start()
-        awaitProcess(proc, timeoutMs, captureStdout = true)
-    }.getOrDefault(false to "")
+    private fun execRootOutputResult(cmd: String, timeoutMs: Long = 8_000L): Pair<Boolean, String> {
+        val result = runCatching {
+            val proc = ProcessBuilder("su", "-c", cmd).start()
+            awaitProcess(proc, timeoutMs, captureStdout = true)
+        }.getOrDefault(false to "")
+        if (!result.first) invalidateRootCache()
+        return result
+    }
 
     private fun execRootOutput(cmd: String, timeoutMs: Long = 8_000L): String {
         val (ok, out) = execRootOutputResult(cmd, timeoutMs)

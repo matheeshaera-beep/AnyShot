@@ -53,7 +53,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,8 +111,6 @@ fun ControlCenterScreen(
     settings: AppSettings,
     permissions: PermissionHealthStatus,
     onSetMonitoringArmed: (Boolean) -> Unit,
-    onSetSuppressPopup: (Boolean) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
     onSetOverlayEnabled: (Boolean) -> Unit,
     onSetHudPosition: (HudPosition) -> Unit,
     onSetHudTimeout: (Int) -> Unit,
@@ -129,6 +131,7 @@ fun ControlCenterScreen(
     onSetThemeMode: (AppThemeMode) -> Unit,
     onOpenSetup: () -> Unit,
     onClearHistory: () -> Unit,
+    onRefreshSystemState: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = AppTheme.semantic
@@ -138,9 +141,52 @@ fun ControlCenterScreen(
     var showCustomTimeoutDialog by remember { mutableStateOf(false) }
     var customTimeoutInput by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val uiScope = rememberCoroutineScope()
     var rootActive by remember { mutableStateOf(false) }
     var shizukuActive by remember { mutableStateOf(false) }
+    var pendingShizukuEnable by remember { mutableStateOf(false) }
+    val currentUseRoot by rememberUpdatedState(settings.useRootAccess)
+    val currentUseShizuku by rememberUpdatedState(settings.useShizukuAccess)
+    val currentOnSetUseShizuku by rememberUpdatedState(onSetUseShizukuAccess)
+    val currentOnRefreshSystemState by rememberUpdatedState(onRefreshSystemState)
+
+    fun refreshPrivilegeStatus() {
+        uiScope.launch(Dispatchers.Main) {
+            val (rActive, sActive) = withContext(Dispatchers.IO) {
+                val r = currentUseRoot && PrivilegeBridge.isRootAvailable(forceRecheck = true)
+                val s = (currentUseShizuku || pendingShizukuEnable) && PrivilegeBridge.isShizukuActive(context)
+                r to s
+            }
+            rootActive = rActive
+            if (pendingShizukuEnable) {
+                if (sActive) {
+                    pendingShizukuEnable = false
+                    val verified = withContext(Dispatchers.IO) {
+                        PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)
+                        PrivilegeBridge.isShizukuActive(context)
+                    }
+                    shizukuActive = verified
+                    currentOnSetUseShizuku(verified)
+                    if (verified) currentOnRefreshSystemState()
+                } else if (PrivilegeBridge.isShizukuBinderAlive()) {
+                    val prompted = PrivilegeBridge.requestShizukuPermission(context)
+                    if (!prompted) {
+                        pendingShizukuEnable = false
+                        shizukuActive = false
+                        currentOnSetUseShizuku(false)
+                    }
+                } else {
+                    pendingShizukuEnable = false
+                    shizukuActive = false
+                    currentOnSetUseShizuku(false)
+                }
+            } else {
+                shizukuActive = currentUseShizuku && sActive
+            }
+        }
+    }
+
     LaunchedEffect(settings.useRootAccess, settings.useShizukuAccess) {
         val (rActive, sActive) = withContext(Dispatchers.IO) {
             val r = settings.useRootAccess && PrivilegeBridge.isRootAvailable(forceRecheck = true)
@@ -151,18 +197,38 @@ fun ControlCenterScreen(
         shizukuActive = sActive
     }
 
-    DisposableEffect(context, settings.useShizukuAccess) {
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshPrivilegeStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(context) {
         val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == PrivilegeBridge.SHIZUKU_PERMISSION_REQUEST_CODE) {
                 val granted = grantResult == PackageManager.PERMISSION_GRANTED
                 uiScope.launch(Dispatchers.Main) {
-                    shizukuActive = settings.useShizukuAccess && granted
-                }
-                if (granted && settings.useShizukuAccess) {
-                    uiScope.launch(Dispatchers.IO) {
-                        PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)
-                        val active = PrivilegeBridge.isShizukuActive(context)
-                        withContext(Dispatchers.Main) { shizukuActive = active }
+                    val shouldEnable = pendingShizukuEnable || currentUseShizuku
+                    pendingShizukuEnable = false
+                    if (granted && shouldEnable) {
+                        val active = withContext(Dispatchers.IO) {
+                            PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)
+                            PrivilegeBridge.isShizukuActive(context)
+                        }
+                        shizukuActive = active
+                        currentOnSetUseShizuku(active)
+                        if (active) {
+                            currentOnRefreshSystemState()
+                        }
+                    } else {
+                        shizukuActive = false
+                        currentOnSetUseShizuku(false)
                     }
                 }
             }
@@ -359,18 +425,33 @@ fun ControlCenterScreen(
                 PrivilegeToggleRow(
                     iconRes = R.drawable.ic_ui_shield,
                     title = "Root access",
-                    subtitle = if (rootActive) "Active · silent delete & instant popup hide" else "Not active · tap to grant via su",
+                    subtitle = if (rootActive) {
+                        "Active · silent delete & setup (Accessibility still needed over Settings & non-LSPosed popup hide)"
+                    } else {
+                        "Not active · tap to grant via su"
+                    },
                     isActive = rootActive,
                     checked = settings.useRootAccess,
                     testTag = "settings_root_access_switch",
                     onCheckedChange = { enabled ->
-                        onSetUseRootAccess(enabled)
-                        uiScope.launch(Dispatchers.IO) {
-                            if (enabled) {
-                                PrivilegeBridge.grantSilentPermissionsViaRoot(context.packageName)
-                                rootActive = PrivilegeBridge.isRootAvailable(forceRecheck = true)
-                            } else {
-                                rootActive = false
+                        if (!enabled) {
+                            rootActive = false
+                            onSetUseRootAccess(false)
+                        } else {
+                            uiScope.launch(Dispatchers.Main) {
+                                val active = withContext(Dispatchers.IO) {
+                                    if (PrivilegeBridge.isRootAvailable(forceRecheck = true)) {
+                                        PrivilegeBridge.grantSilentPermissionsViaRoot(context.packageName)
+                                        PrivilegeBridge.isRootAvailable(forceRecheck = true)
+                                    } else {
+                                        false
+                                    }
+                                }
+                                rootActive = active
+                                onSetUseRootAccess(active)
+                                if (active) {
+                                    currentOnRefreshSystemState()
+                                }
                             }
                         }
                     }
@@ -380,24 +461,44 @@ fun ControlCenterScreen(
                 PrivilegeToggleRow(
                     iconRes = R.drawable.ic_ui_sparkle,
                     title = "Shizuku access",
-                    subtitle = if (shizukuActive) "Active · hides popup without Accessibility" else "Not active · tap to allow in Shizuku",
+                    subtitle = if (shizukuActive) {
+                        "Active · silent delete & setup (Accessibility still needed over Settings & non-LSPosed popup hide)"
+                    } else {
+                        "Not active · tap to allow in Shizuku"
+                    },
                     isActive = shizukuActive,
                     checked = settings.useShizukuAccess,
                     testTag = "settings_shizuku_access_switch",
                     onCheckedChange = { enabled ->
-                        onSetUseShizukuAccess(enabled)
-                        if (enabled) {
-                            val alreadyGranted = PrivilegeBridge.isShizukuActive(context)
-                            if (alreadyGranted) {
-                                shizukuActive = true
-                                uiScope.launch(Dispatchers.IO) {
-                                    PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)
-                                }
-                            } else {
-                                PrivilegeBridge.requestShizukuPermission(context)
-                            }
-                        } else {
+                        if (!enabled) {
+                            pendingShizukuEnable = false
                             shizukuActive = false
+                            onSetUseShizukuAccess(false)
+                        } else {
+                            uiScope.launch(Dispatchers.Main) {
+                                val alreadyGranted = withContext(Dispatchers.IO) {
+                                    PrivilegeBridge.isShizukuActive(context)
+                                }
+                                if (alreadyGranted) {
+                                    val active = withContext(Dispatchers.IO) {
+                                        PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)
+                                        PrivilegeBridge.isShizukuActive(context)
+                                    }
+                                    shizukuActive = active
+                                    onSetUseShizukuAccess(active)
+                                    if (active) {
+                                        currentOnRefreshSystemState()
+                                    }
+                                } else {
+                                    pendingShizukuEnable = true
+                                    val requested = PrivilegeBridge.requestShizukuPermission(context)
+                                    if (!requested) {
+                                        pendingShizukuEnable = false
+                                        shizukuActive = false
+                                        onSetUseShizukuAccess(false)
+                                    }
+                                }
+                            }
                         }
                     }
                 )

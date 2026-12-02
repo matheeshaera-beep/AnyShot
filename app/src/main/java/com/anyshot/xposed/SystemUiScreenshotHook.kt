@@ -1,81 +1,328 @@
 package com.anyshot.xposed
 
 import android.view.View
+import android.view.Window
+import android.view.WindowManager
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XC_MethodReplacement
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.util.UUID
+import java.util.concurrent.Executor
+import java.util.function.Consumer
 
 /**
- * Optional, strictly defensive LSPosed hook scoped ONLY to com.android.systemui.
+ * Bundled LSPosed / Xposed hook for SystemUI (com.android.systemui) and AnyShot self-check.
  *
- * Completely inert on non-rooted / non-LSPosed devices. When enabled in LSPosed,
- * hides the visual SystemUI screenshot preview shelf while letting ImageExporter
- * save the screenshot to MediaStore normally so AnyShot's Liquid Glass bar appears
- * with zero stock popup flash.
+ * - Android 15–16: Hooks TakeScreenshotExecutorImpl#dispatchToController and replaces
+ *   param.args[0] with the instance's headlessScreenshotHandler so screenshots save via
+ *   AOSP's HeadlessScreenshotHandler with zero ScreenshotWindow flash.
+ * - Android 17+ (where headlessScreenshotHandler was removed from TakeScreenshotExecutorImpl):
+ *   Hooks ScreenshotController#handleScreenshot directly and routes through
+ *   saveScreenshotInBackground(...) + finishDismiss() with zero ScreenshotWindow attachment.
+ * - Android 14 fallback: Hooks ScreenshotController#attachWindow to keep the window hidden
+ *   and non-focusable.
+ * - Self-hook: In AnyShot's process, hooks XposedHookStatus#isHookActive to return true so
+ *   AnyShot can skip redundant Accessibility popup sweeps.
  */
 class SystemUiScreenshotHook : IXposedHookLoadPackage {
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName != "com.android.systemui") return
+        when (lpparam.packageName) {
+            ANYSHOT_PACKAGE, ANYSHOT_DEBUG_PACKAGE -> hookSelfStatus(lpparam)
+            SYSTEM_UI_PACKAGE -> hookSystemUi(lpparam)
+        }
+    }
 
-        val cl = lpparam.classLoader ?: return
+    private fun hookSelfStatus(lpparam: XC_LoadPackage.LoadPackageParam) {
+        try {
+            XposedHelpers.findAndHookMethod(
+                XposedHookStatus::class.java.name,
+                lpparam.classLoader,
+                "isHookActive",
+                XC_MethodReplacement.returnConstant(true)
+            )
+            XposedBridge.log("$TAG: self-hook active for ${lpparam.packageName} (XposedHookStatus)")
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: failed to hook XposedHookStatus#isHookActive for ${lpparam.packageName}: ${t.message}")
+            XposedBridge.log(t)
+        }
+    }
 
-        // Android 14–16 Pixel / AOSP ScreenshotShelfViewProxy (modern shelf UI)
-        val shelfProxyCandidates = listOf(
-            "com.android.systemui.screenshot.ScreenshotShelfViewProxy",
-            "com.android.systemui.screenshot.ScreenshotViewProxy"
-        )
-        for (className in shelfProxyCandidates) {
-            runCatching {
-                val cls = XposedHelpers.findClassIfExists(className, cl) ?: return@runCatching
-                val viewHideHook = object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        runCatching {
-                            val proxy = param.thisObject ?: return
-                            val viewField = proxy.javaClass.declaredFields.firstOrNull {
-                                View::class.java.isAssignableFrom(it.type)
-                            }
-                            if (viewField != null) {
-                                viewField.isAccessible = true
-                                (viewField.get(proxy) as? View)?.apply {
-                                    visibility = View.GONE
-                                    alpha = 0f
-                                }
-                            }
-                        }
-                    }
-                }
-                XposedBridge.hookAllMethods(cls, "prepareEntranceAnimation", viewHideHook)
-                XposedBridge.hookAllMethods(cls, "createScreenshotDropInAnimation", viewHideHook)
-            }
+    private fun hookSystemUi(lpparam: XC_LoadPackage.LoadPackageParam) {
+        val classLoader = lpparam.classLoader
+
+        // Tier 1 (Android 15–16): TakeScreenshotExecutorImpl#dispatchToController + headlessScreenshotHandler
+        if (hookTakeScreenshotExecutor(classLoader)) {
+            return
         }
 
-        // Legacy / fallback ScreenshotController window attach
-        runCatching {
-            val controllerCls = XposedHelpers.findClassIfExists(
-                "com.android.systemui.screenshot.ScreenshotController",
-                cl
-            ) ?: return@runCatching
-            XposedBridge.hookAllMethods(
-                controllerCls,
-                "attachWindow",
+        // Tier 2 (Android 17+): ScreenshotController#handleScreenshot -> headless saveScreenshotInBackground
+        if (hookAndroid17HeadlessController(classLoader)) {
+            return
+        }
+
+        // Tier 3 (Android 14 fallback): ScreenshotController#attachWindow
+        if (!hookAndroid14Controller(classLoader)) {
+            XposedBridge.log("$TAG: no compatible SystemUI screenshot hook attached")
+        }
+    }
+
+    private fun hookTakeScreenshotExecutor(classLoader: ClassLoader): Boolean {
+        val executorClass = try {
+            XposedHelpers.findClassIfExists(TAKE_SCREENSHOT_EXECUTOR_IMPL, classLoader)
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: error looking up $TAKE_SCREENSHOT_EXECUTOR_IMPL: ${t.message}")
+            XposedBridge.log(t)
+            return false
+        } ?: return false
+
+        // Only attach Tier 1 if headlessScreenshotHandler field actually exists (Android 15–16)
+        val hasHeadlessField = hasFieldInHierarchy(executorClass, HEADLESS_HANDLER_FIELD)
+        if (!hasHeadlessField) {
+            XposedBridge.log("$TAG: $TAKE_SCREENSHOT_EXECUTOR_IMPL has no $HEADLESS_HANDLER_FIELD (Android 17+); using ScreenshotController headless hook")
+            return false
+        }
+
+        return try {
+            val unhooks = XposedBridge.hookAllMethods(
+                executorClass,
+                DISPATCH_TO_CONTROLLER_METHOD,
                 object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        runCatching {
-                            val ctrl = param.thisObject ?: return
-                            val windowField = ctrl.javaClass.declaredFields.firstOrNull {
-                                android.view.Window::class.java.isAssignableFrom(it.type)
-                            } ?: return
-                            windowField.isAccessible = true
-                            val win = windowField.get(ctrl) as? android.view.Window ?: return
-                            win.decorView.visibility = View.GONE
-                            win.decorView.alpha = 0f
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val executor = param.thisObject ?: return
+                            val args = param.args ?: return
+                            if (args.isEmpty()) return
+
+                            val headlessHandler = XposedHelpers.getObjectField(
+                                executor,
+                                HEADLESS_HANDLER_FIELD
+                            )
+                            if (headlessHandler != null) {
+                                args[0] = headlessHandler
+                            } else {
+                                XposedBridge.log("$TAG: $HEADLESS_HANDLER_FIELD was null in $DISPATCH_TO_CONTROLLER_METHOD")
+                            }
+                        } catch (t: Throwable) {
+                            XposedBridge.log("$TAG: error in $DISPATCH_TO_CONTROLLER_METHOD beforeHookedMethod")
+                            XposedBridge.log(t)
                         }
                     }
                 }
             )
+            if (unhooks.isNotEmpty()) {
+                XposedBridge.log("$TAG: hooked $TAKE_SCREENSHOT_EXECUTOR_IMPL#$DISPATCH_TO_CONTROLLER_METHOD (${unhooks.size} method(s))")
+                true
+            } else {
+                false
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: failed to hook $TAKE_SCREENSHOT_EXECUTOR_IMPL#$DISPATCH_TO_CONTROLLER_METHOD")
+            XposedBridge.log(t)
+            false
         }
+    }
+
+    private fun hookAndroid17HeadlessController(classLoader: ClassLoader): Boolean {
+        val controllerClass = try {
+            XposedHelpers.findClassIfExists(SCREENSHOT_CONTROLLER, classLoader)
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: error looking up $SCREENSHOT_CONTROLLER: ${t.message}")
+            XposedBridge.log(t)
+            return false
+        } ?: return false
+
+        val saveMethod = controllerClass.declaredMethods.firstOrNull {
+            it.name == "saveScreenshotInBackground" && it.parameterTypes.size == 4
+        } ?: return false
+        saveMethod.isAccessible = true
+
+        val finishDismissMethod = controllerClass.declaredMethods.firstOrNull {
+            it.name == "finishDismiss" && it.parameterTypes.isEmpty()
+        }?.apply { isAccessible = true }
+
+        return try {
+            val unhooks = XposedBridge.hookAllMethods(
+                controllerClass,
+                "handleScreenshot",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val controller = param.thisObject ?: return
+                            val args = param.args ?: return
+                            if (args.size < 3) return
+
+                            val screenshotData = args[0] ?: return
+                            val finisher = args[1]
+                            val requestCallback = args[2]
+
+                            // Only bypass UI when ScreenshotData already contains the captured bitmap
+                            val bitmap = try {
+                                XposedHelpers.getObjectField(screenshotData, "bitmap")
+                            } catch (_: Throwable) {
+                                null
+                            } ?: return
+
+                            // Register requestCallback so finishDismiss() sends completion reply cleanly
+                            if (requestCallback != null) {
+                                try {
+                                    @Suppress("UNCHECKED_CAST")
+                                    val callbacks = XposedHelpers.getObjectField(
+                                        controller,
+                                        "currentRequestCallbacks"
+                                    ) as? MutableList<Any>
+                                    callbacks?.add(requestCallback)
+                                } catch (_: Throwable) {
+                                }
+                            }
+
+                            val mainExecutor = try {
+                                XposedHelpers.getObjectField(controller, "mainExecutor") as? Executor
+                            } catch (_: Throwable) {
+                                null
+                            }
+
+                            val onSaved = Consumer<Any?> {
+                                val finishAction = Runnable {
+                                    try {
+                                        finishDismissMethod?.invoke(controller)
+                                    } catch (t: Throwable) {
+                                        XposedBridge.log("$TAG: finishDismiss error: ${t.message}")
+                                    }
+                                }
+                                if (mainExecutor != null) {
+                                    mainExecutor.execute(finishAction)
+                                } else {
+                                    finishAction.run()
+                                }
+                            }
+
+                            saveMethod.invoke(
+                                controller,
+                                screenshotData,
+                                UUID.randomUUID(),
+                                finisher,
+                                onSaved
+                            )
+                            // Skip original handleScreenshot completely: zero ScreenshotWindow, zero flash!
+                            param.result = null
+                        } catch (t: Throwable) {
+                            XposedBridge.log("$TAG: error in handleScreenshot headless bypass; falling back to default")
+                            XposedBridge.log(t)
+                        }
+                    }
+                }
+            )
+            if (unhooks.isNotEmpty()) {
+                XposedBridge.log("$TAG: hooked $SCREENSHOT_CONTROLLER#handleScreenshot for Android 17 headless save (${unhooks.size} method(s))")
+                true
+            } else {
+                false
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: failed to hook $SCREENSHOT_CONTROLLER#handleScreenshot")
+            XposedBridge.log(t)
+            false
+        }
+    }
+
+    private fun hookAndroid14Controller(classLoader: ClassLoader): Boolean {
+        val controllerClass = try {
+            XposedHelpers.findClassIfExists(SCREENSHOT_CONTROLLER, classLoader)
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: error looking up $SCREENSHOT_CONTROLLER: ${t.message}")
+            XposedBridge.log(t)
+            return false
+        } ?: return false
+
+        return try {
+            val unhooks = XposedBridge.hookAllMethods(
+                controllerClass,
+                ATTACH_WINDOW_METHOD,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        hideControllerWindow(param.thisObject)
+                    }
+
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        hideControllerWindow(param.thisObject)
+                    }
+                }
+            )
+            if (unhooks.isNotEmpty()) {
+                XposedBridge.log("$TAG: hooked $SCREENSHOT_CONTROLLER#$ATTACH_WINDOW_METHOD fallback (${unhooks.size} method(s))")
+                true
+            } else {
+                false
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: failed to hook $SCREENSHOT_CONTROLLER#$ATTACH_WINDOW_METHOD")
+            XposedBridge.log(t)
+            false
+        }
+    }
+
+    private fun hideControllerWindow(controller: Any?) {
+        if (controller == null) return
+        try {
+            val window = resolveControllerWindow(controller) ?: return
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            )
+            val decorView = window.decorView
+            decorView.visibility = View.GONE
+            decorView.alpha = 0f
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: error hiding ScreenshotController window")
+            XposedBridge.log(t)
+        }
+    }
+
+    private fun resolveControllerWindow(controller: Any): Window? {
+        try {
+            val window = XposedHelpers.getObjectField(controller, "mWindow") as? Window
+            if (window != null) return window
+        } catch (_: Throwable) {
+        }
+
+        var current: Class<*>? = controller.javaClass
+        while (current != null && current != Any::class.java) {
+            for (field in current.declaredFields) {
+                if (Window::class.java.isAssignableFrom(field.type)) {
+                    field.isAccessible = true
+                    val value = field.get(controller) as? Window
+                    if (value != null) return value
+                }
+            }
+            current = current.superclass
+        }
+        return null
+    }
+
+    private fun hasFieldInHierarchy(clazz: Class<*>, fieldName: String): Boolean {
+        var current: Class<*>? = clazz
+        while (current != null && current != Any::class.java) {
+            if (current.declaredFields.any { it.name == fieldName }) return true
+            current = current.superclass
+        }
+        return false
+    }
+
+    companion object {
+        private const val TAG = "AnyShotHook"
+        private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+        private const val ANYSHOT_PACKAGE = "com.anyshot.app"
+        private const val ANYSHOT_DEBUG_PACKAGE = "com.anyshot.app.debug"
+        private const val TAKE_SCREENSHOT_EXECUTOR_IMPL =
+            "com.android.systemui.screenshot.TakeScreenshotExecutorImpl"
+        private const val DISPATCH_TO_CONTROLLER_METHOD = "dispatchToController"
+        private const val HEADLESS_HANDLER_FIELD = "headlessScreenshotHandler"
+        private const val SCREENSHOT_CONTROLLER =
+            "com.android.systemui.screenshot.ScreenshotController"
+        private const val ATTACH_WINDOW_METHOD = "attachWindow"
     }
 }

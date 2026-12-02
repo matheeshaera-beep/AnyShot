@@ -14,7 +14,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.anyshot.app.ScreenshotApplication
-import com.anyshot.rust.PrivilegeBridge
+import com.anyshot.xposed.XposedHookStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -184,8 +184,9 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         }
 
         fun requestImmediateSweep(forceFallback: Boolean = false): Boolean {
+            if (XposedHookStatus.isHookActive()) return false
             val service = instanceRef?.get() ?: return false
-            service.startVerifiedSweep(aggressive = true, forceRestart = forceFallback, bypassPrivilegeGate = forceFallback)
+            service.startVerifiedSweep(aggressive = true, forceRestart = forceFallback)
             return true
         }
 
@@ -273,17 +274,12 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
 
     private fun startVerifiedSweep(
         aggressive: Boolean,
-        forceRestart: Boolean = false,
-        bypassPrivilegeGate: Boolean = false
+        forceRestart: Boolean = false
     ) {
         val app = application as? ScreenshotApplication ?: return
         val settings = app.userPreferences.settings.value
         if (!settings.suppressSystemPopup) return
-        if (!bypassPrivilegeGate) {
-            val privilegedActive = PrivilegeBridge.isRootEnabledAndAvailable(app) ||
-                PrivilegeBridge.isShizukuEnabledAndActive(app)
-            if (privilegedActive) return
-        }
+        if (XposedHookStatus.isHookActive()) return
         if (!forceRestart && activeSweepJob?.isActive == true) return
 
         activeSweepJob?.cancel()

@@ -17,13 +17,19 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -317,10 +323,37 @@ fun ScreenshotDetailModal(
 
     val stageAlpha = (1f - (abs(dismissDragY.value) / (dismissThresholdPx * 2.4f))).coerceIn(0.35f, 1f)
 
-    Column(
+    // Smooth GPU-driven fullscreen transition (zero layout re-measure/jump when hiding chrome or system bars)
+    val chromeProgress by animateFloatAsState(
+        targetValue = if (showChrome) 1f else 0f,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 360f),
+        label = "fullscreen_chrome_progress"
+    )
+    val stageBaseColor by animateColorAsState(
+        targetValue = if (showChrome) MaterialTheme.colorScheme.background else Color.Black,
+        animationSpec = tween(durationMillis = 240),
+        label = "fullscreen_stage_bg"
+    )
+
+    // Latch non-zero system bar heights so top/bottom chrome never jumps mid-slide when bars hide
+    val liveStatusTopPx = WindowInsets.statusBars.getTop(density)
+    val liveNavBottomPx = WindowInsets.navigationBars.getBottom(density)
+    var stableStatusTopPx by remember { mutableIntStateOf(liveStatusTopPx) }
+    var stableNavBottomPx by remember { mutableIntStateOf(liveNavBottomPx) }
+    if (liveStatusTopPx > 0 && liveStatusTopPx != stableStatusTopPx) stableStatusTopPx = liveStatusTopPx
+    if (liveNavBottomPx > 0 && liveNavBottomPx != stableNavBottomPx) stableNavBottomPx = liveNavBottomPx
+    val stableStatusTopDp = with(density) { stableStatusTopPx.toDp() }
+    val stableNavBottomDp = with(density) { stableNavBottomPx.toDp() }
+
+    var stageHeightPx by remember { mutableFloatStateOf(0f) }
+    var topChromePx by remember { mutableFloatStateOf(0f) }
+    var bottomChromePx by remember { mutableFloatStateOf(0f) }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background.copy(alpha = stageAlpha))
+            .background(stageBaseColor.copy(alpha = stageAlpha))
+            .onSizeChanged { stageHeightPx = it.height.toFloat() }
             .pointerInput(activeZoomScale) {
                 if (activeZoomScale <= 1.02f) {
                     detectVerticalDragGestures(
@@ -346,11 +379,61 @@ fun ScreenshotDetailModal(
                 }
             }
     ) {
-        // Top Chrome cleanly ABOVE the image (never covers the screenshot!)
+        // Permanently full-bleed stage: scales & centers smoothly on GPU between unobstructed chrome and fullscreen
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = activeZoomScale <= 1.02f,
+            pageSpacing = 16.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val h = stageHeightPx
+                    val chromeScale = if (h > 0f && (topChromePx > 0f || bottomChromePx > 0f)) {
+                        val safeH = (h - topChromePx - bottomChromePx).coerceAtLeast(h * 0.45f)
+                        val targetScale = (safeH / h).coerceIn(0.60f, 1f)
+                        1f + (targetScale - 1f) * chromeProgress
+                    } else {
+                        1f
+                    }
+                    val chromeOffsetY = if (h > 0f && (topChromePx > 0f || bottomChromePx > 0f)) {
+                        ((topChromePx - bottomChromePx) / 2f) * chromeProgress
+                    } else {
+                        0f
+                    }
+                    val dismissScale = (1f - (dismissDragY.value / (dismissThresholdPx * 6f))).coerceIn(0.88f, 1f)
+                    val combinedScale = chromeScale * dismissScale
+                    scaleX = combinedScale
+                    scaleY = combinedScale
+                    translationY = chromeOffsetY + dismissDragY.value
+                }
+        ) { pageIdx ->
+            val pageShot = pagerItems[pageIdx]
+            ZoomableScreenshotPage(
+                screenshot = pageShot,
+                onTapStage = { showChrome = !showChrome },
+                onScaleChanged = { newScale ->
+                    if (pageIdx == pagerState.currentPage) {
+                        activeZoomScale = newScale
+                    }
+                }
+            )
+        }
+
+        // Top Chrome overlay (slides & fades smoothly without resizing the image stage)
         AnimatedVisibility(
             visible = showChrome,
-            enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { -it }),
-            exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { -it })
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { if (it.height > 0) topChromePx = it.height.toFloat() },
+            enter = fadeIn(tween(220)) + slideInVertically(
+                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+                initialOffsetY = { -it }
+            ),
+            exit = fadeOut(tween(180)) + slideOutVertically(
+                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+                targetOffsetY = { -it }
+            )
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -360,8 +443,7 @@ fun ScreenshotDetailModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(top = stableStatusTopDp, start = 8.dp, end = 8.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -470,44 +552,26 @@ fun ScreenshotDetailModal(
             }
         }
 
-        // Unobstructed image viewing stage strictly between Top Bar and Bottom Bar
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = activeZoomScale <= 1.02f,
-            pageSpacing = 16.dp,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .graphicsLayer {
-                    translationY = dismissDragY.value
-                    val s = (1f - (dismissDragY.value / (dismissThresholdPx * 6f))).coerceIn(0.88f, 1f)
-                    scaleX = s
-                    scaleY = s
-                }
-        ) { pageIdx ->
-            val pageShot = pagerItems[pageIdx]
-            ZoomableScreenshotPage(
-                screenshot = pageShot,
-                onTapStage = { showChrome = !showChrome },
-                onScaleChanged = { newScale ->
-                    if (pageIdx == pagerState.currentPage) {
-                        activeZoomScale = newScale
-                    }
-                }
-            )
-        }
-
-        // Bottom Chrome cleanly BELOW the image (never overlaps!)
+        // Bottom Chrome overlay (slides & fades smoothly without resizing the image stage)
         AnimatedVisibility(
             visible = showChrome,
-            enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it }),
-            exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { it })
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { if (it.height > 0) bottomChromePx = it.height.toFloat() },
+            enter = fadeIn(tween(220)) + slideInVertically(
+                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+                initialOffsetY = { it }
+            ),
+            exit = fadeOut(tween(180)) + slideOutVertically(
+                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+                targetOffsetY = { it }
+            )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = stableNavBottomDp + 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

@@ -23,8 +23,10 @@
     <!-- Re-arm screenshot watcher, pending auto-deletions, and reminders after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Allow listing installed launcher apps for Per-App Rules picker without QUERY_ALL_PACKAGES -->
+    <!-- Allow listing installed launcher apps for Per-App Rules picker without QUERY_ALL_PACKAGES,
+         and querying Shizuku package visibility on Android 11+ -->
     <queries>
+        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

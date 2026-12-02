@@ -15,6 +15,8 @@ import com.anyshot.app.data.AppDatabase
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.data.UserPreferences
 import com.anyshot.app.service.ZeroBatteryEngine
+import com.anyshot.rust.PrivilegeBridge
+import rikka.shizuku.Shizuku
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +25,14 @@ import kotlinx.coroutines.launch
 class ScreenshotApplication : Application(), ImageLoaderFactory {
 
     private val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
+        PrivilegeBridge.onShizukuBinderReceived()
+    }
+
+    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
+        PrivilegeBridge.onShizukuBinderDead()
+    }
 
     val database: AppDatabase by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AppDatabase.getDatabase(this)
@@ -55,6 +65,14 @@ class ScreenshotApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+
+        runCatching {
+            // ShizukuProvider runs in this same main process and delivers the binder automatically;
+            // only register sticky/dead listeners here (calling requestBinderForNonProviderProcess
+            // in the provider process causes duplicate concurrent binder delivery).
+            Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
+            Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
+        }
 
         appScope.launch {
             repository.ensureDefaultCollections()

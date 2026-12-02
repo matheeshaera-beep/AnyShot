@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 object ZeroBatteryEngine {
 
     const val JOB_ID_SCREENSHOT_TRIGGER = 4107
+    private const val JOB_ID_SCREENSHOT_TRIGGER_ALT = 4108
     const val ACTION_EXECUTE_SCHEDULED_DELETE = "com.anyshot.app.action.EXECUTE_SCHEDULED_DELETE"
     const val ACTION_SCREENSHOT_REMINDER = "com.anyshot.app.action.SCREENSHOT_REMINDER"
     const val ACTION_REMINDER_KEEP = "com.anyshot.app.action.REMINDER_KEEP"
@@ -52,18 +53,61 @@ object ZeroBatteryEngine {
     private val _isZeroBatteryArmed = MutableStateFlow(false)
     val isZeroBatteryArmed: StateFlow<Boolean> = _isZeroBatteryArmed.asStateFlow()
 
+    internal fun alternateTriggerJobId(currentJobId: Int): Int {
+        return if (currentJobId == JOB_ID_SCREENSHOT_TRIGGER) {
+            JOB_ID_SCREENSHOT_TRIGGER_ALT
+        } else {
+            JOB_ID_SCREENSHOT_TRIGGER
+        }
+    }
+
     fun refreshArmedState(context: Context): Boolean {
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-        val armed = scheduler.allPendingJobs.any { it.id == JOB_ID_SCREENSHOT_TRIGGER }
+        val armed = scheduler.allPendingJobs.any {
+            it.id == JOB_ID_SCREENSHOT_TRIGGER || it.id == JOB_ID_SCREENSHOT_TRIGGER_ALT
+        }
         _isZeroBatteryArmed.value = armed
         return armed
     }
 
-    fun armZeroBatteryWatcher(context: Context) {
+    /**
+     * Ensures at most one screenshot trigger job (4107 or 4108) remains pending at rest
+     * without rescheduling an already-armed watcher (preserving its MediaStore snapshot).
+     */
+    internal fun deduplicateArmedWatchers(context: Context, keepJobId: Int) {
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        val pendingIds = scheduler.allPendingJobs
+            .map { it.id }
+            .filter { it == JOB_ID_SCREENSHOT_TRIGGER || it == JOB_ID_SCREENSHOT_TRIGGER_ALT }
+            .toSet()
+
+        when {
+            pendingIds.isEmpty() -> armZeroBatteryWatcher(context, keepJobId, cancelAlternate = true)
+            pendingIds.size > 1 -> {
+                val toCancel = if (pendingIds.contains(keepJobId)) {
+                    alternateTriggerJobId(keepJobId)
+                } else {
+                    JOB_ID_SCREENSHOT_TRIGGER_ALT
+                }
+                scheduler.cancel(toCancel)
+                _isZeroBatteryArmed.value = true
+            }
+            else -> _isZeroBatteryArmed.value = true
+        }
+    }
+
+    fun armZeroBatteryWatcher(
+        context: Context,
+        jobId: Int = JOB_ID_SCREENSHOT_TRIGGER,
+        cancelAlternate: Boolean = true
+    ) {
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        if (cancelAlternate) {
+            scheduler.cancel(alternateTriggerJobId(jobId))
+        }
         val component = ComponentName(context, ScreenshotTriggerJobService::class.java)
 
-        val job = JobInfo.Builder(JOB_ID_SCREENSHOT_TRIGGER, component)
+        val job = JobInfo.Builder(jobId, component)
             .addTriggerContentUri(
                 JobInfo.TriggerContentUri(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -80,6 +124,7 @@ object ZeroBatteryEngine {
     fun disarmZeroBatteryWatcher(context: Context) {
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
         scheduler.cancel(JOB_ID_SCREENSHOT_TRIGGER)
+        scheduler.cancel(JOB_ID_SCREENSHOT_TRIGGER_ALT)
         _isZeroBatteryArmed.value = false
     }
 
@@ -195,14 +240,25 @@ object ZeroBatteryEngine {
 class ScreenshotTriggerJobService : JobService() {
 
     private val jobScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private var activeJob: Job? = null
+    private val activeJobs = mutableMapOf<Int, Job>()
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val app = application as ScreenshotApplication
         val triggeredUris: Array<Uri>? = params?.triggeredContentUris
+        val currentJobId = params?.jobId ?: ZeroBatteryEngine.JOB_ID_SCREENSHOT_TRIGGER
+        val nextJobId = ZeroBatteryEngine.alternateTriggerJobId(currentJobId)
 
-        activeJob?.cancel()
-        activeJob = jobScope.launch {
+        // Pre-arm the alternate trigger ID immediately without cancelling currentJobId
+        if (app.userPreferences.settings.value.monitorArmed && !activeJobs.containsKey(nextJobId)) {
+            ZeroBatteryEngine.armZeroBatteryWatcher(
+                applicationContext,
+                jobId = nextJobId,
+                cancelAlternate = false
+            )
+        }
+
+        activeJobs.remove(currentJobId)?.cancel()
+        val job = jobScope.launch {
             try {
                 val hintUri = triggeredUris?.lastOrNull()
                 val detected = ScreenshotDetector.detectAndRecordNewestScreenshot(
@@ -219,29 +275,39 @@ class ScreenshotTriggerJobService : JobService() {
                         ScreenshotPopupSuppressorService.activeService() != null
 
                     if (settings.overlayEnabled && canOverlay) {
-                        HudOverlayController.showHud(applicationContext, detected.entity.id)
+                        HudOverlayController.showHudSuspending(applicationContext, detected.entity.id)
                     } else {
                         ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
                     }
                 }
             } finally {
+                activeJobs.remove(currentJobId)
                 jobFinished(params, false)
                 val settings = app.userPreferences.settings.value
                 if (settings.monitorArmed) {
-                    ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
+                    if (activeJobs.isEmpty()) {
+                        ZeroBatteryEngine.deduplicateArmedWatchers(applicationContext, keepJobId = nextJobId)
+                    } else if (!ZeroBatteryEngine.refreshArmedState(applicationContext)) {
+                        ZeroBatteryEngine.armZeroBatteryWatcher(
+                            applicationContext,
+                            jobId = currentJobId,
+                            cancelAlternate = false
+                        )
+                    }
                 }
             }
         }
+        activeJobs[currentJobId] = job
         return true
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
-        activeJob?.cancel()
-        activeJob = null
+        val stoppedJobId = params?.jobId ?: ZeroBatteryEngine.JOB_ID_SCREENSHOT_TRIGGER
+        activeJobs.remove(stoppedJobId)?.cancel()
         val app = application as ScreenshotApplication
         val settings = app.userPreferences.settings.value
-        if (settings.monitorArmed) {
-            ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
+        if (settings.monitorArmed && !ZeroBatteryEngine.refreshArmedState(applicationContext)) {
+            ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext, stoppedJobId)
         }
         return false
     }

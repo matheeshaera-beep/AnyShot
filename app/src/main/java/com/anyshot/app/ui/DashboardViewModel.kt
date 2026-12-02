@@ -234,8 +234,15 @@ class DashboardViewModel(
     fun setThemeMode(mode: AppThemeMode) = userPreferences.setThemeMode(mode)
     fun setHudTimeoutSeconds(seconds: Int) = userPreferences.setHudTimeoutSeconds(seconds)
     fun setHudTimeoutMillis(millis: Long) = userPreferences.setHudTimeoutMillis(millis)
-    fun setUseRootAccess(enabled: Boolean) = userPreferences.setUseRootAccess(enabled)
-    fun setUseShizukuAccess(enabled: Boolean) = userPreferences.setUseShizukuAccess(enabled)
+    fun setUseRootAccess(enabled: Boolean) {
+        userPreferences.setUseRootAccess(enabled)
+        if (enabled) refreshSystemState()
+    }
+
+    fun setUseShizukuAccess(enabled: Boolean) {
+        userPreferences.setUseShizukuAccess(enabled)
+        if (enabled) refreshSystemState()
+    }
     fun setLiquidGlassEnabled(enabled: Boolean) = userPreferences.setLiquidGlassEnabled(enabled)
     fun setHudBackdropStyle(style: HudBackdropStyle) = userPreferences.setHudBackdropStyle(style)
     fun setHudBlurStrength(strength: Float) = userPreferences.setHudBlurStrength(strength)

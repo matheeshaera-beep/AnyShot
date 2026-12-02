@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -126,7 +127,8 @@ object HudOverlayController {
     fun showPreview(context: Context) {
         val appContext = context.applicationContext
         val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-            Settings.canDrawOverlays(appContext)
+            Settings.canDrawOverlays(appContext) ||
+            ScreenshotPopupSuppressorService.activeService() != null
         if (!canOverlay) return
 
         val previewItem = ScreenshotEntity(
@@ -153,7 +155,8 @@ object HudOverlayController {
         val appContext = context.applicationContext
         val app = appContext as? ScreenshotApplication ?: return
         val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-            Settings.canDrawOverlays(appContext)
+            Settings.canDrawOverlays(appContext) ||
+            ScreenshotPopupSuppressorService.activeService() != null
         if (!canOverlay) return
 
         ioScope.launch {
@@ -189,20 +192,18 @@ object HudOverlayController {
     ) {
         val settings = app.userPreferences.settings.value
         if (settings.suppressSystemPopup) {
-            // Strict single-engine mutual exclusion: Root ONLY -> Shizuku ONLY -> Accessibility ONLY
+            var dismissedPrivileged = false
             if (settings.useRootAccess || settings.useShizukuAccess) {
-                val dm = appContext.resources.displayMetrics
-                val startX = (dm.widthPixels * 0.26f).toInt()
-                val cy = (dm.heightPixels * 0.85f).toInt()
-                // Run BEFORE showing AnyShot's overlay so the swipe dismisses SystemUI's popup
-                // instead of hitting and dismissing AnyShot's own bottom floating bar!
-                withTimeoutOrNull(450L) {
+                dismissedPrivileged = withTimeoutOrNull(750L) {
                     withContext(Dispatchers.IO) {
-                        PrivilegeBridge.dismissPreviewSwipePrivileged(appContext, startX, cy, 4, cy)
+                        runInterruptible {
+                            PrivilegeBridge.dismissSystemScreenshotPopupPrivileged(appContext)
+                        }
                     }
-                }
-            } else {
-                ScreenshotPopupSuppressorService.requestImmediateSweep()
+                } ?: false
+            }
+            if (!dismissedPrivileged) {
+                ScreenshotPopupSuppressorService.requestImmediateSweep(forceFallback = true)
             }
         }
 
@@ -214,7 +215,6 @@ object HudOverlayController {
             if (settings.overlayEnabled && canOverlay) {
                 val shown = runCatching {
                     ensureOverlayManager(appContext).showOverlay(screenshot)
-                    true
                 }.getOrDefault(false)
                 if (!shown) {
                     ScreenshotMonitorService.postHeadsUpNotification(appContext, screenshot)

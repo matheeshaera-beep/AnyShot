@@ -197,12 +197,12 @@ class OverlayManager(
         bgScope.cancel()
     }
 
-    fun showOverlay(screenshot: ScreenshotEntity) {
+    fun showOverlay(screenshot: ScreenshotEntity): Boolean {
         val settings = userPreferences.settings.value
         val existingHost = rootHost
 
         // Rapid-fire consecutive screenshot retargeting in-place (zero window flicker)
-        if (existingHost != null && !isClosing) {
+        if (existingHost != null && !isClosing && overlayDialog?.isShowing == true) {
             activeScreenshot = screenshot
             activeSlot = FloatingBarSlot.MAIN
             isPaused = false
@@ -211,7 +211,7 @@ class OverlayManager(
             countdownResetToken++
             loadThumbnailAndBackdrop(screenshot)
             detectActionableUrlAsync(screenshot)
-            return
+            return true
         }
 
         dismissOverlay(notifyClosed = false)
@@ -742,7 +742,7 @@ class OverlayManager(
             createConfiguredDialog(context, fallbackType)
         } ?: run {
             dismissOverlay(notifyClosed = true)
-            return
+            return false
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -822,8 +822,10 @@ class OverlayManager(
         if (shown) {
             loadThumbnailAndBackdrop(screenshot)
             detectActionableUrlAsync(screenshot)
+            return true
         } else {
             dismissOverlay(notifyClosed = true)
+            return false
         }
     }
 

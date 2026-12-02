@@ -183,9 +183,9 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
                 enabled.contains(expectedFull, ignoreCase = true)
         }
 
-        fun requestImmediateSweep(): Boolean {
+        fun requestImmediateSweep(forceFallback: Boolean = false): Boolean {
             val service = instanceRef?.get() ?: return false
-            service.startVerifiedSweep(aggressive = true, forceRestart = false)
+            service.startVerifiedSweep(aggressive = true, forceRestart = forceFallback, bypassPrivilegeGate = forceFallback)
             return true
         }
 
@@ -271,12 +271,19 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             !pkg.contains("gallery")
     }
 
-    private fun startVerifiedSweep(aggressive: Boolean, forceRestart: Boolean = false) {
+    private fun startVerifiedSweep(
+        aggressive: Boolean,
+        forceRestart: Boolean = false,
+        bypassPrivilegeGate: Boolean = false
+    ) {
         val app = application as? ScreenshotApplication ?: return
         val settings = app.userPreferences.settings.value
         if (!settings.suppressSystemPopup) return
-        // Strict single-engine mutual exclusion: if Root or Shizuku is enabled, NEVER run Accessibility swipe!
-        if (settings.useRootAccess || settings.useShizukuAccess) return
+        if (!bypassPrivilegeGate) {
+            val privilegedActive = PrivilegeBridge.isRootEnabledAndAvailable(app) ||
+                PrivilegeBridge.isShizukuEnabledAndActive(app)
+            if (privilegedActive) return
+        }
         if (!forceRestart && activeSweepJob?.isActive == true) return
 
         activeSweepJob?.cancel()
@@ -544,7 +551,8 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             if (detected != null && detected.shouldShowHud) {
                 val settings = app.userPreferences.settings.value
                 val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                    Settings.canDrawOverlays(applicationContext)
+                    Settings.canDrawOverlays(applicationContext) ||
+                    activeService() != null
                 if (settings.overlayEnabled && canOverlay) {
                     HudOverlayController.showHud(applicationContext, detected.entity.id)
                 } else {

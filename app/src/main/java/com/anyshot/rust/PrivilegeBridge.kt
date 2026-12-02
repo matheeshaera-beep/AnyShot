@@ -8,6 +8,7 @@ import android.os.Build
 import com.anyshot.app.ScreenshotApplication
 import com.anyshot.app.service.ScreenshotPopupSuppressorService
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuProvider
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -83,8 +84,13 @@ object PrivilegeBridge {
 
     fun isShizukuActive(context: Context): Boolean {
         if (!isShizukuInstalled(context)) return false
+        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        if (!alive) {
+            runCatching { ShizukuProvider.requestBinderForNonProviderProcess(context.applicationContext) }
+            return false
+        }
         return runCatching {
-            Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
     }
 
@@ -119,18 +125,18 @@ object PrivilegeBridge {
         // Lift Android 13-16 Restricted Settings best-effort so Accessibility/permissions never prompt repeatedly
         execViaShizuku("appops set $packageName ACCESS_RESTRICTED_SETTINGS allow")
         execViaShizuku("cmd appops set --uid $packageName ACCESS_RESTRICTED_SETTINGS allow")
+        // Safely enable lightweight Accessibility overlay host so floating bar renders over Settings, Quick Settings & Lock Screen
+        enableAccessibilityServiceSafely(packageName, useRoot = false)
         return coreOk
     }
 
     fun grantSilentPermissionsViaRoot(packageName: String): Boolean {
         if (!SAFE_PKG_REGEX.matches(packageName)) return false
         if (!isRootAvailable(forceRecheck = true)) return false
-        val svc = ComponentName(packageName, ScreenshotPopupSuppressorService::class.java.name).flattenToString()
         val commands = listOf(
             "appops set $packageName MANAGE_EXTERNAL_STORAGE allow",
             "appops set $packageName SCHEDULE_EXACT_ALARM allow",
-            "appops set $packageName SYSTEM_ALERT_WINDOW allow",
-            "settings put secure accessibility_enabled 1"
+            "appops set $packageName SYSTEM_ALERT_WINDOW allow"
         )
         var ok = true
         for (c in commands) {
@@ -139,12 +145,7 @@ object PrivilegeBridge {
         // Best-effort lift Restricted Settings on Android 13-16
         execRoot("appops set $packageName ACCESS_RESTRICTED_SETTINGS allow")
         execRoot("cmd appops set --uid $packageName ACCESS_RESTRICTED_SETTINGS allow")
-        val cur = execRootOutput("settings get secure enabled_accessibility_services").trim()
-        if (!cur.contains(svc)) {
-            val safeCur = cur.filter { it.isLetterOrDigit() || it in "._/:" }
-            val next = if (safeCur.isBlank() || safeCur == "null") svc else "$safeCur:$svc"
-            execRoot("settings put secure enabled_accessibility_services '$next'")
-        }
+        enableAccessibilityServiceSafely(packageName, useRoot = true)
         return ok
     }
 
@@ -177,28 +178,55 @@ object PrivilegeBridge {
         return false
     }
 
-    fun dismissPreviewSwipePrivileged(context: Context, x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
-        val now = System.currentTimeMillis()
-        if (now - lastPrivilegedSwipeMs < 1500L) return false
-        val sx1 = x1.coerceIn(0, 10000)
-        val sy1 = y1.coerceIn(0, 10000)
-        val sx2 = x2.coerceIn(0, 10000)
-        val sy2 = y2.coerceIn(0, 10000)
-        val cmd = "input swipe $sx1 $sy1 $sx2 $sy2 60"
-        // Strict single-engine priority: Root ONLY if Root enabled; else Shizuku ONLY if Shizuku enabled
-        if (isRootSettingEnabled(context)) {
-            if (isRootAvailable() && execRoot(cmd)) {
-                lastPrivilegedSwipeMs = System.currentTimeMillis()
-                return true
-            }
-            return false
+    private fun enableAccessibilityServiceSafely(packageName: String, useRoot: Boolean) {
+        val fullSvc = ComponentName(packageName, ScreenshotPopupSuppressorService::class.java.name).flattenToString()
+        val shortSvc = "$packageName/.service.ScreenshotPopupSuppressorService"
+        val (readOk, rawCur) = if (useRoot) {
+            execRootOutputResult("settings get secure enabled_accessibility_services", timeoutMs = 4_000L)
+        } else {
+            execViaShizukuOutputResult("settings get secure enabled_accessibility_services", timeoutMs = 4_000L)
         }
-        if (isShizukuSettingEnabled(context)) {
-            if (isShizukuActive(context) && execViaShizuku(cmd)) {
-                lastPrivilegedSwipeMs = System.currentTimeMillis()
-                return true
-            }
-            return false
+        // CRITICAL: Never overwrite enabled_accessibility_services if reading it failed/timed out!
+        if (!readOk) return
+        val cur = rawCur.trim()
+        if (cur.contains(fullSvc) || cur.contains(shortSvc)) {
+            if (useRoot) execRoot("settings put secure accessibility_enabled 1")
+            else execViaShizuku("settings put secure accessibility_enabled 1")
+            return
+        }
+        val cleanCur = cur.filter { it.isLetterOrDigit() || it in "._/:$-" }
+        val next = if (cleanCur.isBlank() || cleanCur == "null") fullSvc else "$cleanCur:$fullSvc"
+        if (useRoot) {
+            execRoot("settings put secure accessibility_enabled 1")
+            execRoot("settings put secure enabled_accessibility_services '$next'")
+        } else {
+            execViaShizuku("settings put secure accessibility_enabled 1")
+            execViaShizuku("settings put secure enabled_accessibility_services '$next'")
+        }
+    }
+
+    /**
+     * Dismisses stock SystemUI ScreenshotUI / ScreenshotShelf via pure IPC
+     * (`ACTION_CLOSE_SYSTEM_DIALOGS` targeted strictly to `com.android.systemui`).
+     * Zero touch injection = zero stray clicks or swipes on underlying apps.
+     * Falls back cleanly from Root -> Shizuku if Root is enabled but unavailable.
+     */
+    fun dismissSystemScreenshotPopupPrivileged(context: Context): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastPrivilegedSwipeMs < 900L) return false
+
+        val rootEnabled = isRootSettingEnabled(context)
+        val shizukuEnabled = isShizukuSettingEnabled(context)
+        if (!rootEnabled && !shizukuEnabled) return false
+
+        val cmd = "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS -p com.android.systemui"
+        if (rootEnabled && isRootAvailable() && execRoot(cmd, timeoutMs = 2_000L)) {
+            lastPrivilegedSwipeMs = System.currentTimeMillis()
+            return true
+        }
+        if (shizukuEnabled && isShizukuActive(context) && execViaShizuku(cmd, timeoutMs = 2_000L)) {
+            lastPrivilegedSwipeMs = System.currentTimeMillis()
+            return true
         }
         return false
     }
@@ -255,26 +283,41 @@ object PrivilegeBridge {
         return exitOk to stdoutBuf.toString()
     }
 
+    private val shizukuNewProcessMethod by lazy {
+        runCatching {
+            Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            ).apply { isAccessible = true }
+        }.getOrNull()
+    }
+
     private fun execViaShizuku(cmd: String, timeoutMs: Long = 8_000L): Boolean = runCatching {
-        val method = Shizuku::class.java.getDeclaredMethod(
-            "newProcess",
-            Array<String>::class.java,
-            Array<String>::class.java,
-            String::class.java
-        )
-        method.isAccessible = true
+        val method = shizukuNewProcessMethod ?: return false
         val proc = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
         awaitProcess(proc, timeoutMs, captureStdout = false).first
     }.getOrDefault(false)
+
+    private fun execViaShizukuOutputResult(cmd: String, timeoutMs: Long = 4_000L): Pair<Boolean, String> = runCatching {
+        val method = shizukuNewProcessMethod ?: return false to ""
+        val proc = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+        awaitProcess(proc, timeoutMs, captureStdout = true)
+    }.getOrDefault(false to "")
 
     private fun execRoot(cmd: String, timeoutMs: Long = 8_000L): Boolean = runCatching {
         val proc = ProcessBuilder("su", "-c", cmd).start()
         awaitProcess(proc, timeoutMs, captureStdout = false).first
     }.getOrDefault(false)
 
-    private fun execRootOutput(cmd: String, timeoutMs: Long = 8_000L): String = runCatching {
+    private fun execRootOutputResult(cmd: String, timeoutMs: Long = 8_000L): Pair<Boolean, String> = runCatching {
         val proc = ProcessBuilder("su", "-c", cmd).start()
-        val (ok, out) = awaitProcess(proc, timeoutMs, captureStdout = true)
-        if (ok) out else ""
-    }.getOrDefault("")
+        awaitProcess(proc, timeoutMs, captureStdout = true)
+    }.getOrDefault(false to "")
+
+    private fun execRootOutput(cmd: String, timeoutMs: Long = 8_000L): String {
+        val (ok, out) = execRootOutputResult(cmd, timeoutMs)
+        return if (ok) out else ""
+    }
 }

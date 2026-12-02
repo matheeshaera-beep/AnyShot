@@ -142,17 +142,22 @@ fun ControlCenterScreen(
     var rootActive by remember { mutableStateOf(false) }
     var shizukuActive by remember { mutableStateOf(false) }
     LaunchedEffect(settings.useRootAccess, settings.useShizukuAccess) {
-        withContext(Dispatchers.IO) {
-            rootActive = settings.useRootAccess && PrivilegeBridge.isRootAvailable(forceRecheck = true)
-            shizukuActive = settings.useShizukuAccess && PrivilegeBridge.isShizukuActive(context)
+        val (rActive, sActive) = withContext(Dispatchers.IO) {
+            val r = settings.useRootAccess && PrivilegeBridge.isRootAvailable(forceRecheck = true)
+            val s = settings.useShizukuAccess && PrivilegeBridge.isShizukuActive(context)
+            r to s
         }
+        rootActive = rActive
+        shizukuActive = sActive
     }
 
     DisposableEffect(context, settings.useShizukuAccess) {
         val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == PrivilegeBridge.SHIZUKU_PERMISSION_REQUEST_CODE) {
                 val granted = grantResult == PackageManager.PERMISSION_GRANTED
-                shizukuActive = settings.useShizukuAccess && granted
+                uiScope.launch(Dispatchers.Main) {
+                    shizukuActive = settings.useShizukuAccess && granted
+                }
                 if (granted && settings.useShizukuAccess) {
                     uiScope.launch(Dispatchers.IO) {
                         PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)

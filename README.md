@@ -30,8 +30,8 @@
         <sub><b>Position &amp; Size Studio</b></sub>
       </td>
       <td align="center">
-        <img src="public/assets/screenshots/rules.png" alt="Auto-Delete Timers & Per-App Rules" width="210" /><br />
-        <sub><b>Rules &amp; Automation</b></sub>
+        <img src="public/assets/screenshots/vault.png" alt="Screenshot Vault & Active Auto-Delete Timers" width="210" /><br />
+        <sub><b>Screenshot Vault &amp; Timers</b></sub>
       </td>
       <td align="center">
         <img src="public/assets/screenshots/settings.png" alt="Settings & Control Center" width="210" /><br />

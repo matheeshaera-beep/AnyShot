@@ -3,7 +3,7 @@
 # AnyShot
 **100% Offline Android Screenshot Vault and Floating Action Bar (Powered by Rust)**
 
-[![Version](https://img.shields.io/badge/Version-3.8.3-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.8.3)
+[![Version](https://img.shields.io/badge/Version-3.8.4-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.8.4)
 [![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-green.svg)]()
 [![Core](https://img.shields.io/badge/Core-Rust%20%2B%20Kotlin-orange.svg)]()
 [![Size](https://img.shields.io/badge/Size-~5.9MB-purple.svg)]()
@@ -15,6 +15,31 @@
 ## Overview
 
 **AnyShot** is a lightweight, offline screenshot manager for Android built with **Rust** and **Kotlin (Jetpack Compose)**. Whenever you take a screenshot, a floating action bar slides in directly via an `ApplicationContext`-scoped overlay controller so you can keep, organize, copy the image, jump straight to a QR link, extract text, blur, share with metadata stripped, or schedule auto-deletion in one tap — all with zero network access and 0% idle battery drain.
+
+## Screenshots
+
+<p align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="public/assets/screenshots/floating-bar-live.png" alt="Live Liquid Glass Floating Action Bar" width="210" /><br />
+        <sub><b>Live Floating Action Bar</b></sub>
+      </td>
+      <td align="center">
+        <img src="public/assets/screenshots/floating-bar-position.png" alt="Floating Bar Position & Size Studio" width="210" /><br />
+        <sub><b>Position &amp; Size Studio</b></sub>
+      </td>
+      <td align="center">
+        <img src="public/assets/screenshots/rules.png" alt="Auto-Delete Timers & Per-App Rules" width="210" /><br />
+        <sub><b>Rules &amp; Automation</b></sub>
+      </td>
+      <td align="center">
+        <img src="public/assets/screenshots/settings.png" alt="Settings & Control Center" width="210" /><br />
+        <sub><b>Settings &amp; Privileges</b></sub>
+      </td>
+    </tr>
+  </table>
+</p>
 
 ---
 
@@ -51,7 +76,7 @@
 
 ## Quick Start
 
-1. Download `AnyShot-v3.8.3.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
+1. Download `AnyShot-v3.8.4.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
 2. Grant **Photos / Media** and **Display Over Other Apps** during setup.
 3. Take a screenshot. The floating bar appears right away so you can act on it in one tap.
 4. *(Optional)* Tune backdrop styles, auto-hide timing, and Root/Shizuku in **Settings**, or set default timers and Per-App Rules in **Rules**.

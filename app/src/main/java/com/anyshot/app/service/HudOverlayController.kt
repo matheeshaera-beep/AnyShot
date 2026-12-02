@@ -208,7 +208,8 @@ object HudOverlayController {
 
         withContext(Dispatchers.Main) {
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                Settings.canDrawOverlays(appContext)
+                Settings.canDrawOverlays(appContext) ||
+                ScreenshotPopupSuppressorService.activeService() != null
 
             if (settings.overlayEnabled && canOverlay) {
                 val shown = runCatching {

@@ -663,37 +663,14 @@ class OverlayManager(
             HudPosition.BOTTOM_DOCK -> restX to (metrics.screenHeight + offPad)
         }
 
+        @Suppress("DEPRECATION")
         val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
 
-        val themedContext = ContextThemeWrapper(context, R.style.Theme_AnyShot_OverlayDialog)
-        val dialog = Dialog(themedContext, R.style.Theme_AnyShot_OverlayDialog).apply {
-            requestWindowFeature(Window.FEATURE_NO_TITLE)
-            setCancelable(false)
-            setCanceledOnTouchOutside(false)
-            setContentView(
-                gestureHost,
-                ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            )
-        }
-        val win = dialog.window ?: run {
-            dismissOverlay(notifyClosed = true)
-            return
-        }
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-        win.setType(overlayType)
-        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        win.setDimAmount(0f)
-
-        // Exact scaled pill corner radius synced with FloatingBarPill (podCorner 15dp + pad 9dp = 24dp * scale)
         val exactPillCornerPx = ((15f * scale) + (9f * scale)) * density
         val pillDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -701,53 +678,88 @@ class OverlayManager(
             setColor(Color.TRANSPARENT)
         }
         blurBoundsDrawable = pillDrawable
-        win.setBackgroundDrawable(pillDrawable)
-
         liveCrossWindowBlurEnabled = crossWindowBlurActive
-        fun applyDialogBlurRadius(enabled: Boolean) {
+
+        fun applyDialogBlurRadius(targetWin: Window, enabled: Boolean) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val fixedBlurPx = if (enabled && wantsWindowBlur) {
                     (styleSpec.effectiveBlurDp(1.0f) * density).roundToInt().coerceIn(12, 84)
                 } else 0
-                runCatching { win.setBackgroundBlurRadius(fixedBlurPx) }
+                runCatching { targetWin.setBackgroundBlurRadius(fixedBlurPx) }
             }
         }
-        applyDialogBlurRadius(crossWindowBlurActive)
+
+        fun createConfiguredDialog(hostCtx: Context, overlayType: Int): Dialog? {
+            (gestureHost.parent as? ViewGroup)?.removeView(gestureHost)
+            val themedContext = ContextThemeWrapper(hostCtx, R.style.Theme_AnyShot_OverlayDialog)
+            val dlg = Dialog(themedContext, R.style.Theme_AnyShot_OverlayDialog).apply {
+                requestWindowFeature(Window.FEATURE_NO_TITLE)
+                setCancelable(false)
+                setCanceledOnTouchOutside(false)
+                setContentView(
+                    gestureHost,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                )
+            }
+            val win = dlg.window ?: return null
+            win.setType(overlayType)
+            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.setDimAmount(0f)
+            win.setBackgroundDrawable(pillDrawable)
+            applyDialogBlurRadius(win, crossWindowBlurActive)
+            win.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            val lp = win.attributes.apply {
+                type = overlayType
+                flags = baseFlags
+                format = PixelFormat.TRANSLUCENT
+                width = WindowManager.LayoutParams.WRAP_CONTENT
+                height = WindowManager.LayoutParams.WRAP_CONTENT
+                gravity = Gravity.TOP or Gravity.START
+                x = enterStartX
+                y = enterStartY
+                dimAmount = 0f
+                // Keep WindowManager alpha = 1f permanently so SurfaceFlinger never drops/flickers blur
+                alpha = 1f
+                windowAnimations = 0
+            }
+            win.attributes = lp
+            layoutParams = lp
+            return dlg
+        }
+
+        val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val a11yService = ScreenshotPopupSuppressorService.activeService()
+        val dialog = if (a11yService != null) {
+            createConfiguredDialog(a11yService, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                ?: createConfiguredDialog(context, fallbackType)
+        } else {
+            createConfiguredDialog(context, fallbackType)
+        } ?: run {
+            dismissOverlay(notifyClosed = true)
+            return
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val listener = Consumer<Boolean> { enabled ->
                 mainHandler.post {
                     liveCrossWindowBlurEnabled = enabled && wantsWindowBlur
-                    applyDialogBlurRadius(enabled)
+                    overlayDialog?.window?.let { applyDialogBlurRadius(it, enabled) }
                 }
             }
             crossWindowBlurListener = listener
             runCatching { windowManager.addCrossWindowBlurEnabledListener(context.mainExecutor, listener) }
         }
 
-        win.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
-
-        val lp = win.attributes.apply {
-            type = overlayType
-            flags = baseFlags
-            format = PixelFormat.TRANSLUCENT
-            width = WindowManager.LayoutParams.WRAP_CONTENT
-            height = WindowManager.LayoutParams.WRAP_CONTENT
-            gravity = Gravity.TOP or Gravity.START
-            x = enterStartX
-            y = enterStartY
-            dimAmount = 0f
-            // Keep WindowManager alpha = 1f permanently so SurfaceFlinger never drops/flickers blur
-            alpha = 1f
-            windowAnimations = 0
-        }
-        win.attributes = lp
-
         liveWinX = enterStartX
         liveWinY = enterStartY
         overlayDialog = dialog
         rootHost = gestureHost
-        layoutParams = lp
 
         gestureHost.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             val w = right - left
@@ -790,11 +802,27 @@ class OverlayManager(
             }
         }
 
-        try {
+        val shown = runCatching {
             dialog.show()
+            true
+        }.getOrDefault(false) || run {
+            if (a11yService != null) {
+                runCatching { dialog.dismiss() }
+                val fallbackDlg = createConfiguredDialog(context, fallbackType)
+                if (fallbackDlg != null) {
+                    overlayDialog = fallbackDlg
+                    runCatching {
+                        fallbackDlg.show()
+                        true
+                    }.getOrDefault(false)
+                } else false
+            } else false
+        }
+
+        if (shown) {
             loadThumbnailAndBackdrop(screenshot)
             detectActionableUrlAsync(screenshot)
-        } catch (_: Exception) {
+        } else {
             dismissOverlay(notifyClosed = true)
         }
     }

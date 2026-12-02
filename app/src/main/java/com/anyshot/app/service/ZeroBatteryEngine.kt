@@ -215,7 +215,8 @@ class ScreenshotTriggerJobService : JobService() {
                 if (detected != null && detected.shouldShowHud) {
                     val settings = app.userPreferences.settings.value
                     val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                        Settings.canDrawOverlays(applicationContext)
+                        Settings.canDrawOverlays(applicationContext) ||
+                        ScreenshotPopupSuppressorService.activeService() != null
 
                     if (settings.overlayEnabled && canOverlay) {
                         HudOverlayController.showHud(applicationContext, detected.entity.id)

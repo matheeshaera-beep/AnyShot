@@ -51,6 +51,8 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
     companion object {
         private var instanceRef: WeakReference<ScreenshotPopupSuppressorService>? = null
 
+        fun activeService(): ScreenshotPopupSuppressorService? = instanceRef?.get()
+
         @Volatile
         var lastForegroundPackage: String? = null
             private set

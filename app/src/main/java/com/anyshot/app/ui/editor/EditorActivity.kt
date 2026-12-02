@@ -14,8 +14,10 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
@@ -145,88 +147,20 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private enum class StudioDockTab(val label: String, @param:DrawableRes val iconRes: Int) {
-    CROP("Crop", R.drawable.ic_hud_crop),
-    DRAW("Draw", R.drawable.ic_ui_brush),
-    SHAPES("Shapes", R.drawable.ic_ui_arrow_diag),
-    TEXT("Text", R.drawable.ic_ui_note),
-    REDACT("Redact", R.drawable.ic_hud_blur)
-}
-
-private enum class DrawSubTool(val label: String) { PEN("Pen"), HIGHLIGHT("Highlighter") }
-private enum class ShapeSubTool(val label: String) { ARROW("Arrow"), RECT("Box"), CIRCLE("Circle") }
-private enum class CropAspect(val label: String, val ratio: Float?) {
-    FREE("Free", null),
-    SQUARE("1:1", 1f),
-    FOUR_THREE("4:3", 4f / 3f),
-    SIXTEEN_NINE("16:9", 16f / 9f),
-    NINE_SIXTEEN("9:16", 9f / 16f)
-}
-
-private enum class EditorSaveState { IDLE, SAVING, SAVED }
-private enum class CropCorner { NONE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, LEFT, RIGHT, TOP, BOTTOM, MOVE_BOX }
-
-private sealed class MarkupItem {
-    data class Freehand(
-        val points: List<Offset>,
-        val color: Color,
-        val strokeWidthDp: Float,
-        val isHighlighter: Boolean = false
-    ) : MarkupItem()
-
-    data class Arrow(
-        val start: Offset,
-        val end: Offset,
-        val color: Color,
-        val strokeWidthDp: Float
-    ) : MarkupItem()
-
-    data class RectBox(
-        val topLeft: Offset,
-        val bottomRight: Offset,
-        val color: Color,
-        val strokeWidthDp: Float
-    ) : MarkupItem()
-
-    data class OvalBox(
-        val topLeft: Offset,
-        val bottomRight: Offset,
-        val color: Color,
-        val strokeWidthDp: Float
-    ) : MarkupItem()
-
-    data class TextCallout(
-        val position: Offset,
-        val text: String,
-        val color: Color,
-        val sizeSp: Float
-    ) : MarkupItem()
-
-    data class BlurBox(
-        val topLeft: Offset,
-        val bottomRight: Offset
-    ) : MarkupItem()
-}
-
-private data class EditorUndoSnapshot(
+private data class EditorRenderSnapshot(
+    val baseBitmap: Bitmap,
+    val rotationDegrees: Int,
+    val redactionStyle: RedactionStyle,
+    val enabledPiiRects: List<Rect>,
+    val markups: List<MarkupItem>,
     val cropLeft: Float,
     val cropTop: Float,
     val cropRight: Float,
     val cropBottom: Float,
-    val rotationDegrees: Int,
-    val markups: List<MarkupItem>,
-    val piiEnabledMap: Map<Int, Boolean>
-)
-
-private val STUDIO_COLORS = listOf(
-    Color(0xFFEF4444), // Red
-    Color(0xFFF59E0B), // Amber
-    Color(0xFFFACC15), // Yellow
-    Color(0xFF10B981), // Emerald
-    Color(0xFF3B82F6), // Blue
-    Color(0xFF8B5CF6), // Violet
-    Color(0xFFFFFFFF), // White
-    Color(0xFF111827)  // Ink Black
+    val canvasZoom: Float,
+    val canvasPan: Offset,
+    val viewportWidthPx: Float,
+    val viewportHeightPx: Float
 )
 
 class EditorActivity : ComponentActivity() {
@@ -269,45 +203,37 @@ class EditorActivity : ComponentActivity() {
         onClose: () -> Unit
     ) {
         val app = application as ScreenshotApplication
+        val vm: EditorViewModel = viewModel()
         val scope = rememberCoroutineScope()
         val haptic = LocalHapticFeedback.current
         val semantic = AppTheme.semantic
 
-        var screenshot by remember { mutableStateOf<ScreenshotEntity?>(null) }
-        var baseBitmap by remember { mutableStateOf<Bitmap?>(null) }
-        var liveRedactPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
-        val ownedBitmaps = remember { mutableListOf<Bitmap>() }
+        var screenshot by vm::screenshot
+        var baseBitmap by vm::baseBitmap
+        var liveRedactPreviewBitmap by vm::liveRedactPreviewBitmap
 
-        DisposableEffect(Unit) {
-            onDispose {
-                ownedBitmaps.forEach { bmp -> if (!bmp.isRecycled) bmp.recycle() }
-                ownedBitmaps.clear()
-                liveRedactPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
-            }
-        }
+        var isLoading by vm::isLoading
+        var isScanningPii by vm::isScanningPii
+        var piiStatusText by vm::piiStatusText
+        var saveState by vm::saveState
 
-        var isLoading by remember { mutableStateOf(true) }
-        var isScanningPii by remember { mutableStateOf(false) }
-        var piiStatusText by remember { mutableStateOf<String?>(null) }
-        var saveState by remember { mutableStateOf(EditorSaveState.IDLE) }
+        var activeTab by vm::activeTab
+        var drawSubTool by vm::drawSubTool
+        var shapeSubTool by vm::shapeSubTool
+        var selectedColor by vm::selectedColor
+        var strokeWidthDp by vm::strokeWidthDp
+        var textSizeSp by vm::textSizeSp
+        var redactionStyle by vm::redactionStyle
 
-        var activeTab by remember { mutableStateOf(initialTab) }
-        var drawSubTool by remember { mutableStateOf(DrawSubTool.PEN) }
-        var shapeSubTool by remember { mutableStateOf(ShapeSubTool.ARROW) }
-        var selectedColor by remember { mutableStateOf(STUDIO_COLORS[0]) }
-        var strokeWidthDp by remember { mutableFloatStateOf(5f) }
-        var textSizeSp by remember { mutableFloatStateOf(18f) }
-        var redactionStyle by remember { mutableStateOf(RedactionStyle.PIXELATE) }
+        var cropLeft by vm::cropLeft
+        var cropTop by vm::cropTop
+        var cropRight by vm::cropRight
+        var cropBottom by vm::cropBottom
+        var cropAspect by vm::cropAspect
+        var rotationDegrees by vm::rotationDegrees
 
-        var cropLeft by remember { mutableFloatStateOf(0f) }
-        var cropTop by remember { mutableFloatStateOf(0f) }
-        var cropRight by remember { mutableFloatStateOf(1f) }
-        var cropBottom by remember { mutableFloatStateOf(1f) }
-        var cropAspect by remember { mutableStateOf(CropAspect.FREE) }
-        var rotationDegrees by remember { mutableIntStateOf(0) }
-
-        var canvasZoom by remember { mutableFloatStateOf(1f) }
-        var canvasPan by remember { mutableStateOf(Offset.Zero) }
+        var canvasZoom by vm::canvasZoom
+        var canvasPan by vm::canvasPan
         var viewportWidthPx by remember { mutableFloatStateOf(1f) }
         var viewportHeightPx by remember { mutableFloatStateOf(1f) }
         var isComparingOriginal by remember { mutableStateOf(false) }
@@ -315,17 +241,25 @@ class EditorActivity : ComponentActivity() {
         var pendingTextInput by remember { mutableStateOf("") }
         var pendingTextPosition by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
 
-        val markups = remember { mutableStateListOf<MarkupItem>() }
+        val markups = vm.markups
         var activeDraftItem by remember { mutableStateOf<MarkupItem?>(null) }
-        val piiRegions = remember { mutableStateListOf<SensitiveRegion>() }
-        val undoStack = remember { mutableStateListOf<EditorUndoSnapshot>() }
-        val redoStack = remember { mutableStateListOf<EditorUndoSnapshot>() }
+        val piiRegions = vm.piiRegions
+        val undoStack = vm.undoStack
+        val redoStack = vm.redoStack
 
-        fun rotatedSourceBitmap(): Bitmap? {
-            val src = baseBitmap ?: return null
-            if (rotationDegrees % 360 == 0) return src
-            val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-            return Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
+        DisposableEffect(screenshot?.isPrivateVault) {
+            if (screenshot?.isPrivateVault == true) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            onDispose {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+
+        SideEffect {
+            vm.syncSavedScalars()
         }
 
         fun captureSnapshot() = EditorUndoSnapshot(
@@ -413,8 +347,14 @@ class EditorActivity : ComponentActivity() {
             }
         }
 
-        // Load base bitmap
+        // Load base bitmap once per screenshotId (preserved in EditorViewModel across rotations)
         LaunchedEffect(screenshotId) {
+            if (vm.initializedForId == screenshotId && baseBitmap != null) {
+                isLoading = false
+                return@LaunchedEffect
+            }
+            vm.initializedForId = screenshotId
+            activeTab = initialTab
             isLoading = true
             val entity = app.repository.getScreenshotById(screenshotId)
             screenshot = entity
@@ -425,7 +365,6 @@ class EditorActivity : ComponentActivity() {
                     filePath = entity.filePath,
                     maxEdgePx = 2048
                 )
-                if (bmp != null) ownedBitmaps.add(bmp)
                 baseBitmap = bmp
                 if (bmp != null && initialTab == StudioDockTab.REDACT) {
                     runSmartPiiScan(bmp)
@@ -439,18 +378,26 @@ class EditorActivity : ComponentActivity() {
         val enabledPiiKey = piiRegions.filter { it.enabled }.map { it.id }
         LaunchedEffect(baseBitmap, rotationDegrees, blurBoxCount, enabledPiiKey, redactionStyle) {
             val src = baseBitmap ?: return@LaunchedEffect
+            val enabledPiiRects = piiRegions.filter { it.enabled }.map { Rect(it.bounds) }
+            val blurBoxes = markups.filterIsInstance<MarkupItem.BlurBox>().toList()
+            val rot = rotationDegrees
+            val style = redactionStyle
             val preview = withContext(Dispatchers.Default) {
-                val rotated = if (rotationDegrees % 360 == 0) {
-                    src
+                val piiApplied = if (enabledPiiRects.isNotEmpty()) {
+                    PiiRedactionEngine.applyPermanentRedaction(src, enabledPiiRects, style)
                 } else {
-                    val m = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-                    Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+                    src
                 }
-                val rects = buildList {
-                    if (rotationDegrees % 360 == 0) {
-                        piiRegions.filter { it.enabled }.forEach { add(it.bounds) }
-                    }
-                    markups.filterIsInstance<MarkupItem.BlurBox>().forEach { box ->
+                val rotated = if (rot % 360 == 0) {
+                    piiApplied
+                } else {
+                    val m = Matrix().apply { postRotate(rot.toFloat()) }
+                    val rBmp = Bitmap.createBitmap(piiApplied, 0, 0, piiApplied.width, piiApplied.height, m, true)
+                    if (piiApplied !== src && piiApplied !== rBmp) piiApplied.recycle()
+                    rBmp
+                }
+                val manualRects = buildList {
+                    blurBoxes.forEach { box ->
                         val l = (min(box.topLeft.x, box.bottomRight.x) * rotated.width).roundToInt()
                         val t = (min(box.topLeft.y, box.bottomRight.y) * rotated.height).roundToInt()
                         val r = (max(box.topLeft.x, box.bottomRight.x) * rotated.width).roundToInt()
@@ -458,45 +405,72 @@ class EditorActivity : ComponentActivity() {
                         if (r - l > 4 && b - t > 4) add(Rect(l, t, r, b))
                     }
                 }
-                if (rects.isEmpty()) {
+                if (manualRects.isEmpty()) {
                     if (rotated !== src) rotated else null
                 } else {
-                    val redacted = PiiRedactionEngine.applyPermanentRedaction(rotated, rects, redactionStyle)
+                    val redacted = PiiRedactionEngine.applyPermanentRedaction(rotated, manualRects, style)
                     if (rotated !== src && rotated !== redacted) rotated.recycle()
                     redacted
                 }
             }
-            val old = liveRedactPreviewBitmap
             liveRedactPreviewBitmap = preview
-            if (old != null && old !== baseBitmap && !old.isRecycled) old.recycle()
         }
 
-        fun renderFinalBitmap(): Bitmap? {
-            val src = rotatedSourceBitmap() ?: return null
-            val allRedactionRects = buildList {
-                if (rotationDegrees % 360 == 0) {
-                    piiRegions.filter { it.enabled }.forEach { add(it.bounds) }
-                }
-                markups.filterIsInstance<MarkupItem.BlurBox>().forEach { box ->
-                    val l = (min(box.topLeft.x, box.bottomRight.x) * src.width).roundToInt()
-                    val t = (min(box.topLeft.y, box.bottomRight.y) * src.height).roundToInt()
-                    val r = (max(box.topLeft.x, box.bottomRight.x) * src.width).roundToInt()
-                    val b = (max(box.topLeft.y, box.bottomRight.y) * src.height).roundToInt()
+        fun captureRenderSnapshot(): EditorRenderSnapshot? {
+            val src = baseBitmap ?: return null
+            return EditorRenderSnapshot(
+                baseBitmap = src,
+                rotationDegrees = rotationDegrees,
+                redactionStyle = redactionStyle,
+                enabledPiiRects = piiRegions.filter { it.enabled }.map { Rect(it.bounds) },
+                markups = markups.toList(),
+                cropLeft = cropLeft,
+                cropTop = cropTop,
+                cropRight = cropRight,
+                cropBottom = cropBottom,
+                canvasZoom = canvasZoom,
+                canvasPan = canvasPan,
+                viewportWidthPx = viewportWidthPx,
+                viewportHeightPx = viewportHeightPx
+            )
+        }
+
+        fun renderFinalBitmap(snap: EditorRenderSnapshot): Bitmap {
+            val piiApplied = if (snap.enabledPiiRects.isNotEmpty()) {
+                PiiRedactionEngine.applyPermanentRedaction(snap.baseBitmap, snap.enabledPiiRects, snap.redactionStyle)
+            } else {
+                snap.baseBitmap
+            }
+            val rotated = if (snap.rotationDegrees % 360 == 0) {
+                piiApplied
+            } else {
+                val m = Matrix().apply { postRotate(snap.rotationDegrees.toFloat()) }
+                val rBmp = Bitmap.createBitmap(piiApplied, 0, 0, piiApplied.width, piiApplied.height, m, true)
+                if (piiApplied !== snap.baseBitmap && piiApplied !== rBmp) piiApplied.recycle()
+                rBmp
+            }
+
+            val manualRects = buildList {
+                snap.markups.filterIsInstance<MarkupItem.BlurBox>().forEach { box ->
+                    val l = (min(box.topLeft.x, box.bottomRight.x) * rotated.width).roundToInt()
+                    val t = (min(box.topLeft.y, box.bottomRight.y) * rotated.height).roundToInt()
+                    val r = (max(box.topLeft.x, box.bottomRight.x) * rotated.width).roundToInt()
+                    val b = (max(box.topLeft.y, box.bottomRight.y) * rotated.height).roundToInt()
                     if (r - l > 4 && b - t > 4) add(Rect(l, t, r, b))
                 }
             }
 
-            val redacted = if (allRedactionRects.isNotEmpty()) {
-                PiiRedactionEngine.applyPermanentRedaction(src, allRedactionRects, redactionStyle)
+            val redacted = if (manualRects.isNotEmpty()) {
+                PiiRedactionEngine.applyPermanentRedaction(rotated, manualRects, snap.redactionStyle)
             } else {
-                src.copy(Bitmap.Config.ARGB_8888, true)
+                rotated.copy(Bitmap.Config.ARGB_8888, true)
             }
-            if (src !== baseBitmap && src !== redacted) src.recycle()
+            if (rotated !== snap.baseBitmap && rotated !== redacted) rotated.recycle()
 
             val canvas = Canvas(redacted)
             val strokeScale = (redacted.width / 360f).coerceAtLeast(1f)
 
-            for (item in markups) {
+            for (item in snap.markups) {
                 when (item) {
                     is MarkupItem.Freehand -> {
                         if (item.points.size < 2) continue
@@ -587,16 +561,16 @@ class EditorActivity : ComponentActivity() {
             }
 
             // Map stationary viewport crop box back to zoomed/panned image coordinates
-            val normPanX = canvasPan.x / viewportWidthPx.coerceAtLeast(1f)
-            val normPanY = canvasPan.y / viewportHeightPx.coerceAtLeast(1f)
-            val z = canvasZoom.coerceAtLeast(1f)
+            val normPanX = snap.canvasPan.x / snap.viewportWidthPx.coerceAtLeast(1f)
+            val normPanY = snap.canvasPan.y / snap.viewportHeightPx.coerceAtLeast(1f)
+            val z = snap.canvasZoom.coerceAtLeast(1f)
             fun vpToImgX(vx: Float): Float = ((vx - 0.5f - normPanX) / z + 0.5f).coerceIn(0f, 1f)
             fun vpToImgY(vy: Float): Float = ((vy - 0.5f - normPanY) / z + 0.5f).coerceIn(0f, 1f)
 
-            val imgL = vpToImgX(cropLeft)
-            val imgT = vpToImgY(cropTop)
-            val imgR = vpToImgX(cropRight)
-            val imgB = vpToImgY(cropBottom)
+            val imgL = vpToImgX(snap.cropLeft)
+            val imgT = vpToImgY(snap.cropTop)
+            val imgR = vpToImgX(snap.cropRight)
+            val imgB = vpToImgY(snap.cropBottom)
 
             val cLeft = (imgL * redacted.width).roundToInt().coerceIn(0, redacted.width - 2)
             val cTop = (imgT * redacted.height).roundToInt().coerceIn(0, redacted.height - 2)
@@ -609,48 +583,56 @@ class EditorActivity : ComponentActivity() {
 
         fun copyEditedToClipboard() {
             if (saveState != EditorSaveState.IDLE) return
+            val snap = captureRenderSnapshot() ?: run {
+                Toast.makeText(this@EditorActivity, "Unable to copy edited image", Toast.LENGTH_SHORT).show()
+                return
+            }
+            saveState = EditorSaveState.SAVING
             scope.launch {
-                val rendered = withContext(Dispatchers.IO) { renderFinalBitmap() }
-                if (rendered == null) {
-                    Toast.makeText(this@EditorActivity, "Unable to copy edited image", Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
-                val uri = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val outDir = File(cacheDir, "sanitized_share").apply { if (!exists()) mkdirs() }
-                        val tmp = File(outDir, "AnyShot_Copy_${System.currentTimeMillis()}.png")
-                        FileOutputStream(tmp).use { fos -> rendered.compress(Bitmap.CompressFormat.PNG, 100, fos) }
-                        FileProvider.getUriForFile(this@EditorActivity, "${packageName}.fileprovider", tmp)
-                    }.getOrNull()
-                }
-                rendered.recycle()
-                if (uri != null) {
-                    runCatching {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newUri(contentResolver, "AnyShot Edited", uri))
+                try {
+                    val rendered = withContext(Dispatchers.IO) { renderFinalBitmap(snap) }
+                    val uri = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val outDir = File(cacheDir, "sanitized_share").apply { if (!exists()) mkdirs() }
+                            val tmp = File(outDir, "AnyShot_Copy_${System.currentTimeMillis()}.png")
+                            FileOutputStream(tmp).use { fos -> rendered.compress(Bitmap.CompressFormat.PNG, 100, fos) }
+                            FileProvider.getUriForFile(this@EditorActivity, "${packageName}.fileprovider", tmp)
+                        }.getOrNull()
                     }
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    Toast.makeText(this@EditorActivity, "Copied edited image to clipboard", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this@EditorActivity, "Unable to copy edited image", Toast.LENGTH_SHORT).show()
+                    rendered.recycle()
+                    if (uri != null) {
+                        runCatching {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newUri(contentResolver, "AnyShot Edited", uri))
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        Toast.makeText(this@EditorActivity, "Copied edited image to clipboard", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this@EditorActivity, "Unable to copy edited image", Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    saveState = EditorSaveState.IDLE
                 }
             }
         }
 
         fun saveAndFinish(shareAfter: Boolean, replaceTarget: Boolean = true) {
             if (saveState != EditorSaveState.IDLE) return
+            val snap = captureRenderSnapshot() ?: run {
+                Toast.makeText(this@EditorActivity, "Unable to export screenshot", Toast.LENGTH_SHORT).show()
+                return
+            }
+            saveState = EditorSaveState.SAVING
             scope.launch {
-                if (!shareAfter) saveState = EditorSaveState.SAVING
-                val rendered = withContext(Dispatchers.IO) { renderFinalBitmap() }
-                if (rendered == null) {
-                    saveState = EditorSaveState.IDLE
-                    Toast.makeText(this@EditorActivity, "Unable to export screenshot", Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
+                val rendered = withContext(Dispatchers.IO) { renderFinalBitmap(snap) }
 
                 if (shareAfter) {
-                    ScreenshotActions.shareBitmap(this@EditorActivity, rendered, "AnyShot_Edited")
-                    rendered.recycle()
+                    try {
+                        ScreenshotActions.shareBitmap(this@EditorActivity, rendered, "AnyShot_Edited")
+                    } finally {
+                        rendered.recycle()
+                        saveState = EditorSaveState.IDLE
+                    }
                 } else {
                     val src = screenshot
                     var fallbackToast: String? = null
@@ -659,6 +641,37 @@ class EditorActivity : ComponentActivity() {
                         try {
                             FileOutputStream(tmp).use { fos -> rendered.compress(Bitmap.CompressFormat.PNG, 100, fos) }
                             val fileSize = tmp.length()
+
+                            suspend fun saveCopyInPrivateVault(): Boolean {
+                                val now = System.currentTimeMillis()
+                                val name = "AnyShot_Edited_$now.png"
+                                val vaultDir = DeletionStrategy.getPrivateVaultDir(this@EditorActivity)
+                                val dest = File(vaultDir, name)
+                                val copied = runCatching { tmp.copyTo(dest, overwrite = true); true }.getOrDefault(false)
+                                if (!copied || !dest.exists()) return false
+                                val providerUri = FileProvider.getUriForFile(
+                                    this@EditorActivity,
+                                    "${packageName}.fileprovider",
+                                    dest
+                                ).toString()
+                                app.repository.insertScreenshot(
+                                    ScreenshotEntity(
+                                        uriString = providerUri,
+                                        filePath = dest.absolutePath,
+                                        fileName = name,
+                                        capturedTime = now,
+                                        deletionTime = -1L,
+                                        status = "KEPT",
+                                        fileSizeBytes = fileSize,
+                                        sourcePackage = src?.sourcePackage,
+                                        sourceAppLabel = src?.sourceAppLabel,
+                                        collectionId = src?.collectionId,
+                                        note = src?.note,
+                                        isPrivateVault = true
+                                    )
+                                )
+                                return true
+                            }
 
                             if (replaceTarget && src != null) {
                                 val isAppOwned = src.isPrivateVault ||
@@ -683,6 +696,11 @@ class EditorActivity : ComponentActivity() {
                                     app.repository.updateFileLocation(src.id, src.filePath, src.uriString, fileSize)
                                     ThumbnailCache.evictWithCoil(this@EditorActivity, src.uriString, src.filePath)
                                     return@withContext true
+                                }
+
+                                if (src.isPrivateVault) {
+                                    fallbackToast = "Saved as Private Vault copy"
+                                    return@withContext saveCopyInPrivateVault()
                                 }
 
                                 val now = System.currentTimeMillis()
@@ -714,6 +732,10 @@ class EditorActivity : ComponentActivity() {
                                     return@withContext true
                                 }
                                 return@withContext false
+                            }
+
+                            if (src?.isPrivateVault == true) {
+                                return@withContext saveCopyInPrivateVault()
                             }
 
                             val now = System.currentTimeMillis()
@@ -763,7 +785,11 @@ class EditorActivity : ComponentActivity() {
                 // Minimal 3-zone Top Bar: Close | Undo / Redo / Compare | Save [Copy/Replace] + Share
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(onClick = onClose, modifier = Modifier.testTag("editor_close_btn")) {
+                        IconButton(
+                            onClick = onClose,
+                            enabled = saveState != EditorSaveState.SAVING,
+                            modifier = Modifier.testTag("editor_close_btn")
+                        ) {
                             Icon(Icons.Rounded.Close, contentDescription = "Close")
                         }
                     },
@@ -918,7 +944,18 @@ class EditorActivity : ComponentActivity() {
                                             }
                                         }
                                         // Tap for Text/PII + Press-and-Hold on image to Compare Original
-                                        .pointerInput(activeTab, piiRegions.size) {
+                                        .pointerInput(activeTab, piiRegions.size, rotationDegrees, cwPx, chPx) {
+                                            fun vpToImg(raw: Offset): Offset {
+                                                val vx = ((raw.x - padPx) / cwPx).coerceIn(0f, 1f)
+                                                val vy = ((raw.y - padPx) / chPx).coerceIn(0f, 1f)
+                                                val normPanX = canvasPan.x / cwPx.coerceAtLeast(1f)
+                                                val normPanY = canvasPan.y / chPx.coerceAtLeast(1f)
+                                                val z = canvasZoom.coerceAtLeast(1f)
+                                                return Offset(
+                                                    x = ((vx - 0.5f - normPanX) / z + 0.5f).coerceIn(0f, 1f),
+                                                    y = ((vy - 0.5f - normPanY) / z + 0.5f).coerceIn(0f, 1f)
+                                                )
+                                            }
                                             detectTapGestures(
                                                 onLongPress = {
                                                     if (activeCropCorner == CropCorner.NONE && activeDraftItem == null) {
@@ -930,16 +967,25 @@ class EditorActivity : ComponentActivity() {
                                                     isComparingOriginal = false
                                                 },
                                                 onTap = { tapOffset ->
-                                                    val nx = (tapOffset.x / cwPx).coerceIn(0.05f, 0.95f)
-                                                    val ny = (tapOffset.y / chPx).coerceIn(0.05f, 0.95f)
+                                                    val imgPt = vpToImg(tapOffset)
                                                     if (activeTab == StudioDockTab.TEXT) {
-                                                        pendingTextPosition = Offset(nx, ny)
+                                                        pendingTextPosition = Offset(
+                                                            imgPt.x.coerceIn(0.05f, 0.95f),
+                                                            imgPt.y.coerceIn(0.05f, 0.95f)
+                                                        )
                                                         pendingTextInput = ""
                                                         showTextInputDialog = true
-                                                    } else if (activeTab == StudioDockTab.REDACT && rotationDegrees % 360 == 0) {
+                                                    } else if (activeTab == StudioDockTab.REDACT) {
                                                         val src = baseBitmap ?: return@detectTapGestures
-                                                        val px = nx * src.width
-                                                        val py = ny * src.height
+                                                        val rot = ((rotationDegrees % 360) + 360) % 360
+                                                        val (ux, uy) = when (rot) {
+                                                            90 -> imgPt.y to (1f - imgPt.x)
+                                                            180 -> (1f - imgPt.x) to (1f - imgPt.y)
+                                                            270 -> (1f - imgPt.y) to imgPt.x
+                                                            else -> imgPt.x to imgPt.y
+                                                        }
+                                                        val px = ux * src.width
+                                                        val py = uy * src.height
                                                         val hitIdx = piiRegions.indexOfFirst {
                                                             px >= it.bounds.left && px <= it.bounds.right &&
                                                                 py >= it.bounds.top && py <= it.bounds.bottom
@@ -954,13 +1000,25 @@ class EditorActivity : ComponentActivity() {
                                             )
                                         }
                                         // Single-finger drag for Crop / Draw / Shapes / Redact
-                                        .pointerInput(activeTab, drawSubTool, shapeSubTool, selectedColor, strokeWidthDp) {
+                                        .pointerInput(activeTab, drawSubTool, shapeSubTool, selectedColor, strokeWidthDp, cwPx, chPx) {
+                                            fun vpToImg(raw: Offset): Offset {
+                                                val vx = ((raw.x - padPx) / cwPx).coerceIn(0f, 1f)
+                                                val vy = ((raw.y - padPx) / chPx).coerceIn(0f, 1f)
+                                                val normPanX = canvasPan.x / cwPx.coerceAtLeast(1f)
+                                                val normPanY = canvasPan.y / chPx.coerceAtLeast(1f)
+                                                val z = canvasZoom.coerceAtLeast(1f)
+                                                return Offset(
+                                                    x = ((vx - 0.5f - normPanX) / z + 0.5f).coerceIn(0f, 1f),
+                                                    y = ((vy - 0.5f - normPanY) / z + 0.5f).coerceIn(0f, 1f)
+                                                )
+                                            }
                                             detectDragGestures(
                                                 onDragStart = { start ->
                                                     val localX = start.x - padPx
                                                     val localY = start.y - padPx
                                                     val nx = (localX / cwPx).coerceIn(0f, 1f)
                                                     val ny = (localY / chPx).coerceIn(0f, 1f)
+                                                    val imgPt = vpToImg(start)
                                                     when (activeTab) {
                                                         StudioDockTab.CROP -> {
                                                             val clPx = cropLeft * cwPx
@@ -1008,23 +1066,21 @@ class EditorActivity : ComponentActivity() {
                                                         }
                                                         StudioDockTab.DRAW -> {
                                                             activeDraftItem = MarkupItem.Freehand(
-                                                                points = listOf(Offset(nx, ny)),
+                                                                points = listOf(imgPt),
                                                                 color = selectedColor,
                                                                 strokeWidthDp = strokeWidthDp,
                                                                 isHighlighter = drawSubTool == DrawSubTool.HIGHLIGHT
                                                             )
                                                         }
                                                         StudioDockTab.SHAPES -> {
-                                                            val pt = Offset(nx, ny)
                                                             activeDraftItem = when (shapeSubTool) {
-                                                                ShapeSubTool.ARROW -> MarkupItem.Arrow(pt, pt, selectedColor, strokeWidthDp)
-                                                                ShapeSubTool.RECT -> MarkupItem.RectBox(pt, pt, selectedColor, strokeWidthDp)
-                                                                ShapeSubTool.CIRCLE -> MarkupItem.OvalBox(pt, pt, selectedColor, strokeWidthDp)
+                                                                ShapeSubTool.ARROW -> MarkupItem.Arrow(imgPt, imgPt, selectedColor, strokeWidthDp)
+                                                                ShapeSubTool.RECT -> MarkupItem.RectBox(imgPt, imgPt, selectedColor, strokeWidthDp)
+                                                                ShapeSubTool.CIRCLE -> MarkupItem.OvalBox(imgPt, imgPt, selectedColor, strokeWidthDp)
                                                             }
                                                         }
                                                         StudioDockTab.REDACT -> {
-                                                            val pt = Offset(nx, ny)
-                                                            activeDraftItem = MarkupItem.BlurBox(pt, pt)
+                                                            activeDraftItem = MarkupItem.BlurBox(imgPt, imgPt)
                                                         }
                                                         StudioDockTab.TEXT -> Unit
                                                     }
@@ -1072,13 +1128,14 @@ class EditorActivity : ComponentActivity() {
                                                             }
                                                         }
                                                         else -> {
+                                                            val imgPt = vpToImg(change.position)
                                                             val cur = activeDraftItem
                                                             activeDraftItem = when (cur) {
-                                                                is MarkupItem.Freehand -> cur.copy(points = cur.points + Offset(nx, ny))
-                                                                is MarkupItem.Arrow -> cur.copy(end = Offset(nx, ny))
-                                                                is MarkupItem.RectBox -> cur.copy(bottomRight = Offset(nx, ny))
-                                                                is MarkupItem.OvalBox -> cur.copy(bottomRight = Offset(nx, ny))
-                                                                is MarkupItem.BlurBox -> cur.copy(bottomRight = Offset(nx, ny))
+                                                                is MarkupItem.Freehand -> cur.copy(points = cur.points + imgPt)
+                                                                is MarkupItem.Arrow -> cur.copy(end = imgPt)
+                                                                is MarkupItem.RectBox -> cur.copy(bottomRight = imgPt)
+                                                                is MarkupItem.OvalBox -> cur.copy(bottomRight = imgPt)
+                                                                is MarkupItem.BlurBox -> cur.copy(bottomRight = imgPt)
                                                                 else -> cur
                                                             }
                                                         }
@@ -1099,6 +1156,9 @@ class EditorActivity : ComponentActivity() {
                                             )
                                         }
                                 ) {
+                                    val displayImageBitmap = remember(displayBmp) { displayBmp.asImageBitmap() }
+                                    val primaryTint = MaterialTheme.colorScheme.primary
+                                    val strokePath = remember { Path() }
                                     Box(
                                         modifier = Modifier
                                             .padding(handlePad)
@@ -1107,10 +1167,7 @@ class EditorActivity : ComponentActivity() {
                                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, frameShape)
                                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                                     ) {
-                                        Image(
-                                            bitmap = displayBmp.asImageBitmap(),
-                                            contentDescription = "Editing screenshot",
-                                            contentScale = ContentScale.FillBounds,
+                                        Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .graphicsLayer {
@@ -1119,7 +1176,133 @@ class EditorActivity : ComponentActivity() {
                                                     translationX = canvasPan.x
                                                     translationY = canvasPan.y
                                                 }
-                                        )
+                                        ) {
+                                            Image(
+                                                bitmap = displayImageBitmap,
+                                                contentDescription = "Editing screenshot",
+                                                contentScale = ContentScale.FillBounds,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+
+                                            if (!isComparingOriginal) {
+                                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                                    val w = size.width
+                                                    val h = size.height
+
+                                                    fun drawMarkupItem(item: MarkupItem) {
+                                                        when (item) {
+                                                            is MarkupItem.Freehand -> {
+                                                                if (item.points.size >= 2) {
+                                                                    strokePath.reset()
+                                                                    strokePath.moveTo(item.points.first().x * w, item.points.first().y * h)
+                                                                    for (i in 1 until item.points.size) {
+                                                                        strokePath.lineTo(item.points[i].x * w, item.points[i].y * h)
+                                                                    }
+                                                                    drawPath(
+                                                                        path = strokePath,
+                                                                        color = if (item.isHighlighter) item.color.copy(alpha = 0.36f) else item.color,
+                                                                        style = Stroke(
+                                                                            width = (if (item.isHighlighter) item.strokeWidthDp * 2.6f else item.strokeWidthDp).dp.toPx(),
+                                                                            cap = StrokeCap.Round,
+                                                                            join = StrokeJoin.Round
+                                                                        )
+                                                                    )
+                                                                }
+                                                            }
+                                                            is MarkupItem.Arrow -> {
+                                                                val sx = item.start.x * w
+                                                                val sy = item.start.y * h
+                                                                val ex = item.end.x * w
+                                                                val ey = item.end.y * h
+                                                                val sw = item.strokeWidthDp.dp.toPx()
+                                                                drawLine(item.color, Offset(sx, sy), Offset(ex, ey), strokeWidth = sw, cap = StrokeCap.Round)
+                                                                val angle = atan2((ey - sy).toDouble(), (ex - sx).toDouble())
+                                                                val head = sw * 3.5f
+                                                                drawLine(item.color, Offset(ex, ey), Offset(ex - (head * cos(angle - Math.PI / 6)).toFloat(), ey - (head * sin(angle - Math.PI / 6)).toFloat()), strokeWidth = sw, cap = StrokeCap.Round)
+                                                                drawLine(item.color, Offset(ex, ey), Offset(ex - (head * cos(angle + Math.PI / 6)).toFloat(), ey - (head * sin(angle + Math.PI / 6)).toFloat()), strokeWidth = sw, cap = StrokeCap.Round)
+                                                            }
+                                                            is MarkupItem.RectBox -> {
+                                                                val l = min(item.topLeft.x, item.bottomRight.x) * w
+                                                                val t = min(item.topLeft.y, item.bottomRight.y) * h
+                                                                val r = max(item.topLeft.x, item.bottomRight.x) * w
+                                                                val b = max(item.topLeft.y, item.bottomRight.y) * h
+                                                                drawRoundRect(
+                                                                    color = item.color,
+                                                                    topLeft = Offset(l, t),
+                                                                    size = Size(r - l, b - t),
+                                                                    cornerRadius = CornerRadius(6.dp.toPx()),
+                                                                    style = Stroke(width = item.strokeWidthDp.dp.toPx())
+                                                                )
+                                                            }
+                                                            is MarkupItem.OvalBox -> {
+                                                                val l = min(item.topLeft.x, item.bottomRight.x) * w
+                                                                val t = min(item.topLeft.y, item.bottomRight.y) * h
+                                                                val r = max(item.topLeft.x, item.bottomRight.x) * w
+                                                                val b = max(item.topLeft.y, item.bottomRight.y) * h
+                                                                drawOval(
+                                                                    color = item.color,
+                                                                    topLeft = Offset(l, t),
+                                                                    size = Size(r - l, b - t),
+                                                                    style = Stroke(width = item.strokeWidthDp.dp.toPx())
+                                                                )
+                                                            }
+                                                            is MarkupItem.BlurBox -> {
+                                                                if (item === activeDraftItem) {
+                                                                    val l = min(item.topLeft.x, item.bottomRight.x) * w
+                                                                    val t = min(item.topLeft.y, item.bottomRight.y) * h
+                                                                    val r = max(item.topLeft.x, item.bottomRight.x) * w
+                                                                    val b = max(item.topLeft.y, item.bottomRight.y) * h
+                                                                    drawRect(
+                                                                        color = Color.Black.copy(alpha = 0.45f),
+                                                                        topLeft = Offset(l, t),
+                                                                        size = Size(r - l, b - t)
+                                                                    )
+                                                                    drawRect(
+                                                                        color = primaryTint,
+                                                                        topLeft = Offset(l, t),
+                                                                        size = Size(r - l, b - t),
+                                                                        style = Stroke(width = 1.5.dp.toPx())
+                                                                    )
+                                                                }
+                                                            }
+                                                            is MarkupItem.TextCallout -> Unit
+                                                        }
+                                                    }
+
+                                                    for (item in markups) drawMarkupItem(item)
+                                                    activeDraftItem?.let { drawMarkupItem(it) }
+                                                }
+
+                                                // Render TextCallouts cleanly inside image-space transform
+                                                markups.filterIsInstance<MarkupItem.TextCallout>().forEach { tc ->
+                                                    val bg = if (tc.color == Color(0xFF111827)) Color.White.copy(alpha = 0.9f)
+                                                        else Color(0xD2111827)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .graphicsLayer {
+                                                                translationX = (tc.position.x - 0.5f) * cwPx
+                                                                translationY = (tc.position.y - 0.5f) * chPx
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = bg
+                                                        ) {
+                                                            Text(
+                                                                text = tc.text,
+                                                                color = tc.color,
+                                                                fontSize = tc.sizeSp.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         if (isComparingOriginal) {
                                             Surface(
                                                 shape = CircleShape,
@@ -1139,95 +1322,9 @@ class EditorActivity : ComponentActivity() {
                                     }
 
                                     if (!isComparingOriginal) {
-                                        val allItems = remember(markups.toList(), activeDraftItem) {
-                                            if (activeDraftItem != null) markups + activeDraftItem!! else markups.toList()
-                                        }
-                                        val primaryTint = MaterialTheme.colorScheme.primary
                                         Canvas(modifier = Modifier.padding(handlePad).fillMaxSize()) {
                                             val w = size.width
                                             val h = size.height
-
-                                            // Draw active markup items
-                                            for (item in allItems) {
-                                                when (item) {
-                                                    is MarkupItem.Freehand -> {
-                                                        if (item.points.size >= 2) {
-                                                            val path = Path().apply {
-                                                                moveTo(item.points.first().x * w, item.points.first().y * h)
-                                                                for (i in 1 until item.points.size) {
-                                                                    lineTo(item.points[i].x * w, item.points[i].y * h)
-                                                                }
-                                                            }
-                                                            drawPath(
-                                                                path = path,
-                                                                color = if (item.isHighlighter) item.color.copy(alpha = 0.36f) else item.color,
-                                                                style = Stroke(
-                                                                    width = (if (item.isHighlighter) item.strokeWidthDp * 2.6f else item.strokeWidthDp).dp.toPx(),
-                                                                    cap = StrokeCap.Round,
-                                                                    join = StrokeJoin.Round
-                                                                )
-                                                            )
-                                                        }
-                                                    }
-                                                    is MarkupItem.Arrow -> {
-                                                        val sx = item.start.x * w
-                                                        val sy = item.start.y * h
-                                                        val ex = item.end.x * w
-                                                        val ey = item.end.y * h
-                                                        val sw = item.strokeWidthDp.dp.toPx()
-                                                        drawLine(item.color, Offset(sx, sy), Offset(ex, ey), strokeWidth = sw, cap = StrokeCap.Round)
-                                                        val angle = atan2((ey - sy).toDouble(), (ex - sx).toDouble())
-                                                        val head = sw * 3.5f
-                                                        drawLine(item.color, Offset(ex, ey), Offset(ex - (head * cos(angle - Math.PI / 6)).toFloat(), ey - (head * sin(angle - Math.PI / 6)).toFloat()), strokeWidth = sw, cap = StrokeCap.Round)
-                                                        drawLine(item.color, Offset(ex, ey), Offset(ex - (head * cos(angle + Math.PI / 6)).toFloat(), ey - (head * sin(angle + Math.PI / 6)).toFloat()), strokeWidth = sw, cap = StrokeCap.Round)
-                                                    }
-                                                    is MarkupItem.RectBox -> {
-                                                        val l = min(item.topLeft.x, item.bottomRight.x) * w
-                                                        val t = min(item.topLeft.y, item.bottomRight.y) * h
-                                                        val r = max(item.topLeft.x, item.bottomRight.x) * w
-                                                        val b = max(item.topLeft.y, item.bottomRight.y) * h
-                                                        drawRoundRect(
-                                                            color = item.color,
-                                                            topLeft = Offset(l, t),
-                                                            size = Size(r - l, b - t),
-                                                            cornerRadius = CornerRadius(6.dp.toPx()),
-                                                            style = Stroke(width = item.strokeWidthDp.dp.toPx())
-                                                        )
-                                                    }
-                                                    is MarkupItem.OvalBox -> {
-                                                        val l = min(item.topLeft.x, item.bottomRight.x) * w
-                                                        val t = min(item.topLeft.y, item.bottomRight.y) * h
-                                                        val r = max(item.topLeft.x, item.bottomRight.x) * w
-                                                        val b = max(item.topLeft.y, item.bottomRight.y) * h
-                                                        drawOval(
-                                                            color = item.color,
-                                                            topLeft = Offset(l, t),
-                                                            size = Size(r - l, b - t),
-                                                            style = Stroke(width = item.strokeWidthDp.dp.toPx())
-                                                        )
-                                                    }
-                                                    is MarkupItem.BlurBox -> {
-                                                        if (item === activeDraftItem) {
-                                                            val l = min(item.topLeft.x, item.bottomRight.x) * w
-                                                            val t = min(item.topLeft.y, item.bottomRight.y) * h
-                                                            val r = max(item.topLeft.x, item.bottomRight.x) * w
-                                                            val b = max(item.topLeft.y, item.bottomRight.y) * h
-                                                            drawRect(
-                                                                color = Color.Black.copy(alpha = 0.45f),
-                                                                topLeft = Offset(l, t),
-                                                                size = Size(r - l, b - t)
-                                                            )
-                                                            drawRect(
-                                                                color = primaryTint,
-                                                                topLeft = Offset(l, t),
-                                                                size = Size(r - l, b - t),
-                                                                style = Stroke(width = 1.5.dp.toPx())
-                                                            )
-                                                        }
-                                                    }
-                                                    is MarkupItem.TextCallout -> Unit
-                                                }
-                                            }
 
                                             // Crop overlay handles when on Crop tab or cropped
                                             if (activeTab == StudioDockTab.CROP || cropLeft > 0f || cropTop > 0f || cropRight < 1f || cropBottom < 1f) {
@@ -1287,33 +1384,6 @@ class EditorActivity : ComponentActivity() {
                                             }
                                         }
 
-                                        // Render TextCallouts cleanly as Compose badges on canvas
-                                        markups.filterIsInstance<MarkupItem.TextCallout>().forEach { tc ->
-                                            val bg = if (tc.color == Color(0xFF111827)) Color.White.copy(alpha = 0.9f)
-                                                else Color(0xD2111827)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .graphicsLayer {
-                                                        translationX = (tc.position.x - 0.5f) * cwPx
-                                                        translationY = (tc.position.y - 0.5f) * chPx
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = bg
-                                                ) {
-                                                    Text(
-                                                        text = tc.text,
-                                                        color = tc.color,
-                                                        fontSize = tc.sizeSp.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }

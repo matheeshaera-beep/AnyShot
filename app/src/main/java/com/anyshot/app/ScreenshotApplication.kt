@@ -13,7 +13,6 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.anyshot.app.data.AppDatabase
 import com.anyshot.app.data.ScreenshotRepository
-import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.data.UserPreferences
 import com.anyshot.app.service.ZeroBatteryEngine
 import kotlinx.coroutines.CoroutineScope
@@ -68,18 +67,15 @@ class ScreenshotApplication : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            ThumbnailCache.clear()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             runCatching { imageLoader.memoryCache?.clear() }
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-            ThumbnailCache.trimToSize(512)
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             runCatching { imageLoader.memoryCache?.trimMemory(level) }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        ThumbnailCache.clear()
         runCatching { imageLoader.memoryCache?.clear() }
     }
 

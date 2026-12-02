@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -45,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,16 +94,16 @@ fun DashboardScreen(
     val pendingConfirmation by viewModel.pendingMediaConfirmation.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableStateOf(AppTab.VAULT) }
-    var activeDetailId by remember { mutableStateOf<Long?>(null) }
-    var openDetailReminder by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(AppTab.VAULT) }
+    var activeDetailId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openDetailReminder by rememberSaveable { mutableStateOf(false) }
     var isPrivateUnlocked by remember { mutableStateOf(false) }
     var isViewingPrivateVaultTab by remember { mutableStateOf(false) }
     var pendingSearchFocusRequest by remember { mutableStateOf(SearchFocusRequest.NONE) }
     var openNewCollectionTrigger by remember { mutableIntStateOf(0) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
-    var showSetupSheet by remember { mutableStateOf(false) }
-    var showHudPositionPreview by remember { mutableStateOf(false) }
+    var showSetupSheet by rememberSaveable { mutableStateOf(false) }
+    var showHudPositionPreview by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -621,11 +623,14 @@ private fun checkPermissionHealth(
     val hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
     val hasNotifs = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    val hasAllFiles = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+        Environment.isExternalStorageManager()
 
     return PermissionHealthStatus(
         hasMediaAccess = hasMedia,
         hasOverlayAccess = hasOverlay,
         hasNotificationsAccess = hasNotifs,
-        hasAccessibilityAccess = hasAccessibility
+        hasAccessibilityAccess = hasAccessibility,
+        hasAllFilesAccess = hasAllFiles
     )
 }

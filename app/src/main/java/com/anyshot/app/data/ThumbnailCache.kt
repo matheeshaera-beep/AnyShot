@@ -5,41 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
-import android.util.LruCache
 import android.util.Size
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Non-Compose bitmap decoder utility (OverlayManager, ReminderAlarmReceiver, OcrAndBarcodeEngine)
- * with a minimal 2 MB LRU cap. Compose grids use the unified Coil ImageLoader.
+ * Non-Compose bitmap decoder utility (OverlayManager, ReminderAlarmReceiver, OcrAndBarcodeEngine).
+ * Compose grids use the unified Coil ImageLoader.
  */
 object ThumbnailCache {
 
-    private const val MAX_CACHE_KB = 2 * 1024
     private val decodeDispatcher = Dispatchers.IO.limitedParallelism(4)
 
-    private data class CachedEntry(
-        val image: ImageBitmap,
-        val sizeKb: Int
-    )
-
-    private val cache = object : LruCache<String, CachedEntry>(MAX_CACHE_KB) {
-        override fun sizeOf(key: String, entry: CachedEntry): Int = entry.sizeKb
-    }
-
-    fun getCached(key: String): ImageBitmap? = cache.get(key)?.image
-
-    fun evict(prefix: String) {
-        cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
-    }
-
     fun evictWithCoil(context: Context, uriString: String, filePath: String = "") {
-        evict(uriString)
-        if (filePath.isNotBlank()) evict(filePath)
         runCatching {
             val memCache = coil.Coil.imageLoader(context).memoryCache ?: return@runCatching
             val keysToRemove = memCache.keys.filter { key ->
@@ -48,14 +27,6 @@ object ThumbnailCache {
             }
             keysToRemove.forEach { memCache.remove(it) }
         }
-    }
-
-    fun trimToSize(maxKb: Int) {
-        cache.trimToSize(maxKb)
-    }
-
-    fun clear() {
-        cache.evictAll()
     }
 
     suspend fun loadBitmapFast(
@@ -77,30 +48,6 @@ object ThumbnailCache {
     ): Bitmap? = withContext(decodeDispatcher) {
         decodeFullFromFile(filePath, maxEdgePx)
             ?: decodeFullFromUri(context, uriString, maxEdgePx)
-    }
-
-    suspend fun loadThumbnail(
-        context: Context,
-        uriString: String,
-        filePath: String,
-        reqWidth: Int = 200,
-        reqHeight: Int = 280
-    ): ImageBitmap? {
-        val cacheKey = "$uriString|$filePath|$reqWidth|$reqHeight"
-        cache.get(cacheKey)?.let { return it.image }
-
-        return withContext(decodeDispatcher) {
-            cache.get(cacheKey)?.let { return@withContext it.image }
-
-            val decoded = decodeFromFile(filePath, reqWidth, reqHeight)
-                ?: decodeFromUriFast(context, uriString, reqWidth, reqHeight)
-                ?: return@withContext null
-
-            val imageBitmap = decoded.asImageBitmap()
-            val sizeKb = (decoded.byteCount / 1024).coerceAtLeast(1)
-            cache.put(cacheKey, CachedEntry(imageBitmap, sizeKb))
-            imageBitmap
-        }
     }
 
     private fun decodeFromUriFast(

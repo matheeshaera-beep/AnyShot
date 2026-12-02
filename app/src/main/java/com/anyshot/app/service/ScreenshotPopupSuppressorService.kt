@@ -59,97 +59,6 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         var lastForegroundAppLabel: String? = null
             private set
 
-        /**
-         * Captures a silent screenshot with ZERO SystemUI popup and ZERO shutter sound:
-         * 1. Android 11+ AccessibilityService.takeScreenshot() (no root needed) when connected.
-         * 2. Gated Shizuku/Root screencap fallback ONLY if the user explicitly enabled Shizuku or Root.
-         */
-        suspend fun captureSilentScreenshot(context: Context): Long? {
-            val appContext = context.applicationContext
-            val app = appContext as? ScreenshotApplication ?: return null
-            val now = System.currentTimeMillis()
-            val fileName = "Screenshot_Silent_$now.png"
-            val tmpFile = File(appContext.cacheDir, fileName)
-
-            val captured = try {
-                val svc = instanceRef?.get()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && svc != null) {
-                    val bmp = suspendCancellableCoroutine<Bitmap?> { cont ->
-                        runCatching {
-                            svc.takeScreenshot(
-                                Display.DEFAULT_DISPLAY,
-                                appContext.mainExecutor,
-                                object : TakeScreenshotCallback {
-                                    override fun onSuccess(screenshot: ScreenshotResult) {
-                                        val hwBmp = runCatching {
-                                            Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                                                ?.copy(Bitmap.Config.ARGB_8888, false)
-                                        }.getOrNull()
-                                        runCatching { screenshot.hardwareBuffer.close() }
-                                        if (cont.isActive) cont.resume(hwBmp)
-                                    }
-
-                                    override fun onFailure(errorCode: Int) {
-                                        if (cont.isActive) cont.resume(null)
-                                    }
-                                }
-                            )
-                        }.onFailure {
-                            if (cont.isActive) cont.resume(null)
-                        }
-                    }
-                    if (bmp != null) {
-                        withContext(Dispatchers.IO) {
-                            FileOutputStream(tmpFile).use { fos ->
-                                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
-                            }
-                            if (!bmp.isRecycled) bmp.recycle()
-                        }
-                        tmpFile.exists() && tmpFile.length() > 0L
-                    } else {
-                        false
-                    }
-                } else {
-                    withContext(Dispatchers.IO) {
-                        PrivilegeBridge.captureScreenSilentlyViaPrivilege(appContext, tmpFile)
-                    }
-                }
-            } catch (_: Throwable) {
-                false
-            }
-
-            if (!captured) {
-                runCatching { tmpFile.delete() }
-                return null
-            }
-
-            return withContext(Dispatchers.IO) {
-                try {
-                    val fileSize = tmpFile.length()
-                    val written = DeletionStrategy.writeFileBackToScreenshotsGallery(appContext, tmpFile, fileName)
-                        ?: return@withContext null
-                    val entity = ScreenshotEntity(
-                        uriString = written.first,
-                        filePath = written.second,
-                        fileName = fileName,
-                        capturedTime = now,
-                        deletionTime = -1L,
-                        status = "PENDING",
-                        fileSizeBytes = fileSize,
-                        sourcePackage = lastForegroundPackage,
-                        sourceAppLabel = lastForegroundAppLabel
-                    )
-                    val id = app.repository.insertScreenshot(entity)
-                    if (id > 0L) {
-                        HudOverlayController.showHud(appContext, id)
-                        id
-                    } else null
-                } finally {
-                    runCatching { tmpFile.delete() }
-                }
-            }
-        }
-
         private val DEDICATED_SCREENSHOT_PKG_KEYWORDS = listOf(
             "smartcapture",
             "screenshot",
@@ -454,22 +363,13 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         if (now - lastGestureDispatchTime < 45L) return
         lastGestureDispatchTime = now
 
-        val swiped = tryDirectionalSwipeDismiss(
+        tryDirectionalSwipeDismiss(
             root = match.root,
             windowBounds = match.bounds,
             screenW = screenW,
             screenH = screenH,
             useAlternateDirection = attempt >= 2
         )
-        val settings = (application as? ScreenshotApplication)?.userPreferences?.settings?.value
-        if (settings?.useRootAccess == true) {
-            val rect = findPreviewCardBounds(match.root, screenW, screenH) ?: match.bounds
-            val cx = rect.centerX().coerceIn(24, screenW - 24)
-            val cy = rect.centerY().coerceIn(24, screenH - 24)
-            scope.launch(Dispatchers.IO) {
-                PrivilegeBridge.dismissPreviewSwipePrivileged(applicationContext, cx, cy, 8, cy)
-            }
-        }
     }
 
     private fun containsScreenshotEvidence(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {
@@ -490,26 +390,6 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             if (containsScreenshotEvidence(node.getChild(i), depth + 1)) return true
         }
         return false
-    }
-
-    private fun containsScreenshotActionWords(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {
-        if (node == null || depth > 7) return false
-        var hasShare = false
-        var hasEdit = false
-
-        fun scan(n: AccessibilityNodeInfo?, d: Int) {
-            if (n == null || d > 7 || (hasShare && hasEdit)) return
-            val label = "${n.text ?: ""} ${n.contentDescription ?: ""} ${n.viewIdResourceName ?: ""}".lowercase()
-            if (label.contains("share") || label.contains("send")) hasShare = true
-            if (label.contains("edit") || label.contains("crop") || label.contains("markup") || label.contains("capture more")) {
-                hasEdit = true
-            }
-            for (i in 0 until n.childCount) {
-                scan(n.getChild(i), d + 1)
-            }
-        }
-        scan(node, depth)
-        return hasShare && hasEdit
     }
 
     private fun tryPerformActionDismiss(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {

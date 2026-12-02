@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,7 +116,7 @@ fun ThumbnailCountdownPreview(
     thumbnail: ImageBitmap?,
     size: Dp,
     cornerRadius: Dp,
-    progress: Float,
+    progressProvider: () -> Float,
     showCountdown: Boolean,
     isDark: Boolean,
     isGlassMode: Boolean,
@@ -124,16 +125,21 @@ fun ThumbnailCountdownPreview(
 ) {
     val accentColor = MaterialTheme.colorScheme.primary
     val warningColor = Color(0xFFFF9F0A)
+    val isWarning by remember(progressProvider) {
+        derivedStateOf { progressProvider() < 0.20f }
+    }
     val ringColor by animateColorAsState(
-        targetValue = if (progress < 0.20f) warningColor else if (isGlassMode && isDark) Color.White else accentColor,
+        targetValue = if (isWarning) warningColor else if (isGlassMode && isDark) Color.White else accentColor,
         animationSpec = tween(220),
         label = "thumb_ring_color"
     )
     val trackColor = if (isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f)
-    val clampedProgress = progress.coerceIn(0f, 1f)
     val ringStroke = 2.4.dp
     val ringGap = 2.2.dp
     val outerCorner = cornerRadius + ringGap
+    val fullPath = remember { Path() }
+    val segPath = remember { Path() }
+    val pathMeasure = remember { PathMeasure() }
 
     Box(
         modifier = modifier
@@ -173,24 +179,24 @@ fun ThumbnailCountdownPreview(
                 style = Stroke(width = strokePx)
             )
 
+            val clampedProgress = progressProvider().coerceIn(0f, 1f)
             if (clampedProgress > 0.002f) {
                 val midX = (left + right) * 0.5f
-                val fullPath = Path().apply {
-                    moveTo(midX, top)
-                    lineTo(right - r, top)
-                    arcTo(Rect(right - 2 * r, top, right, top + 2 * r), -90f, 90f, false)
-                    lineTo(right, bottom - r)
-                    arcTo(Rect(right - 2 * r, bottom - 2 * r, right, bottom), 0f, 90f, false)
-                    lineTo(left + r, bottom)
-                    arcTo(Rect(left, bottom - 2 * r, left + 2 * r, bottom), 90f, 90f, false)
-                    lineTo(left, top + r)
-                    arcTo(Rect(left, top, left + 2 * r, top + 2 * r), 180f, 90f, false)
-                    close()
-                }
-                val pm = PathMeasure()
-                pm.setPath(fullPath, false)
-                val segPath = Path()
-                pm.getSegment(0f, pm.length * clampedProgress, segPath, true)
+                fullPath.reset()
+                fullPath.moveTo(midX, top)
+                fullPath.lineTo(right - r, top)
+                fullPath.arcTo(Rect(right - 2 * r, top, right, top + 2 * r), -90f, 90f, false)
+                fullPath.lineTo(right, bottom - r)
+                fullPath.arcTo(Rect(right - 2 * r, bottom - 2 * r, right, bottom), 0f, 90f, false)
+                fullPath.lineTo(left + r, bottom)
+                fullPath.arcTo(Rect(left, bottom - 2 * r, left + 2 * r, bottom), 90f, 90f, false)
+                fullPath.lineTo(left, top + r)
+                fullPath.arcTo(Rect(left, top, left + 2 * r, top + 2 * r), 180f, 90f, false)
+                fullPath.close()
+
+                pathMeasure.setPath(fullPath, false)
+                segPath.reset()
+                pathMeasure.getSegment(0f, pathMeasure.length * clampedProgress, segPath, true)
                 drawPath(
                     path = segPath,
                     color = ringColor,
@@ -262,7 +268,7 @@ fun FloatingBarPill(
     windowY: Int = 0,
     screenWidthPx: Int = 1080,
     screenHeightPx: Int = 2400,
-    countdownProgress: Float = 1f,
+    countdownProgressProvider: () -> Float = { 1f },
     showCountdown: Boolean = true,
     activeSlot: FloatingBarSlot = FloatingBarSlot.MAIN,
     defaultTimerMinutes: Long = 0L,
@@ -921,7 +927,7 @@ fun FloatingBarPill(
                     thumbnail = thumbnail,
                     size = (38f * scale).dp,
                     cornerRadius = (12f * scale).dp,
-                    progress = countdownProgress,
+                    progressProvider = countdownProgressProvider,
                     showCountdown = showCountdown,
                     isDark = isDark,
                     isGlassMode = isGlass,
@@ -943,7 +949,7 @@ fun FloatingBarPill(
                         thumbnail = thumbnail,
                         size = (38f * scale).dp,
                         cornerRadius = (12f * scale).dp,
-                        progress = countdownProgress,
+                        progressProvider = countdownProgressProvider,
                         showCountdown = showCountdown,
                         isDark = isDark,
                         isGlassMode = isGlass,

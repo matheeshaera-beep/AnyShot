@@ -19,6 +19,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +110,7 @@ import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.ui.DashboardUiState
 import com.anyshot.app.ui.components.ExpressiveIconBadge
 import com.anyshot.app.ui.components.ExpressiveMorphChip
+import com.anyshot.app.ui.components.ScreenshotThumbnail
 import com.anyshot.app.ui.components.StatusPill
 import com.anyshot.app.ui.components.ZenithSprings
 import com.anyshot.app.ui.components.zenithBounceClickable
@@ -781,22 +785,35 @@ private fun ZoomableScreenshotGrid(
         modifier = modifier
             // Pinch-to-zoom smoothly stepping between 2, 3, and 4 columns
             .pointerInput(columnCount) {
-                var cumulativeZoom = 1f
-                detectTransformGestures { _, _, zoom, _ ->
-                    if (zoom != 1f) {
-                        cumulativeZoom *= zoom
-                        scope.launch {
-                            pinchScale.snapTo(cumulativeZoom.coerceIn(0.86f, 1.16f))
-                        }
-                        if (cumulativeZoom >= 1.24f) {
-                            onStepColumns(-1) // zoom in -> fewer, larger columns
-                            cumulativeZoom = 1f
-                            scope.launch {
-                                pinchScale.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                awaitEachGesture {
+                    var cumulativeZoom = 1f
+                    var didPinch = false
+                    awaitFirstDown(requireUnconsumed = false)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            val pointerCount = event.changes.count { it.pressed }
+                            if (pointerCount >= 2) {
+                                val zoom = event.calculateZoom()
+                                if (zoom != 1f) {
+                                    didPinch = true
+                                    cumulativeZoom *= zoom
+                                    scope.launch {
+                                        pinchScale.snapTo(cumulativeZoom.coerceIn(0.86f, 1.16f))
+                                    }
+                                    if (cumulativeZoom >= 1.24f) {
+                                        onStepColumns(-1) // zoom in -> fewer, larger columns
+                                        cumulativeZoom = 1f
+                                    } else if (cumulativeZoom <= 0.78f) {
+                                        onStepColumns(1) // zoom out -> more, denser columns
+                                        cumulativeZoom = 1f
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
                             }
-                        } else if (cumulativeZoom <= 0.78f) {
-                            onStepColumns(1) // zoom out -> more, denser columns
-                            cumulativeZoom = 1f
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        if (didPinch || pinchScale.value != 1f) {
                             scope.launch {
                                 pinchScale.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f))
                             }
@@ -988,18 +1005,6 @@ private fun ScreenshotGridItem(
     )
     val cardCorner = RoundedCornerShape(18.dp)
 
-    val imageModel = remember(screenshot.uriString, screenshot.filePath) {
-        val data: Any = when {
-            screenshot.uriString.isNotBlank() -> Uri.parse(screenshot.uriString)
-            screenshot.filePath.isNotBlank() -> File(screenshot.filePath)
-            else -> ""
-        }
-        ImageRequest.Builder(context)
-            .data(data)
-            .crossfade(true)
-            .build()
-    }
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1018,10 +1023,12 @@ private fun ScreenshotGridItem(
             .clickable(onClick = onClick)
             .testTag("search_grid_item_${screenshot.id}")
     ) {
-        AsyncImage(
-            model = imageModel,
+        ScreenshotThumbnail(
+            uriString = screenshot.uriString,
+            filePath = screenshot.filePath,
             contentDescription = screenshot.sourceAppLabel ?: screenshot.fileName,
-            contentScale = ContentScale.Crop,
+            cornerRadius = 0.dp,
+            fileSizeBytes = screenshot.fileSizeBytes,
             modifier = Modifier.fillMaxSize()
         )
 

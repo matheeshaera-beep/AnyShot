@@ -62,6 +62,7 @@ object PiiRedactionEngine {
                 if (json.isBlank()) return@runCatching null
                 val arr = JSONArray(json)
                 val parsed = ArrayList<PiiMatch>(arr.length())
+                val utf8Bytes = text.toByteArray(Charsets.UTF_8)
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val kind = when (obj.optString("kind")) {
@@ -72,7 +73,6 @@ object PiiRedactionEngine {
                         "HANDLE" -> PiiKind.HANDLE
                         else -> continue
                     }
-                    val utf8Bytes = text.toByteArray(Charsets.UTF_8)
                     val sByte = obj.optInt("start_byte", 0).coerceIn(0, utf8Bytes.size)
                     val eByte = obj.optInt("end_byte", sByte).coerceIn(sByte, utf8Bytes.size)
                     val sChar = String(utf8Bytes, 0, sByte, Charsets.UTF_8).length

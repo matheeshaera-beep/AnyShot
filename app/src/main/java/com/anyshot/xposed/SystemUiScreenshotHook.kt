@@ -66,8 +66,7 @@ class SystemUiScreenshotHook : IXposedHookLoadPackage {
                         runCatching {
                             val ctrl = param.thisObject ?: return
                             val windowField = ctrl.javaClass.declaredFields.firstOrNull {
-                                it.name.contains("mWindow", ignoreCase = true) ||
-                                    it.name.contains("window", ignoreCase = true)
+                                android.view.Window::class.java.isAssignableFrom(it.type)
                             } ?: return
                             windowField.isAccessible = true
                             val win = windowField.get(ctrl) as? android.view.Window ?: return

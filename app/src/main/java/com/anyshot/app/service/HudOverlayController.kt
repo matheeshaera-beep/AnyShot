@@ -253,8 +253,13 @@ object HudOverlayController {
                             )
                         }
                         if (settings.burnAfterUseEnabled) {
+                            ZeroBatteryEngine.cancelDeletionAlarm(appContext, screenshot.id)
                             val outcome = repository.moveToTrash(appContext, screenshot, settings.trashRetentionDays)
                             val toastMsg = if (outcome is DeletionOutcome.Completed) {
+                                if (settings.trashRetentionDays > 0) {
+                                    val purgeAt = System.currentTimeMillis() + settings.trashRetentionDays.toLong() * 86_400_000L
+                                    ZeroBatteryEngine.scheduleDeletionAlarm(appContext, screenshot.id, purgeAt)
+                                }
                                 "${scan.bestClipboardLabel} copied & trashed"
                             } else {
                                 repository.updateStatus(screenshot.id, "PENDING", System.currentTimeMillis())

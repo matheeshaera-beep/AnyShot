@@ -395,6 +395,10 @@ fun VaultScreen(
             }
         }
 
+        LaunchedEffect(activeFilter, selectedCollectionId, selectedAppLabel) {
+            selectedIds.clear()
+        }
+
         // Sub-row for Collections / By App / Trash
         if (activeFilter == VaultFilter.COLLECTIONS) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -516,7 +520,8 @@ fun VaultScreen(
                             val idx = findVaultShotIndexAt(startOffset)
                             if (idx != null) {
                                 vaultHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                selectedIds.add(displayedItems[idx].id)
+                                val id = displayedItems[idx].id
+                                if (id !in selectedIds) selectedIds.add(id)
                                 vaultDragStartIdx = idx
                                 vaultDragLastIdx = idx
                             }
@@ -529,7 +534,8 @@ fun VaultScreen(
                                 val lo = minOf(startIdx, hitIdx)
                                 val hi = maxOf(startIdx, hitIdx)
                                 for (i in lo..hi) {
-                                    selectedIds.add(displayedItems[i].id)
+                                    val id = displayedItems[i].id
+                                    if (id !in selectedIds) selectedIds.add(id)
                                 }
                                 vaultDragLastIdx = hitIdx
                             }
@@ -714,7 +720,7 @@ fun VaultScreen(
                             screenshot = spotlightItem,
                             collectionName = colName,
                             onOpen = { onOpenDetail(spotlightItem) },
-                            onLongClick = { selectedIds.add(spotlightItem.id) },
+                            onLongClick = { if (spotlightItem.id !in selectedIds) selectedIds.add(spotlightItem.id) },
                             onKeep = { onKeepSingle(spotlightItem) },
                             onShare = { onShareSingle(spotlightItem) },
                             onTrash = { onTrashSingle(spotlightItem) }
@@ -733,13 +739,13 @@ fun VaultScreen(
                         isTrashMode = activeFilter == VaultFilter.TRASH,
                         onClick = {
                             if (selectedIds.isNotEmpty()) {
-                                if (isSelected) selectedIds.remove(shot.id) else selectedIds.add(shot.id)
+                                if (isSelected) selectedIds.removeAll { it == shot.id } else selectedIds.add(shot.id)
                             } else {
                                 onOpenDetail(shot)
                             }
                         },
                         onLongClick = {
-                            if (isSelected) selectedIds.remove(shot.id) else selectedIds.add(shot.id)
+                            if (isSelected) selectedIds.removeAll { it == shot.id } else selectedIds.add(shot.id)
                         },
                         onRestore = { onRestoreFromTrash(shot) }
                     )

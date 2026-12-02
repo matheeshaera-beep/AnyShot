@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.anyshot.app.ScreenshotApplication
 import com.anyshot.app.data.AppRuleEntity
@@ -70,7 +71,10 @@ data class DashboardUiState(
         get() = isZeroBatteryArmed && settings.monitorArmed
 }
 
-class DashboardViewModel(application: Application) : AndroidViewModel(application) {
+class DashboardViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(application) {
 
     private val app = application as ScreenshotApplication
     private val repository = app.repository
@@ -92,6 +96,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val statusBanner: StateFlow<SnackbarMessage?> = _statusBanner.asStateFlow()
 
     private var searchJob: Job? = null
+    private var backupRestoreJob: Job? = null
 
     private val statsFlow = combine(
         repository.totalBytesSaved,
@@ -322,6 +327,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     companion object {
+        private const val KEY_PENDING_MEDIA_IDS = "pending_media_ids"
+        private const val KEY_PENDING_MEDIA_OP = "pending_media_op"
         fun computeExpiryTimestamp(
             durationMinutes: Long,
             nowMillis: Long = System.currentTimeMillis()
@@ -381,11 +388,24 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun restoreMultipleFromTrash(items: List<ScreenshotEntity>) {
         viewModelScope.launch {
+            var restoredCount = 0
+            var lastFailure: String? = null
+            var pendingConfirmation: DeletionOutcome.RequiresUserConfirmation? = null
             items.forEach { item ->
                 ZeroBatteryEngine.cancelDeletionAlarm(getApplication(), item.id)
-                repository.restoreFromTrash(getApplication(), item, targetStatus = "KEPT", deletionTime = -1L)
+                when (val outcome = repository.restoreFromTrash(getApplication(), item, targetStatus = "KEPT", deletionTime = -1L)) {
+                    is DeletionOutcome.Completed -> restoredCount += outcome.affectedIds.size.coerceAtLeast(1)
+                    is DeletionOutcome.RequiresUserConfirmation -> pendingConfirmation = outcome
+                    is DeletionOutcome.Failed -> lastFailure = outcome.message
+                }
             }
-            postStatus("Restored ${items.size} screenshot(s)")
+            if (pendingConfirmation != null) {
+                setPendingMediaConfirmation(pendingConfirmation)
+            } else if (restoredCount > 0) {
+                postStatus("Restored $restoredCount screenshot(s)")
+            } else if (lastFailure != null) {
+                postStatus(lastFailure!!)
+            }
         }
     }
 
@@ -432,17 +452,36 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             is DeletionOutcome.RequiresUserConfirmation -> {
-                _pendingMediaConfirmation.value = outcome
+                setPendingMediaConfirmation(outcome)
             }
             is DeletionOutcome.Failed -> postStatus(outcome.message)
         }
     }
 
+    private fun setPendingMediaConfirmation(outcome: DeletionOutcome.RequiresUserConfirmation?) {
+        _pendingMediaConfirmation.value = outcome
+        if (outcome != null) {
+            savedStateHandle[KEY_PENDING_MEDIA_IDS] = outcome.screenshotIds.toLongArray()
+            savedStateHandle[KEY_PENDING_MEDIA_OP] = outcome.operation.name
+        } else {
+            savedStateHandle.remove<LongArray>(KEY_PENDING_MEDIA_IDS)
+            savedStateHandle.remove<String>(KEY_PENDING_MEDIA_OP)
+        }
+    }
+
     fun onMediaConfirmationResult(approved: Boolean) {
-        val req = _pendingMediaConfirmation.value ?: return
-        _pendingMediaConfirmation.value = null
+        val inMemory = _pendingMediaConfirmation.value
+        val screenshotIds = inMemory?.screenshotIds
+            ?: savedStateHandle.get<LongArray>(KEY_PENDING_MEDIA_IDS)?.toList()
+            ?: return
+        val operation = inMemory?.operation
+            ?: savedStateHandle.get<String>(KEY_PENDING_MEDIA_OP)?.let { opName ->
+                runCatching { PendingMediaOperation.valueOf(opName) }.getOrNull()
+            }
+            ?: return
+        setPendingMediaConfirmation(null)
         if (!approved) {
-            if (req.operation == PendingMediaOperation.DELETE_ORIGINAL_AFTER_VAULT) {
+            if (operation == PendingMediaOperation.DELETE_ORIGINAL_AFTER_VAULT) {
                 postStatus("Saved in Private Vault · Original remains in Gallery")
             }
             return
@@ -450,21 +489,21 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             val retention = userPreferences.settings.value.trashRetentionDays
-            when (req.operation) {
+            when (operation) {
                 PendingMediaOperation.TRASH -> {
-                    repository.markTrashedAfterConfirmation(req.screenshotIds, retention)
+                    repository.markTrashedAfterConfirmation(screenshotIds, retention)
                     val purgeAt = System.currentTimeMillis() + retention.coerceAtLeast(1).toLong() * 86_400_000L
-                    req.screenshotIds.forEach { id ->
+                    screenshotIds.forEach { id ->
                         ZeroBatteryEngine.scheduleDeletionAlarm(getApplication(), id, purgeAt)
                     }
                     postStatus("Moved to Trash")
                 }
                 PendingMediaOperation.RESTORE -> {
-                    repository.markRestoredAfterConfirmation(req.screenshotIds)
+                    repository.markRestoredAfterConfirmation(screenshotIds)
                     postStatus("Restored from Trash")
                 }
                 PendingMediaOperation.DELETE_PERMANENT -> {
-                    req.screenshotIds.forEach { repository.markDeleted(it) }
+                    screenshotIds.forEach { repository.markDeleted(it) }
                     postStatus("Deleted permanently")
                 }
                 PendingMediaOperation.DELETE_ORIGINAL_AFTER_VAULT -> {
@@ -581,7 +620,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Local ZIP Backup / Restore & Clear History ---
 
     fun exportZipBackup(destUri: Uri) {
-        viewModelScope.launch {
+        if (backupRestoreJob?.isActive == true) {
+            postStatus("Backup or restore already in progress")
+            return
+        }
+        backupRestoreJob = viewModelScope.launch {
             postStatus("Creating backup…")
             val kept = withContext(Dispatchers.IO) { repository.getKeptScreenshotsList() }
             val cols = withContext(Dispatchers.IO) { repository.getAllCollectionsList() }
@@ -592,7 +635,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun restoreZipBackup(sourceUri: Uri) {
-        viewModelScope.launch {
+        if (backupRestoreJob?.isActive == true) {
+            postStatus("Backup or restore already in progress")
+            return
+        }
+        backupRestoreJob = viewModelScope.launch {
             postStatus("Restoring backup…")
             val result = BackupSyncManager.restoreLocalZipBackup(getApplication(), sourceUri, repository)
             postStatus(result.message)

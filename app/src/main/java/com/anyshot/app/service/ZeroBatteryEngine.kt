@@ -19,10 +19,12 @@ import androidx.core.app.NotificationManagerCompat
 import com.anyshot.app.MainActivity
 import com.anyshot.app.R
 import com.anyshot.app.ScreenshotApplication
+import com.anyshot.app.data.DeletionOutcome
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.data.ThumbnailCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,12 +195,14 @@ object ZeroBatteryEngine {
 class ScreenshotTriggerJobService : JobService() {
 
     private val jobScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var activeJob: Job? = null
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val app = application as ScreenshotApplication
         val triggeredUris: Array<Uri>? = params?.triggeredContentUris
 
-        jobScope.launch {
+        activeJob?.cancel()
+        activeJob = jobScope.launch {
             try {
                 val hintUri = triggeredUris?.lastOrNull()
                 val detected = ScreenshotDetector.detectAndRecordNewestScreenshot(
@@ -220,24 +224,30 @@ class ScreenshotTriggerJobService : JobService() {
                     }
                 }
             } finally {
+                jobFinished(params, false)
                 val settings = app.userPreferences.settings.value
                 if (settings.monitorArmed) {
                     ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
                 }
-                jobFinished(params, false)
             }
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
-        jobScope.cancel()
+        activeJob?.cancel()
+        activeJob = null
         val app = application as ScreenshotApplication
         val settings = app.userPreferences.settings.value
         if (settings.monitorArmed) {
             ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
         }
         return false
+    }
+
+    override fun onDestroy() {
+        jobScope.cancel()
+        super.onDestroy()
     }
 }
 
@@ -301,7 +311,14 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     ZeroBatteryEngine.ACTION_REMINDER_DELETE -> {
                         ZeroBatteryEngine.cancelDeletionAlarm(context, screenshotId)
                         app.repository.updateReminder(screenshotId, null)
-                        app.repository.deleteScreenshotPhysically(context.applicationContext, screenshot)
+                        val retentionDays = app.userPreferences.settings.value.trashRetentionDays
+                        val outcome = app.repository.moveToTrash(context.applicationContext, screenshot, retentionDays)
+                        if (outcome is DeletionOutcome.Completed && retentionDays > 0) {
+                            val purgeAt = System.currentTimeMillis() + retentionDays.toLong() * 86_400_000L
+                            ZeroBatteryEngine.scheduleDeletionAlarm(context.applicationContext, screenshotId, purgeAt)
+                        } else if (outcome is DeletionOutcome.RequiresUserConfirmation) {
+                            app.repository.updateStatus(screenshotId, "PENDING", System.currentTimeMillis())
+                        }
                         NotificationManagerCompat.from(context).cancel(notifId)
                     }
                     ZeroBatteryEngine.ACTION_SCREENSHOT_REMINDER -> {

@@ -3,7 +3,12 @@ package com.anyshot.app.data
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.room.withTransaction
+import com.anyshot.app.ScreenshotApplication
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,6 +41,7 @@ data class PrivateVaultMoveResult(
  * canonical path confinement and zip-bomb resource limits.
  */
 object BackupSyncManager {
+    private val backupMutex = Mutex()
 
     internal const val MAX_RESTORE_ENTRIES = 5_000
     internal const val MAX_METADATA_BYTES = 10L * 1024 * 1024 // 10 MB
@@ -127,7 +133,8 @@ object BackupSyncManager {
         collections: List<CollectionEntity>,
         appRules: List<AppRuleEntity>
     ): BackupResult = withContext(Dispatchers.IO) {
-        val tempDir = File(context.cacheDir, "zip_stage").apply {
+        backupMutex.withLock {
+        val tempDir = File(context.cacheDir, "zip_stage_${System.nanoTime()}").apply {
             if (exists()) deleteRecursively()
             mkdirs()
         }
@@ -207,10 +214,13 @@ object BackupSyncManager {
             } ?: return@withContext BackupResult(false, 0, "Could not save backup to that location")
 
             BackupResult(true, exportedImages, "Backed up $exportedImages kept screenshots")
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             BackupResult(false, 0, "Backup couldn't be created right now")
         } finally {
             tempDir.deleteRecursively()
+        }
         }
     }
 
@@ -233,9 +243,11 @@ object BackupSyncManager {
         maxTotalBytes: Long = MAX_TOTAL_RESTORE_BYTES,
         galleryWriter: (File, String) -> Pair<String, String>? = { file, name ->
             DeletionStrategy.writeFileBackToScreenshotsGallery(context, file, name)
-        }
+        },
+        database: AppDatabase? = (context.applicationContext as? ScreenshotApplication)?.database
     ): BackupResult = withContext(Dispatchers.IO) {
-        val extractDir = File(context.cacheDir, "zip_restore").apply {
+        backupMutex.withLock {
+        val extractDir = File(context.cacheDir, "zip_restore_${System.nanoTime()}").apply {
             if (exists()) deleteRecursively()
             mkdirs()
         }
@@ -289,49 +301,12 @@ object BackupSyncManager {
             }
 
             val json = JSONObject(
-                metadataText ?: return@withContext BackupResult(false, 0, "That file isn't a valid AnyShot backup")
+                metadataText ?: return@withLock BackupResult(false, 0, "That file isn't a valid AnyShot backup")
             )
-            val collectionIdMap = mutableMapOf<Long, Long>()
 
-            val colArr = json.optJSONArray("collections")
-            if (colArr != null) {
-                val existing = repository.getAllCollectionsList().associateBy { it.name.lowercase() }
-                for (i in 0 until colArr.length()) {
-                    val obj = colArr.getJSONObject(i)
-                    val oldId = obj.optLong("id", -1L)
-                    val name = obj.optString("name").ifBlank { continue }
-                    val match = existing[name.lowercase()]
-                    val newId = match?.id ?: repository.insertCollection(
-                        CollectionEntity(
-                            name = name,
-                            iconName = obj.optString("iconName", "folder"),
-                            colorToken = obj.optString("colorToken", "primary")
-                        )
-                    )
-                    if (oldId > 0L) collectionIdMap[oldId] = newId
-                }
-            }
-
-            val ruleArr = json.optJSONArray("appRules")
-            if (ruleArr != null) {
-                for (i in 0 until ruleArr.length()) {
-                    val obj = ruleArr.getJSONObject(i)
-                    val pkg = obj.optString("packageName").ifBlank { continue }
-                    val mappedCol = if (obj.isNull("collectionId")) null else collectionIdMap[obj.optLong("collectionId")]
-                    repository.upsertAppRule(
-                        AppRuleEntity(
-                            packageName = pkg,
-                            appLabel = obj.optString("appLabel", pkg),
-                            actionMode = obj.optString("actionMode", AppRuleActionMode.DEFAULT),
-                            customTimerMillis = obj.optLong("customTimerMillis", -1L),
-                            collectionId = mappedCol,
-                            suppressHud = obj.optBoolean("suppressHud", false)
-                        )
-                    )
-                }
-            }
-
-            var restoredShots = 0
+            // Pre-validate all screenshot entry paths before mutating Room or MediaStore
+            data class ValidatedShot(val obj: JSONObject, val imgFile: File, val displayName: String)
+            val validatedShots = mutableListOf<ValidatedShot>()
             val shotsArr = json.optJSONArray("screenshots")
             if (shotsArr != null) {
                 for (i in 0 until shotsArr.length()) {
@@ -339,23 +314,74 @@ object BackupSyncManager {
                     val entryName = obj.optString("entryFileName")
                     val imgFile = resolveConfinedFile(extractDir, entryName)
                     if (!imgFile.exists() || !imgFile.isFile) continue
-
                     val displayName = obj.optString("fileName", imgFile.name)
                         .substringAfterLast('/')
                         .substringAfterLast('\\')
                         .ifBlank { imgFile.name }
-                    val restored = galleryWriter(imgFile, displayName) ?: continue
+                    validatedShots.add(ValidatedShot(obj, imgFile, displayName))
+                }
+            }
 
+            // Write validated images to Gallery before committing Room transaction
+            val writtenShots = validatedShots.mapNotNull { item ->
+                val restored = galleryWriter(item.imgFile, item.displayName) ?: return@mapNotNull null
+                item to restored
+            }
+
+            var restoredShots = 0
+            suspend fun commitToDatabase() {
+                val collectionIdMap = mutableMapOf<Long, Long>()
+
+                val colArr = json.optJSONArray("collections")
+                if (colArr != null) {
+                    val existing = repository.getAllCollectionsList().associateBy { it.name.lowercase() }
+                    for (i in 0 until colArr.length()) {
+                        val obj = colArr.getJSONObject(i)
+                        val oldId = obj.optLong("id", -1L)
+                        val name = obj.optString("name").ifBlank { continue }
+                        val match = existing[name.lowercase()]
+                        val newId = match?.id ?: repository.insertCollection(
+                            CollectionEntity(
+                                name = name,
+                                iconName = obj.optString("iconName", "folder"),
+                                colorToken = obj.optString("colorToken", "primary")
+                            )
+                        )
+                        if (oldId > 0L) collectionIdMap[oldId] = newId
+                    }
+                }
+
+                val ruleArr = json.optJSONArray("appRules")
+                if (ruleArr != null) {
+                    for (i in 0 until ruleArr.length()) {
+                        val obj = ruleArr.getJSONObject(i)
+                        val pkg = obj.optString("packageName").ifBlank { continue }
+                        val mappedCol = if (obj.isNull("collectionId")) null else collectionIdMap[obj.optLong("collectionId")]
+                        repository.upsertAppRule(
+                            AppRuleEntity(
+                                packageName = pkg,
+                                appLabel = obj.optString("appLabel", pkg),
+                                actionMode = obj.optString("actionMode", AppRuleActionMode.DEFAULT),
+                                customTimerMillis = obj.optLong("customTimerMillis", -1L),
+                                collectionId = mappedCol,
+                                suppressHud = obj.optBoolean("suppressHud", false)
+                            )
+                        )
+                    }
+                }
+
+                for ((item, restored) in writtenShots) {
+                    val obj = item.obj
                     val mappedCol = if (obj.isNull("collectionId")) null else collectionIdMap[obj.optLong("collectionId")]
-                    repository.insertScreenshot(
+                    val insertedId = repository.insertScreenshot(
                         ScreenshotEntity(
                             uriString = restored.first,
                             filePath = restored.second,
-                            fileName = displayName,
+                            fileName = item.displayName,
                             capturedTime = obj.optLong("capturedTime", System.currentTimeMillis()),
                             deletionTime = -1L,
                             status = "KEPT",
-                            fileSizeBytes = obj.optLong("fileSizeBytes", imgFile.length()),
+                            fileSizeBytes = obj.optLong("fileSizeBytes", item.imgFile.length()),
                             ocrText = if (obj.isNull("ocrText")) null else obj.optString("ocrText"),
                             sourcePackage = if (obj.isNull("sourcePackage")) null else obj.optString("sourcePackage"),
                             sourceAppLabel = if (obj.isNull("sourceAppLabel")) null else obj.optString("sourceAppLabel"),
@@ -363,11 +389,21 @@ object BackupSyncManager {
                             note = if (obj.isNull("note")) null else obj.optString("note")
                         )
                     )
-                    restoredShots++
+                    if (insertedId > 0L) {
+                        restoredShots++
+                    }
                 }
             }
 
+            if (database != null) {
+                database.withTransaction { commitToDatabase() }
+            } else {
+                commitToDatabase()
+            }
+
             BackupResult(true, restoredShots, "Restored $restoredShots screenshots and rules")
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             BackupResult(false, 0, "Backup archive failed safety verification")
         } catch (_: IllegalArgumentException) {
@@ -376,6 +412,7 @@ object BackupSyncManager {
             BackupResult(false, 0, "Couldn't restore from that archive")
         } finally {
             extractDir.deleteRecursively()
+        }
         }
     }
 }

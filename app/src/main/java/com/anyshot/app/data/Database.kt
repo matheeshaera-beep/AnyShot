@@ -160,7 +160,7 @@ interface ScreenshotDao {
     @Query("SELECT * FROM screenshots WHERE status != 'DELETED' AND isPrivateVault = 0 ORDER BY capturedTime DESC")
     fun getPublicScreenshots(): Flow<List<ScreenshotEntity>>
 
-    @Query("SELECT * FROM screenshots WHERE status != 'DELETED' AND isPrivateVault = 1 ORDER BY capturedTime DESC")
+    @Query("SELECT * FROM screenshots WHERE status NOT IN ('DELETED', 'TRASHED') AND isPrivateVault = 1 ORDER BY capturedTime DESC")
     fun getPrivateVaultScreenshots(): Flow<List<ScreenshotEntity>>
 
     @Query("SELECT * FROM screenshots WHERE status = 'PENDING' AND isPrivateVault = 0 ORDER BY capturedTime DESC")
@@ -172,10 +172,10 @@ interface ScreenshotDao {
     @Query("SELECT * FROM screenshots WHERE status = 'KEPT' AND isPrivateVault = 0 ORDER BY capturedTime DESC")
     suspend fun getKeptScreenshotsList(): List<ScreenshotEntity>
 
-    @Query("SELECT * FROM screenshots WHERE status = 'TRASHED' ORDER BY COALESCE(trashedAtMillis, capturedTime) DESC")
+    @Query("SELECT * FROM screenshots WHERE status = 'TRASHED' AND isPrivateVault = 0 ORDER BY COALESCE(trashedAtMillis, capturedTime) DESC")
     fun getTrashedScreenshots(): Flow<List<ScreenshotEntity>>
 
-    @Query("SELECT * FROM screenshots WHERE status = 'TRASHED' ORDER BY COALESCE(trashedAtMillis, capturedTime) DESC")
+    @Query("SELECT * FROM screenshots WHERE status = 'TRASHED' AND isPrivateVault = 0 ORDER BY COALESCE(trashedAtMillis, capturedTime) DESC")
     suspend fun getTrashedScreenshotsList(): List<ScreenshotEntity>
 
     @Query("SELECT * FROM screenshots WHERE (status = 'PENDING' OR status = 'TRASHED') AND deletionTime > 0 ORDER BY deletionTime ASC")
@@ -205,7 +205,7 @@ interface ScreenshotDao {
     @Query("SELECT COUNT(*) FROM screenshots WHERE status = 'PENDING' AND deletionTime > 0 AND isPrivateVault = 0")
     fun getActiveTimerCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM screenshots WHERE status = 'TRASHED'")
+    @Query("SELECT COUNT(*) FROM screenshots WHERE status = 'TRASHED' AND isPrivateVault = 0")
     fun getTrashedCount(): Flow<Int>
 
     @Query("SELECT * FROM screenshots WHERE uriString = :uri LIMIT 1")
@@ -298,7 +298,7 @@ interface ScreenshotDao {
     @Query("DELETE FROM screenshots WHERE id = :id")
     suspend fun deleteRecord(id: Long)
 
-    @Query("DELETE FROM screenshots")
+    @Query("DELETE FROM screenshots WHERE isPrivateVault = 0 AND status != 'TRASHED'")
     suspend fun clearAll()
 }
 
@@ -489,6 +489,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "anyshot_vault_db"
                 )
                     .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                    .fallbackToDestructiveMigrationFrom(1, 2)
                     .build()
                 INSTANCE = instance
                 instance

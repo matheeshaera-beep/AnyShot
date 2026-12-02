@@ -266,7 +266,7 @@ fun HudPositionPreviewScreen(
                                         isVertical = isVertical,
                                         backdropStyle = settings.hudBackdropStyle,
                                         blurStrength = 1.0f,
-                                        countdownProgress = 0.72f,
+                                        countdownProgressProvider = { 0.72f },
                                         showCountdown = settings.hudTimeoutMillis > 0L
                                     )
                                 }

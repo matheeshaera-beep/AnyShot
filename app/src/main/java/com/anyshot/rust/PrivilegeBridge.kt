@@ -1,11 +1,15 @@
 package com.anyshot.rust
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import com.anyshot.app.ScreenshotApplication
+import com.anyshot.app.service.ScreenshotPopupSuppressorService
 import rikka.shizuku.Shizuku
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Hardened on-demand Root (su) & Shizuku (API 13.1.5) privilege helper.
@@ -19,12 +23,20 @@ object PrivilegeBridge {
     const val SHIZUKU_PERMISSION_REQUEST_CODE = 4109
     private val SAFE_PKG_REGEX = Regex("^[a-zA-Z0-9._]{3,128}$")
     private val ALLOWED_IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp")
-    private val ALLOWED_ROOT_PREFIXES = listOf(
+    private val BASE_ALLOWED_ROOT_PREFIXES = listOf(
         "/storage/emulated/",
-        "/sdcard/",
-        "/data/user/0/com.anyshot.app/",
-        "/data/data/com.anyshot.app/"
+        "/sdcard/"
     )
+
+    private fun isAllowedPrivilegedPath(context: Context, canonical: String): Boolean {
+        if (BASE_ALLOWED_ROOT_PREFIXES.any { canonical.startsWith(it) }) return true
+        val appDataCanonical = runCatching { File(context.applicationInfo.dataDir).canonicalPath }.getOrNull()
+        if (!appDataCanonical.isNullOrBlank()) {
+            val prefix = if (appDataCanonical.endsWith("/")) appDataCanonical else "$appDataCanonical/"
+            if (canonical.startsWith(prefix)) return true
+        }
+        return false
+    }
 
     @Volatile
     private var cachedRootAvailable: Boolean? = null
@@ -55,9 +67,7 @@ object PrivilegeBridge {
     fun isRootAvailable(forceRecheck: Boolean = false): Boolean {
         if (!forceRecheck) cachedRootAvailable?.let { return it }
         val available = runCatching {
-            val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
-            val out = proc.inputStream.bufferedReader().readText()
-            proc.waitFor()
+            val out = execRootOutput("id", timeoutMs = 4_000L)
             out.contains("uid=0")
         }.getOrDefault(false)
         cachedRootAvailable = available
@@ -115,7 +125,7 @@ object PrivilegeBridge {
     fun grantSilentPermissionsViaRoot(packageName: String): Boolean {
         if (!SAFE_PKG_REGEX.matches(packageName)) return false
         if (!isRootAvailable(forceRecheck = true)) return false
-        val svc = "$packageName/.service.ScreenshotPopupSuppressorService"
+        val svc = ComponentName(packageName, ScreenshotPopupSuppressorService::class.java.name).flattenToString()
         val commands = listOf(
             "appops set $packageName MANAGE_EXTERNAL_STORAGE allow",
             "appops set $packageName SCHEDULE_EXACT_ALARM allow",
@@ -142,7 +152,7 @@ object PrivilegeBridge {
         if (filePath.isBlank()) return false
         val canonical = runCatching { File(filePath).canonicalPath }.getOrNull() ?: return false
         if (canonical.any { it in "\n\r\u0000;&|`$\"'" }) return false
-        if (ALLOWED_ROOT_PREFIXES.none { canonical.startsWith(it) }) return false
+        if (!isAllowedPrivilegedPath(context, canonical)) return false
         val ext = canonical.substringAfterLast('.', "").lowercase()
         if (ext !in ALLOWED_IMAGE_EXTS) return false
         if (isShizukuEnabledAndActive(context) && execViaShizuku("rm -f -- '$canonical'")) {
@@ -157,7 +167,7 @@ object PrivilegeBridge {
     fun captureScreenSilentlyViaPrivilege(context: Context, outFile: File): Boolean {
         val canonical = runCatching { outFile.canonicalPath }.getOrNull() ?: return false
         if (canonical.any { it in "\n\r\u0000;&|`$\"'" }) return false
-        if (ALLOWED_ROOT_PREFIXES.none { canonical.startsWith(it) }) return false
+        if (!isAllowedPrivilegedPath(context, canonical)) return false
         if (isShizukuEnabledAndActive(context) && execViaShizuku("screencap -p '$canonical'")) {
             return outFile.exists() && outFile.length() > 0L
         }
@@ -193,7 +203,59 @@ object PrivilegeBridge {
         return false
     }
 
-    private fun execViaShizuku(cmd: String): Boolean = runCatching {
+    private fun awaitProcess(proc: Process, timeoutMs: Long, captureStdout: Boolean): Pair<Boolean, String> {
+        val stdoutBuf = StringBuilder()
+        val outThread = Thread {
+            runCatching {
+                proc.inputStream.bufferedReader().use { reader ->
+                    if (captureStdout) {
+                        stdoutBuf.append(reader.readText())
+                    } else {
+                        val buf = CharArray(1024)
+                        while (reader.read(buf) != -1) { /* drain */ }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val errThread = Thread {
+            runCatching {
+                proc.errorStream.bufferedReader().use { reader ->
+                    val buf = CharArray(1024)
+                    while (reader.read(buf) != -1) { /* drain */ }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        } else {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            var done = false
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    proc.exitValue()
+                    done = true
+                    break
+                } catch (_: IllegalThreadStateException) {
+                    Thread.sleep(25L)
+                }
+            }
+            done
+        }
+
+        if (!finished) {
+            runCatching { proc.destroyForcibly() }
+            runCatching { outThread.join(200L) }
+            runCatching { errThread.join(200L) }
+            return false to ""
+        }
+        runCatching { outThread.join(500L) }
+        runCatching { errThread.join(500L) }
+        val exitOk = runCatching { proc.exitValue() == 0 }.getOrDefault(false)
+        return exitOk to stdoutBuf.toString()
+    }
+
+    private fun execViaShizuku(cmd: String, timeoutMs: Long = 8_000L): Boolean = runCatching {
         val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java,
@@ -202,18 +264,17 @@ object PrivilegeBridge {
         )
         method.isAccessible = true
         val proc = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
-        proc.waitFor() == 0
+        awaitProcess(proc, timeoutMs, captureStdout = false).first
     }.getOrDefault(false)
 
-    private fun execRoot(cmd: String): Boolean = runCatching {
-        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-        proc.waitFor() == 0
+    private fun execRoot(cmd: String, timeoutMs: Long = 8_000L): Boolean = runCatching {
+        val proc = ProcessBuilder("su", "-c", cmd).start()
+        awaitProcess(proc, timeoutMs, captureStdout = false).first
     }.getOrDefault(false)
 
-    private fun execRootOutput(cmd: String): String = runCatching {
-        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-        val out = proc.inputStream.bufferedReader().readText()
-        proc.waitFor()
-        out
+    private fun execRootOutput(cmd: String, timeoutMs: Long = 8_000L): String = runCatching {
+        val proc = ProcessBuilder("su", "-c", cmd).start()
+        val (ok, out) = awaitProcess(proc, timeoutMs, captureStdout = true)
+        if (ok) out else ""
     }.getOrDefault("")
 }

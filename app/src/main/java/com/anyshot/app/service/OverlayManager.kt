@@ -177,8 +177,6 @@ class OverlayManager(
     // Reactive Compose state for single-window rapid-fire retargeting (no window teardown/flicker)
     private var activeScreenshot by mutableStateOf<ScreenshotEntity?>(null)
     private var activeThumbnail by mutableStateOf<ImageBitmap?>(null)
-    private var activeBackdropBitmap by mutableStateOf<Bitmap?>(null)
-    private var activeBackdropLuminance by mutableStateOf<Float?>(null)
     private var detectedActionableUrl by mutableStateOf<String?>(null)
     private var activeSlot by mutableStateOf(FloatingBarSlot.MAIN)
     private var ocrSummaryText by mutableStateOf("Copied")
@@ -220,9 +218,7 @@ class OverlayManager(
         isClosing = false
         activeScreenshot = screenshot
         activeThumbnail = null
-        activeBackdropBitmap = null
         detectedActionableUrl = null
-        activeBackdropLuminance = null
         activeSlot = FloatingBarSlot.MAIN
         ocrSummaryText = "Copied"
         isPaused = false
@@ -324,7 +320,12 @@ class OverlayManager(
                     updateWindowPosition(nx, ny, a)
                 }
                 addListener(object : AnimatorListenerAdapter() {
+                    private var wasCancelled = false
+                    override fun onAnimationCancel(animation: Animator) {
+                        wasCancelled = true
+                    }
                     override fun onAnimationEnd(animation: Animator) {
+                        if (wasCancelled) return
                         val shot = activeScreenshot
                         dismissOverlay(notifyClosed = true)
                         if (shot != null && action != OverlayAction.Dismiss) {
@@ -376,6 +377,7 @@ class OverlayManager(
             }
 
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                if (isClosing) return false
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         activeAnimator?.cancel()
@@ -571,7 +573,7 @@ class OverlayManager(
                         windowY = liveWinY,
                         screenWidthPx = metrics.screenWidth,
                         screenHeightPx = metrics.screenHeight,
-                        countdownProgress = countdown.value,
+                        countdownProgressProvider = { countdown.value },
                         showCountdown = totalMs > 0L,
                         activeSlot = activeSlot,
                         defaultTimerMinutes = curSettings.defaultAutoDeleteMinutes,
@@ -837,92 +839,11 @@ class OverlayManager(
         }
     }
 
-    /**
-     * Loads a lightweight ~1/2-res ARGB_8888 backdrop bitmap of the captured screenshot and
-     * computes its mean luminance via Rust AnyShotNative.safeMeanLuminanceRgba.
-     * On API < 31 (no hardware RenderEffect), pre-blurs in Rust so older devices also get frosted glass.
-     */
-    private fun loadDownscaledBackdropBitmap(screenshot: ScreenshotEntity): Pair<Bitmap?, Float?> {
-        return runCatching {
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = 2
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val fromUri = if (screenshot.uriString.isNotBlank()) {
-                runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(screenshot.uriString))?.use {
-                        BitmapFactory.decodeStream(it, null, opts)
-                    }
-                }.getOrNull()
-            } else null
-
-            val raw = fromUri ?: if (screenshot.filePath.isNotBlank()) {
-                runCatching { BitmapFactory.decodeFile(screenshot.filePath, opts) }.getOrNull()
-            } else null
-
-            if (raw == null) return@runCatching null to null
-
-            val needsSoftwareBlur = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-            val blurRadius = if (needsSoftwareBlur) 6 else 0
-            val blurPasses = if (needsSoftwareBlur) 2 else 0
-
-            if (AnyShotNative.isLoaded && raw.config == Bitmap.Config.ARGB_8888 && (raw.width > 540 || needsSoftwareBlur)) {
-                val dstW = raw.width.coerceAtMost(540)
-                val dstH = (raw.height * (dstW.toFloat() / raw.width.toFloat())).roundToInt().coerceAtLeast(16)
-                val buf = ByteBuffer.allocate(raw.byteCount)
-                raw.copyPixelsToBuffer(buf)
-                val rgbaBytes = buf.array()
-                val luma = AnyShotNative.safeMeanLuminanceRgba(rgbaBytes, raw.width, raw.height)
-                val outBytes = AnyShotNative.safeDownscaleAndBlurRgba(
-                    rgbaBytes = rgbaBytes,
-                    srcW = raw.width,
-                    srcH = raw.height,
-                    dstW = dstW,
-                    dstH = dstH,
-                    blurRadius = blurRadius,
-                    blurPasses = blurPasses
-                )
-                if (outBytes != null && outBytes.size == dstW * dstH * 4) {
-                    val outBmp = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
-                    outBmp.copyPixelsFromBuffer(ByteBuffer.wrap(outBytes))
-                    raw.recycle()
-                    return@runCatching outBmp to luma
-                }
-                return@runCatching raw to luma
-            }
-
-            val luma = sampleLuminanceFallback(raw)
-            raw to luma
-        }.getOrDefault(null to null)
-    }
-
-    private fun sampleLuminanceFallback(bitmap: Bitmap): Float {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w <= 0 || h <= 0) return 0.5f
-        val stepX = (w / 12).coerceAtLeast(1)
-        val stepY = (h / 12).coerceAtLeast(1)
-        var sum = 0.0
-        var count = 0
-        var y = stepY / 2
-        while (y < h) {
-            var x = stepX / 2
-            while (x < w) {
-                val c = bitmap.getPixel(x, y)
-                val r = (c shr 16) and 0xFF
-                val g = (c shr 8) and 0xFF
-                val b = c and 0xFF
-                sum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
-                count++
-                x += stepX
-            }
-            y += stepY
-        }
-        return if (count > 0) (sum / count).toFloat().coerceIn(0f, 1f) else 0.5f
-    }
-
     fun dismissOverlay(notifyClosed: Boolean = true) {
-        activeAnimator?.cancel()
+        activeAnimator?.let { anim ->
+            anim.removeAllListeners()
+            anim.cancel()
+        }
         activeAnimator = null
         mediaLoadJob?.cancel()
         mediaLoadJob = null
@@ -947,8 +868,6 @@ class OverlayManager(
         layoutParams = null
         val owner = lifecycleOwner
         lifecycleOwner = null
-        activeBackdropBitmap = null
-        activeBackdropLuminance = null
         activeThumbnail = null
         activeScreenshot = null
         isClosing = false

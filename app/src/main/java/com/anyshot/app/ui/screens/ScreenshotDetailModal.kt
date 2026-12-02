@@ -931,12 +931,18 @@ fun ScreenshotDetailModal(
     if (showFullInfoSheet) {
         val infoSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var exifSummary by remember(screenshot.id) { mutableStateOf("Checking…") }
-        LaunchedEffect(screenshot.id, screenshot.filePath) {
+        LaunchedEffect(screenshot.id, screenshot.filePath, screenshot.uriString) {
             exifSummary = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = File(screenshot.filePath)
-                    if (!file.exists()) return@runCatching "File metadata unavailable"
-                    val exif = ExifInterface(file.absolutePath)
+                    val exif = if (screenshot.filePath.isNotBlank() && file.exists() && file.canRead()) {
+                        ExifInterface(file.absolutePath)
+                    } else if (screenshot.uriString.isNotBlank()) {
+                        context.contentResolver.openInputStream(Uri.parse(screenshot.uriString))?.use { input ->
+                            ExifInterface(input)
+                        }
+                    } else null
+                    if (exif == null) return@runCatching "Metadata unavailable"
                     val model = exif.getAttribute(ExifInterface.TAG_MODEL)
                     val dt = exif.getAttribute(ExifInterface.TAG_DATETIME)
                     val gps = exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE)
@@ -946,7 +952,7 @@ fun ScreenshotDetailModal(
                         gps?.let { "GPS present" }
                     )
                     if (tags.isEmpty()) "Clean (no camera/GPS EXIF tags)" else tags.joinToString(" · ")
-                }.getOrDefault("Clean (scrubbed on share)")
+                }.getOrDefault("Metadata unavailable")
             }
         }
         val collectionTitle = collections.firstOrNull { it.id == screenshot.collectionId }?.name ?: "None"
@@ -1125,6 +1131,12 @@ private fun ZoomableScreenshotPage(
         isLoading = false
     }
 
+    DisposableEffect(screenshot.id) {
+        onDispose {
+            fullBitmap = null
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1182,8 +1194,9 @@ private fun ZoomableScreenshotPage(
                     val fitW = if (imgAspect > boxAspect) maxWidth else maxHeight * imgAspect
                     val fitH = if (imgAspect > boxAspect) maxWidth / imgAspect else maxHeight
                     val frameShape = RoundedCornerShape(10.dp)
+                    val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = imageBitmap,
                         contentDescription = screenshot.fileName,
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier

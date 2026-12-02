@@ -144,7 +144,7 @@ class ScreenshotRepository(
                 trashedAt = now,
                 updatedFilePath = updatedPath ?: screenshot.filePath
             )
-            ThumbnailCache.evict(screenshot.uriString)
+            ThumbnailCache.evictWithCoil(context, screenshot.uriString, screenshot.filePath)
         }
         outcome
     }
@@ -163,7 +163,7 @@ class ScreenshotRepository(
         completedPaths.forEach { (id, updatedPath) ->
             screenshotDao.moveToTrash(id, purgeAt, now, updatedPath)
         }
-        screenshots.filter { it.id in completedPaths }.forEach { ThumbnailCache.evict(it.uriString) }
+        screenshots.filter { it.id in completedPaths }.forEach { ThumbnailCache.evictWithCoil(context, it.uriString, it.filePath) }
         outcome
     }
 
@@ -185,15 +185,17 @@ class ScreenshotRepository(
         targetStatus: String = "KEPT",
         deletionTime: Long = -1L
     ): DeletionOutcome = withContext(Dispatchers.IO) {
-        val (outcome, restoredUri, restoredPath) = DeletionStrategy.restoreFromSoftTrash(context, screenshot)
+        val current = screenshotDao.getById(screenshot.id) ?: screenshot
+        val (outcome, restoredUri, restoredPath) = DeletionStrategy.restoreFromSoftTrash(context, current)
         if (outcome is DeletionOutcome.Completed) {
             screenshotDao.restoreFromTrash(
-                id = screenshot.id,
+                id = current.id,
                 targetStatus = targetStatus,
                 deletionTime = deletionTime,
                 uriString = restoredUri,
                 filePath = restoredPath
             )
+            ThumbnailCache.evictWithCoil(context, current.uriString, current.filePath)
         }
         outcome
     }
@@ -214,14 +216,14 @@ class ScreenshotRepository(
         when (outcome) {
             is DeletionOutcome.Completed -> {
                 outcome.affectedIds.forEach { id ->
-                    byId[id]?.let { ThumbnailCache.evict(it.uriString) }
+                    byId[id]?.let { ThumbnailCache.evictWithCoil(context, it.uriString, it.filePath) }
                     screenshotDao.markDeleted(id)
                 }
             }
             is DeletionOutcome.RequiresUserConfirmation -> {
                 // Immediately mark internal app-owned files that were already deleted from disk
                 outcome.alreadyCompletedIds.forEach { id ->
-                    byId[id]?.let { ThumbnailCache.evict(it.uriString) }
+                    byId[id]?.let { ThumbnailCache.evictWithCoil(context, it.uriString, it.filePath) }
                     screenshotDao.markDeleted(id)
                 }
             }
@@ -234,7 +236,7 @@ class ScreenshotRepository(
         withContext(Dispatchers.IO) {
             val outcome = DeletionStrategy.deletePermanently(context, listOf(screenshot))
             if (outcome is DeletionOutcome.Completed) {
-                ThumbnailCache.evict(screenshot.uriString)
+                ThumbnailCache.evictWithCoil(context, screenshot.uriString, screenshot.filePath)
                 screenshotDao.markDeleted(screenshot.id)
                 true
             } else {
@@ -255,7 +257,7 @@ class ScreenshotRepository(
                 uriString = moved.providerUri,
                 status = "KEPT"
             )
-            ThumbnailCache.evict(screenshot.uriString)
+            ThumbnailCache.evictWithCoil(context, screenshot.uriString, screenshot.filePath)
             moved.originalDeletionOutcome
         }
 
@@ -269,7 +271,7 @@ class ScreenshotRepository(
                 uriString = restored.first,
                 status = "KEPT"
             )
-            ThumbnailCache.evict(screenshot.uriString)
+            ThumbnailCache.evictWithCoil(context, screenshot.uriString, screenshot.filePath)
             true
         }
 

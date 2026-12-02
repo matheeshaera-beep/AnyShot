@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
@@ -17,6 +18,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import com.anyshot.app.service.ScreenshotDetector
 import com.anyshot.rust.PrivilegeBridge
 
 sealed class DeletionOutcome {
@@ -149,17 +151,19 @@ object DeletionStrategy {
         }
 
         if (externalPromptItems.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val uris = externalPromptItems.mapNotNull { item ->
-                runCatching { Uri.parse(item.uriString) }.getOrNull()?.takeIf { it.scheme == "content" }
+            val promptPairs = externalPromptItems.mapNotNull { item ->
+                runCatching { Uri.parse(item.uriString) }.getOrNull()
+                    ?.takeIf { it.scheme == "content" }
+                    ?.let { uri -> item to uri }
             }
-            if (uris.isNotEmpty()) {
+            if (promptPairs.isNotEmpty()) {
                 val intentSender = runCatching {
-                    MediaStore.createTrashRequest(context.contentResolver, uris, true).intentSender
+                    MediaStore.createTrashRequest(context.contentResolver, promptPairs.map { it.second }, true).intentSender
                 }.getOrNull()
                 if (intentSender != null) {
                     return@withContext DeletionOutcome.RequiresUserConfirmation(
                         intentSender = intentSender,
-                        screenshotIds = externalPromptItems.map { it.id },
+                        screenshotIds = promptPairs.map { it.first.id },
                         operation = PendingMediaOperation.TRASH,
                         alreadyCompletedIds = completedPaths.keys.toList()
                     ) to completedPaths
@@ -181,6 +185,30 @@ object DeletionStrategy {
         val stagedFile = File(screenshot.filePath)
         val trashDir = getTrashStagingDir(context)
         if (stagedFile.exists() && stagedFile.parentFile?.absolutePath == trashDir.absolutePath) {
+            if (screenshot.isPrivateVault) {
+                val vaultDir = getPrivateVaultDir(context)
+                val safeName = screenshot.fileName.ifBlank { "private_${screenshot.id}.png" }
+                val dest = File(vaultDir, "${screenshot.id}_$safeName")
+                val copied = runCatching { stagedFile.copyTo(dest, overwrite = true); true }.getOrDefault(false)
+                if (copied && dest.exists()) {
+                    runCatching { stagedFile.delete() }
+                    val providerUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        dest
+                    ).toString()
+                    return@withContext Triple(
+                        DeletionOutcome.Completed(listOf(screenshot.id)),
+                        providerUri,
+                        dest.absolutePath
+                    )
+                }
+                return@withContext Triple(
+                    DeletionOutcome.Failed("Could not restore screenshot to Private Vault"),
+                    screenshot.uriString,
+                    screenshot.filePath
+                )
+            }
             val restored = writeFileBackToScreenshotsGallery(context, stagedFile, screenshot.fileName)
             if (restored != null) {
                 runCatching { stagedFile.delete() }
@@ -262,12 +290,12 @@ object DeletionStrategy {
                 PrivilegeBridge.isRootEnabledAndAvailable(context)
 
             for (item in externalItems) {
-                val missingOnDisk = item.filePath.isNotBlank() && !File(item.filePath).exists()
-                if (missingOnDisk) {
-                    cleanupMediaStoreAfterPrivilegedDelete(context, item)
+                val rowPresent = isMediaStoreRowPresent(context, item.uriString)
+                val fileExists = item.filePath.isNotBlank() && File(item.filePath).exists()
+                if (!rowPresent && !fileExists) {
                     deletedExternalIds.add(item.id)
                 } else if (canUsePrivilege &&
-                    item.filePath.isNotBlank() &&
+                    fileExists &&
                     PrivilegeBridge.deleteFileSilently(context, item.filePath)
                 ) {
                     cleanupMediaStoreAfterPrivilegedDelete(context, item)
@@ -281,17 +309,19 @@ object DeletionStrategy {
                 return@withContext DeletionOutcome.Completed(deletedInternalIds + deletedExternalIds)
             }
 
-            val uris = remainingExternal.mapNotNull { item ->
-                runCatching { Uri.parse(item.uriString) }.getOrNull()?.takeIf { it.scheme == "content" }
+            val promptPairs = remainingExternal.mapNotNull { item ->
+                runCatching { Uri.parse(item.uriString) }.getOrNull()
+                    ?.takeIf { it.scheme == "content" }
+                    ?.let { uri -> item to uri }
             }
-            if (uris.isNotEmpty()) {
+            if (promptPairs.isNotEmpty()) {
                 val sender = runCatching {
-                    MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+                    MediaStore.createDeleteRequest(context.contentResolver, promptPairs.map { it.second }).intentSender
                 }.getOrNull()
                 if (sender != null) {
                     return@withContext DeletionOutcome.RequiresUserConfirmation(
                         intentSender = sender,
-                        screenshotIds = remainingExternal.map { it.id },
+                        screenshotIds = promptPairs.map { it.first.id },
                         operation = PendingMediaOperation.DELETE_PERMANENT,
                         alreadyCompletedIds = deletedInternalIds + deletedExternalIds
                     )
@@ -338,16 +368,6 @@ object DeletionStrategy {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val canUsePrivilege = PrivilegeBridge.isShizukuEnabledAndActive(context) ||
-                PrivilegeBridge.isRootEnabledAndAvailable(context)
-            if (canUsePrivilege &&
-                screenshot.filePath.isNotBlank() &&
-                PrivilegeBridge.deleteFileSilently(context, screenshot.filePath)
-            ) {
-                cleanupMediaStoreAfterPrivilegedDelete(context, screenshot)
-                return@withContext DeletionOutcome.Completed(listOf(screenshot.id))
-            }
-
             val uri = runCatching { Uri.parse(screenshot.uriString) }.getOrNull()
             if (uri != null && uri.scheme == "content") {
                 val sender = runCatching {
@@ -364,6 +384,23 @@ object DeletionStrategy {
         }
 
         DeletionOutcome.Failed("Copied to Private Vault, but original could not be removed from Gallery")
+    }
+
+    private fun isMediaStoreRowPresent(context: Context, uriString: String): Boolean {
+        if (uriString.isBlank()) return false
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        if (uri.scheme != "content") return false
+        return runCatching {
+            val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val args = Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                }
+                context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), args, null)
+            } else {
+                context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+            }
+            cursor?.use { it.moveToFirst() } ?: false
+        }.getOrDefault(false)
     }
 
     private fun cleanupMediaStoreAfterPrivilegedDelete(context: Context, item: ScreenshotEntity) {
@@ -454,6 +491,7 @@ object DeletionStrategy {
                 }
                 val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                     ?: return@runCatching null
+                ScreenshotDetector.markUriProcessed(uri.toString())
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     FileInputStream(sourceFile).use { input -> input.copyTo(out) }
                 }
@@ -472,8 +510,9 @@ object DeletionStrategy {
                 ).apply { if (!exists()) mkdirs() }
                 val dest = File(dir, safeName)
                 sourceFile.copyTo(dest, overwrite = true)
-                MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dest)
+                ScreenshotDetector.markUriProcessed(uri.toString())
+                MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
                 uri.toString() to dest.absolutePath
             }
         }.getOrNull()

@@ -33,13 +33,15 @@
     public static int i(...);
 }
 
-# Preserve Rust JNI bridge (libanyshot_jni.so) and Play-Safe permission/updater helpers
+# Preserve Rust JNI bridge (libanyshot_jni.so)
 -keep class com.anyshot.rust.AnyShotNative {
     public static <methods>;
     native <methods>;
 }
--keep class com.anyshot.rust.PermissionGuard { *; }
--keep class com.anyshot.rust.SafeApkUpdater { *; }
+
+# Keep LSPosed SystemUI screenshot hook (loaded by reflection via assets/xposed_init)
+-keep class com.anyshot.xposed.SystemUiScreenshotHook { *; }
+-dontwarn de.robv.android.xposed.**
 
 # Keep Shizuku API & Provider
 -keep class rikka.shizuku.** { *; }

@@ -15,7 +15,9 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -163,8 +165,20 @@ object OcrAndBarcodeEngine {
         val (recognizer, barcodeScanner) = acquireBothClients()
 
         try {
-            val visionText = runCatching { recognizer.process(image).awaitResult() }
-            val barcodes = runCatching { barcodeScanner.process(image).awaitResult() }.getOrDefault(emptyList())
+            val visionText = try {
+                Result.success(recognizer.process(image).awaitResult())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            val barcodes = try {
+                barcodeScanner.process(image).awaitResult()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
 
             if (visionText.isFailure) {
                 val msg = visionText.exceptionOrNull()?.localizedMessage.orEmpty()
@@ -224,7 +238,9 @@ object OcrAndBarcodeEngine {
                 errorMessage = null
             )
         } finally {
-            releaseScanSlot()
+            withContext(NonCancellable) {
+                releaseScanSlot()
+            }
         }
     }
 
@@ -275,7 +291,13 @@ object OcrAndBarcodeEngine {
         val scanner = acquireBarcodeScanner()
         try {
             val image = InputImage.fromBitmap(bitmap, 0)
-            val barcodes = runCatching { scanner.process(image).awaitResult() }.getOrDefault(emptyList())
+            val barcodes = try {
+                scanner.process(image).awaitResult()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
             for (barcode in barcodes) {
                 if (barcode.valueType == Barcode.TYPE_URL) {
                     validateHttpUrl(barcode.url?.url)?.let { return@withContext it }
@@ -284,7 +306,9 @@ object OcrAndBarcodeEngine {
             }
             null
         } finally {
-            releaseScanSlot()
+            withContext(NonCancellable) {
+                releaseScanSlot()
+            }
             if (!bitmap.isRecycled) bitmap.recycle()
         }
     }

@@ -2,10 +2,12 @@ package com.anyshot.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.lifecycle.lifecycleScope
 import com.anyshot.app.service.ZeroBatteryEngine
 import com.anyshot.app.service.ScreenshotDetector
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,11 +40,18 @@ class MainActivity : FragmentActivity() {
     private var pendingOpenScreenshotId by mutableLongStateOf(-1L)
     private var pendingOpenReminder by mutableStateOf(false)
     private var pendingOpenNewCollection by mutableStateOf(false)
+    private var resumeSyncJob: Job? = null
+    private var lastResumeSyncElapsedMs: Long = 0L
 
     override fun onResume() {
         super.onResume()
+        val now = SystemClock.elapsedRealtime()
+        if (resumeSyncJob?.isActive == true || (lastResumeSyncElapsedMs > 0L && now - lastResumeSyncElapsedMs < 45_000L)) {
+            return
+        }
+        lastResumeSyncElapsedMs = now
         val app = application as ScreenshotApplication
-        lifecycleScope.launch(Dispatchers.IO) {
+        resumeSyncJob = lifecycleScope.launch(Dispatchers.IO) {
             ZeroBatteryEngine.rescheduleAllPendingAlarms(applicationContext, app.repository)
             ScreenshotDetector.importExistingScreenshots(applicationContext, app.repository)
         }

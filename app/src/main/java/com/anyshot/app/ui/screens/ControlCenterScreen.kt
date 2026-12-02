@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +79,9 @@ import com.anyshot.app.ui.components.StatusPill
 import com.anyshot.app.ui.components.ZenithExpressiveSwitch
 import com.anyshot.app.ui.components.ZenithSlidingSegmentedControl
 import com.anyshot.app.ui.theme.AppTheme
+import android.content.pm.PackageManager
 import com.anyshot.rust.PrivilegeBridge
+import rikka.shizuku.Shizuku
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,7 +91,8 @@ data class PermissionHealthStatus(
     val hasMediaAccess: Boolean,
     val hasOverlayAccess: Boolean,
     val hasNotificationsAccess: Boolean,
-    val hasAccessibilityAccess: Boolean
+    val hasAccessibilityAccess: Boolean,
+    val hasAllFilesAccess: Boolean = false
 ) {
     val allCoreReady: Boolean
         get() = hasMediaAccess && hasOverlayAccess
@@ -141,6 +145,26 @@ fun ControlCenterScreen(
         withContext(Dispatchers.IO) {
             rootActive = settings.useRootAccess && PrivilegeBridge.isRootAvailable(forceRecheck = true)
             shizukuActive = settings.useShizukuAccess && PrivilegeBridge.isShizukuActive(context)
+        }
+    }
+
+    DisposableEffect(context, settings.useShizukuAccess) {
+        val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == PrivilegeBridge.SHIZUKU_PERMISSION_REQUEST_CODE) {
+                val granted = grantResult == PackageManager.PERMISSION_GRANTED
+                shizukuActive = settings.useShizukuAccess && granted
+                if (granted && settings.useShizukuAccess) {
+                    uiScope.launch(Dispatchers.IO) {
+                        PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)
+                        val active = PrivilegeBridge.isShizukuActive(context)
+                        withContext(Dispatchers.Main) { shizukuActive = active }
+                    }
+                }
+            }
+        }
+        runCatching { Shizuku.addRequestPermissionResultListener(listener) }
+        onDispose {
+            runCatching { Shizuku.removeRequestPermissionResultListener(listener) }
         }
     }
 
@@ -358,9 +382,18 @@ fun ControlCenterScreen(
                     onCheckedChange = { enabled ->
                         onSetUseShizukuAccess(enabled)
                         if (enabled) {
-                            PrivilegeBridge.requestShizukuPermission(context)
+                            val alreadyGranted = PrivilegeBridge.isShizukuActive(context)
+                            if (alreadyGranted) {
+                                shizukuActive = true
+                                uiScope.launch(Dispatchers.IO) {
+                                    PrivilegeBridge.grantSilentPermissionsViaShizuku(context, context.packageName)
+                                }
+                            } else {
+                                PrivilegeBridge.requestShizukuPermission(context)
+                            }
+                        } else {
+                            shizukuActive = false
                         }
-                        shizukuActive = enabled && PrivilegeBridge.isShizukuActive(context)
                     }
                 )
             }
@@ -371,7 +404,7 @@ fun ControlCenterScreen(
             NativeSectionLabel(stringResource(R.string.settings_section_storage))
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val hasAllFiles = Environment.isExternalStorageManager()
+                val hasAllFiles = permissions.hasAllFilesAccess
                 ExpressiveGroupedCard(
                     position = GroupedCardPosition.TOP,
                     modifier = Modifier.clickable {

@@ -30,7 +30,9 @@ import com.anyshot.app.data.AppThemeMode
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.data.UserPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -407,15 +409,24 @@ class PinnedScreenshotOverlay(
                 uriString = screenshot.uriString,
                 filePath = screenshot.filePath,
                 maxEdgePx = 1280
-            )
-            withContext(Dispatchers.Main) {
-                if (rootView === container && bmp != null) {
-                    loadedBitmap = bmp
-                    imageView.setImageBitmap(bmp)
-                    imageView.post { applyImageMatrix() }
-                } else if (bmp != null && !bmp.isRecycled) {
-                    bmp.recycle()
+            ) ?: return@launch
+            if (!isActive) {
+                if (!bmp.isRecycled) bmp.recycle()
+                return@launch
+            }
+            try {
+                withContext(Dispatchers.Main) {
+                    if (rootView === container) {
+                        loadedBitmap = bmp
+                        imageView.setImageBitmap(bmp)
+                        imageView.post { applyImageMatrix() }
+                    } else if (!bmp.isRecycled) {
+                        bmp.recycle()
+                    }
                 }
+            } catch (e: CancellationException) {
+                if (loadedBitmap !== bmp && !bmp.isRecycled) bmp.recycle()
+                throw e
             }
         }
     }

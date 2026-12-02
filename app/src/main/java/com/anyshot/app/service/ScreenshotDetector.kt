@@ -301,15 +301,17 @@ object ScreenshotDetector {
         repository: ScreenshotRepository,
         limit: Int = 200
     ): Int = withContext(Dispatchers.IO) {
-        val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.DATA,
-            MediaStore.Images.Media.SIZE,
-            MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
-            MediaStore.Images.Media.RELATIVE_PATH
-        )
+        val projection = buildList {
+            add(MediaStore.Images.Media._ID)
+            add(MediaStore.Images.Media.DISPLAY_NAME)
+            add(MediaStore.Images.Media.DATA)
+            add(MediaStore.Images.Media.SIZE)
+            add(MediaStore.Images.Media.DATE_ADDED)
+            add(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Images.Media.RELATIVE_PATH)
+            }
+        }.toTypedArray()
         var imported = 0
         runCatching {
             context.contentResolver.query(
@@ -325,7 +327,9 @@ object ScreenshotDetector {
                 val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
                 val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
                 val bucketCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-                val relCol = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                } else -1
                 while (cursor.moveToNext() && imported < limit) {
                     val id = if (idCol >= 0) cursor.getLong(idCol) else continue
                     val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""

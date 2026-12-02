@@ -379,23 +379,24 @@ fun ScreenshotThumbnail(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 16.dp,
     reqWidth: Int = 280,
-    reqHeight: Int = 360
+    reqHeight: Int = 360,
+    fileSizeBytes: Long = 0L
 ) {
     val context = LocalContext.current
     val modelData = remember(uriString, filePath) {
-        val file = if (filePath.isNotBlank()) File(filePath) else null
         when {
-            file != null && file.exists() && file.canRead() -> file
             uriString.isNotBlank() -> runCatching { Uri.parse(uriString) }.getOrNull()
+            filePath.isNotBlank() -> File(filePath)
             else -> null
         }
     }
-    val imageRequest = remember(modelData, reqWidth, reqHeight) {
+    val imageRequest = remember(modelData, reqWidth, reqHeight, fileSizeBytes) {
         ImageRequest.Builder(context)
             .data(modelData)
             .size(reqWidth, reqHeight)
             .allowRgb565(true)
             .diskCachePolicy(CachePolicy.DISABLED)
+            .memoryCacheKey("${modelData}_${fileSizeBytes}_${reqWidth}x$reqHeight")
             .crossfade(160)
             .build()
     }

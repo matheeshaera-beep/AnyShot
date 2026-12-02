@@ -332,6 +332,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun trashScreenshot(item: ScreenshotEntity) {
+        if (item.status == "TRASHED") {
+            deletePermanently(listOf(item))
+            return
+        }
         viewModelScope.launch {
             val retention = userPreferences.settings.value.trashRetentionDays
             ZeroBatteryEngine.cancelDeletionAlarm(getApplication(), item.id)
@@ -346,6 +350,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun trashMultiple(items: List<ScreenshotEntity>) {
         if (items.isEmpty()) return
+        if (items.all { it.status == "TRASHED" }) {
+            deletePermanently(items)
+            return
+        }
         viewModelScope.launch {
             val retention = userPreferences.settings.value.trashRetentionDays
             items.forEach { ZeroBatteryEngine.cancelDeletionAlarm(getApplication(), it.id) }

@@ -1,34 +1,60 @@
 package com.anyshot.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.app.Activity
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.exifinterface.media.ExifInterface
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -37,36 +63,42 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -79,60 +111,72 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.anyshot.app.R
 import com.anyshot.app.data.CollectionEntity
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
+import com.anyshot.app.service.OcrAndBarcodeEngine
 import com.anyshot.app.service.PiiKind
 import com.anyshot.app.service.PiiRedactionEngine
 import com.anyshot.app.service.ScreenshotActions
-import com.anyshot.app.ui.components.ExpressiveGroupedCard
-import com.anyshot.app.ui.components.ExpressiveMorphChip
 import com.anyshot.app.ui.components.GroupedCardPosition
-import com.anyshot.app.ui.components.StatusPill
+import com.anyshot.app.ui.components.ExpressiveGroupedCard
 import com.anyshot.app.ui.components.formatBytes
-import com.anyshot.app.ui.components.formatCountdown
 import com.anyshot.app.ui.components.formatTimestamp
-import com.anyshot.app.ui.components.zenithBounceClickable
 import com.anyshot.app.ui.editor.EditorActivity
 import com.anyshot.app.ui.theme.AppTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
+import kotlin.math.abs
 
-private val DetailUrlRegex = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+private val DetailEmailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+private val DetailPhoneRegex = Regex("\\+?\\d[\\d\\s()-]{7,16}\\d")
 
-private data class InlineSmartAction(
+private data class SmartChipAction(
     val label: String,
-    val copyValue: String,
-    val isSensitive: Boolean
+    val value: String,
+    val isUrl: Boolean = false,
+    val isSensitive: Boolean = false
 )
 
-private fun extractInlineSmartAction(ocrText: String?): InlineSmartAction? {
+private fun extractSmartChips(ocrText: String?): List<SmartChipAction> {
     val clean = ocrText?.trim().orEmpty()
-    if (clean.isBlank()) return null
-    val otp = PiiRedactionEngine.detectPiiMatches(clean)
-        .firstOrNull { it.kind == PiiKind.OTP_CODE }
-        ?.value
-    if (!otp.isNullOrBlank()) {
-        return InlineSmartAction(label = "Copy code $otp", copyValue = otp, isSensitive = true)
+    if (clean.isBlank()) return emptyList()
+    val chips = mutableListOf<SmartChipAction>()
+
+    OcrAndBarcodeEngine.extractFirstHttpUrl(clean)?.let { url ->
+        val host = OcrAndBarcodeEngine.extractCleanHost(url).take(24)
+        chips.add(SmartChipAction(label = "Open $host", value = url, isUrl = true))
     }
-    val url = DetailUrlRegex.find(clean)?.value
-    if (!url.isNullOrBlank()) {
-        val display = url.removePrefix("https://").removePrefix("http://").take(26)
-        return InlineSmartAction(label = "Copy $display", copyValue = url, isSensitive = false)
+
+    val pii = PiiRedactionEngine.detectPiiMatches(clean)
+    pii.firstOrNull { it.kind == PiiKind.OTP_CODE }?.value?.let { otp ->
+        chips.add(SmartChipAction(label = "Copy code $otp", value = otp, isSensitive = true))
     }
-    val preview = clean.replace(Regex("\\s+"), " ").take(28)
-    val ellipsis = if (clean.length > 28) "…" else ""
-    return InlineSmartAction(label = "Copy \"$preview$ellipsis\"", copyValue = clean, isSensitive = false)
+
+    DetailEmailRegex.find(clean)?.value?.let { email ->
+        chips.add(SmartChipAction(label = "Copy $email", value = email))
+    } ?: DetailPhoneRegex.find(clean)?.value?.trim()?.let { phone ->
+        chips.add(SmartChipAction(label = "Copy $phone", value = phone))
+    }
+
+    chips.add(SmartChipAction(label = "Copy all text", value = clean))
+    return chips.distinctBy { it.value }
 }
 
 private val DetailTimerPresets = listOf(
@@ -143,14 +187,21 @@ private val DetailTimerPresets = listOf(
     1440L to "24h"
 )
 
-/**
- * Calm Zenith screenshot viewer with edge-to-edge inset safety:
- * - Full-height zoomable preview canvas
- * - Expandable pull-up Details sheet for Collection, Note, Extracted Text (OCR), and Auto-Delete Timer
- * - 4 clear bottom actions (Keep, Edit, Share, Delete) protected by WindowInsets.safeDrawing
- * - Compact top-right overflow menu strictly for secondary actions: Pin, Reminder, Private Vault, Share & Delete
- */
-@OptIn(ExperimentalMaterial3Api::class)
+private fun resolveActiveTimerBucketMinutes(screenshot: ScreenshotEntity): Long? {
+    if (screenshot.status != "PENDING" || screenshot.deletionTime <= 0L) return null
+    val remainingMs = screenshot.deletionTime - System.currentTimeMillis()
+    if (remainingMs <= 0L) return null
+    val remainingMins = remainingMs / 60_000L
+    return when {
+        remainingMins <= 2L -> 1L
+        remainingMins <= 10L -> 5L
+        remainingMins <= 30L -> 15L
+        remainingMins <= 120L -> 60L
+        else -> 1440L
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ScreenshotDetailModal(
     screenshot: ScreenshotEntity,
@@ -168,9 +219,14 @@ fun ScreenshotDetailModal(
     onScanOcr: () -> Unit,
     onSaveNote: (String) -> Unit,
     onSelectCollection: (Long?) -> Unit,
+    onCreateCollection: (String) -> Unit = {},
     onSetReminder: (Long?, String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val semantic = AppTheme.semantic
 
     val pagerItems = remember(siblings, screenshot) {
@@ -182,10 +238,19 @@ fun ScreenshotDetailModal(
     val pagerState = rememberPagerState(initialPage = currentIdx) { pagerItems.size }
 
     var activeZoomScale by remember(screenshot.id) { mutableFloatStateOf(1f) }
+    var showChrome by remember { mutableStateOf(true) }
     var noteText by remember(screenshot.id, screenshot.note) { mutableStateOf(screenshot.note.orEmpty()) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showDetailsSheet by remember { mutableStateOf(false) }
     var showReminderSheet by remember(screenshot.id, initialOpenReminder) { mutableStateOf(initialOpenReminder) }
+    var showPermanentDeleteConfirm by remember { mutableStateOf(false) }
+    var showNewCollectionDialog by remember { mutableStateOf(false) }
+    var newCollectionName by remember { mutableStateOf("") }
+    var showFileInfoExpanded by remember { mutableStateOf(true) }
+    var showFullInfoSheet by remember { mutableStateOf(false) }
+
+    val dismissDragY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 110.dp.toPx() }
 
     LaunchedEffect(currentIdx) {
         if (pagerState.currentPage != currentIdx && currentIdx in pagerItems.indices) {
@@ -205,45 +270,131 @@ fun ScreenshotDetailModal(
             }
     }
 
-    val collectionName = remember(screenshot.collectionId, collections) {
-        collections.firstOrNull { it.id == screenshot.collectionId }?.name
+    val activeTimerMinutes = remember(screenshot.id, screenshot.status, screenshot.deletionTime) {
+        resolveActiveTimerBucketMinutes(screenshot)
     }
-    val inlineSmartAction = remember(screenshot.ocrText) {
-        extractInlineSmartAction(screenshot.ocrText)
+    val smartChips = remember(screenshot.ocrText) { extractSmartChips(screenshot.ocrText) }
+
+    var imageDimensions by remember(screenshot.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(screenshot.id, screenshot.filePath, screenshot.uriString) {
+        imageDimensions = withContext(Dispatchers.IO) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                val file = File(screenshot.filePath)
+                if (screenshot.filePath.isNotBlank() && file.exists()) {
+                    BitmapFactory.decodeFile(screenshot.filePath, opts)
+                } else if (screenshot.uriString.isNotBlank()) {
+                    context.contentResolver.openInputStream(Uri.parse(screenshot.uriString))?.use {
+                        BitmapFactory.decodeStream(it, null, opts)
+                    }
+                }
+                if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+            }.getOrNull()
+        }
+    }
+
+    // Hide Android system status bar (battery/clock) & navigation bar in fullscreen mode
+    DisposableEffect(showChrome, view) {
+        val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+        val window = activity?.window
+        val controller = if (window != null) WindowCompat.getInsetsController(window, view) else null
+        if (controller != null) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (!showChrome) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     BackHandler(onBack = onDismiss)
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            containerColor = MaterialTheme.colorScheme.background
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+    val stageAlpha = (1f - (abs(dismissDragY.value) / (dismissThresholdPx * 2.4f))).coerceIn(0.35f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background.copy(alpha = stageAlpha))
+            .pointerInput(activeZoomScale) {
+                if (activeZoomScale <= 1.02f) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (dismissDragY.value > dismissThresholdPx) {
+                                onDismiss()
+                            } else {
+                                scope.launch {
+                                    dismissDragY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 520f))
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                dismissDragY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 520f))
+                            }
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            val next = (dismissDragY.value + dragAmount).coerceAtLeast(0f)
+                            scope.launch { dismissDragY.snapTo(next) }
+                        }
+                    )
+                }
+            }
+    ) {
+        // Top Chrome cleanly ABOVE the image (never covers the screenshot!)
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { -it }),
+            exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { -it })
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                // Clean top header with strictly secondary overflow menu
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("detail_close_btn")
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close))
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = screenshot.sourceAppLabel ?: screenshot.fileName,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = screenshot.sourceAppLabel ?: screenshot.fileName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (pagerItems.size > 1) {
+                                Text(
+                                    text = "${pagerState.currentPage + 1} / ${pagerItems.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         val meta = buildString {
                             append(formatTimestamp(screenshot.capturedTime))
                             if (screenshot.fileSizeBytes > 0L) append(" · ${formatBytes(screenshot.fileSizeBytes)}")
@@ -256,699 +407,815 @@ fun ScreenshotDetailModal(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    IconButton(
+                        onClick = { showFullInfoSheet = true },
+                        modifier = Modifier.testTag("detail_info_btn")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Info,
+                            contentDescription = "Full image info",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Box {
                         IconButton(
                             onClick = { showOverflowMenu = true },
                             modifier = Modifier.testTag("detail_more_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = stringResource(R.string.detail_more_options)
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "More actions",
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            onDismissRequest = { showOverflowMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Pin to screen") },
+                                text = { Text("Remind later") },
                                 leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_hud_pin),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onPinToScreen()
-                                },
-                                modifier = Modifier.testTag("detail_more_pin")
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(if (screenshot.reminderAtMillis != null) "Update reminder" else "Reminder")
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_hud_reminder),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Icon(painterResource(R.drawable.ic_hud_reminder), contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     showOverflowMenu = false
                                     showReminderSheet = true
-                                },
-                                modifier = Modifier.testTag("detail_more_reminder")
+                                }
                             )
                             DropdownMenuItem(
                                 text = {
-                                    Text(if (screenshot.isPrivateVault) "Remove from Private Vault" else "Private Vault")
+                                    Text(if (screenshot.isPrivateVault) "Remove from Private Vault" else "Move to Private Vault")
                                 },
                                 leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_ui_shield),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Icon(painterResource(R.drawable.ic_ui_shield), contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     showOverflowMenu = false
                                     onTogglePrivateVault()
-                                },
-                                modifier = Modifier.testTag("detail_more_private")
+                                }
                             )
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                             DropdownMenuItem(
-                                text = {
-                                    Text("Share & delete", color = semantic.crimson)
-                                },
+                                text = { Text("Share & delete") },
                                 leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_ui_flame),
-                                        contentDescription = null,
-                                        tint = semantic.crimson,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Icon(painterResource(R.drawable.ic_ui_flame), contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     showOverflowMenu = false
                                     onShare(true)
-                                },
-                                modifier = Modifier.testTag("detail_more_share_burn")
+                                }
                             )
                         }
                     }
                 }
+            }
+        }
 
-                // Expansive Swipeable Zoomable Viewer
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-                    contentAlignment = Alignment.Center
+        // Unobstructed image viewing stage strictly between Top Bar and Bottom Bar
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = activeZoomScale <= 1.02f,
+            pageSpacing = 16.dp,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = dismissDragY.value
+                    val s = (1f - (dismissDragY.value / (dismissThresholdPx * 6f))).coerceIn(0.88f, 1f)
+                    scaleX = s
+                    scaleY = s
+                }
+        ) { pageIdx ->
+            val pageShot = pagerItems[pageIdx]
+            ZoomableScreenshotPage(
+                screenshot = pageShot,
+                onTapStage = { showChrome = !showChrome },
+                onScaleChanged = { newScale ->
+                    if (pageIdx == pagerState.currentPage) {
+                        activeZoomScale = newScale
+                    }
+                }
+            )
+        }
+
+        // Bottom Chrome cleanly BELOW the image (never overlaps!)
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it }),
+            exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { it })
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = { showDetailsSheet = true },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("detail_open_details_sheet_btn")
                 ) {
-                    HorizontalPager(
-                        state = pagerState,
-                        userScrollEnabled = activeZoomScale <= 1.05f,
-                        key = { idx -> pagerItems.getOrNull(idx)?.id ?: idx.toLong() },
-                        modifier = Modifier.fillMaxSize()
-                    ) { page ->
-                        val pageItem = pagerItems[page]
-                        ZoomableScreenshotPage(
-                            screenshot = pageItem,
-                            onZoomChanged = { scale ->
-                                if (pageItem.id == screenshot.id) {
-                                    activeZoomScale = scale
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Details, Timer & Text",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ViewerActionButton(
+                            iconRes = R.drawable.ic_hud_copy,
+                            label = "Copy",
+                            onClick = {
+                                scope.launch {
+                                    val uri = withContext(Dispatchers.IO) {
+                                        ScreenshotActions.resolveShareableUri(context, screenshot, stripExif = false)
+                                    }
+                                    if (uri != null) {
+                                        runCatching {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newUri(context.contentResolver, screenshot.fileName, uri))
+                                        }
+                                        Toast.makeText(context, "Copied image to clipboard", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Unable to copy image", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        )
+                        ViewerActionButton(
+                            icon = Icons.Rounded.Edit,
+                            label = "Edit",
+                            onClick = {
+                                ScreenshotActions.openEditor(context, screenshot.id, EditorActivity.MODE_CROP_MARKUP)
+                            }
+                        )
+                        ViewerActionButton(
+                            icon = Icons.Rounded.Share,
+                            label = "Share",
+                            onClick = { onShare(false) },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                Toast.makeText(context, "Share & burn…", Toast.LENGTH_SHORT).show()
+                                onShare(true)
+                            }
+                        )
+                        ViewerActionButton(
+                            iconRes = R.drawable.ic_hud_pin,
+                            label = "Pin",
+                            onClick = onPinToScreen
+                        )
+                        ViewerActionButton(
+                            icon = Icons.Rounded.Delete,
+                            label = if (screenshot.status == "TRASHED") "Erase" else "Delete",
+                            tint = semantic.crimson,
+                            onClick = {
+                                if (screenshot.status == "TRASHED") {
+                                    showPermanentDeleteConfirm = true
+                                } else {
+                                    onTrash()
+                                    onDismiss()
                                 }
                             }
                         )
                     }
-
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (screenshot.status == "PENDING" && screenshot.deletionTime > 0L) {
-                            val now = System.currentTimeMillis()
-                            StatusPill(
-                                label = if (screenshot.deletionTime <= now) {
-                                    "Expired"
-                                } else {
-                                    "Deletes in ${formatCountdown(screenshot.deletionTime, now)}"
-                                },
-                                color = if (screenshot.deletionTime <= now) semantic.crimson else semantic.amber,
-                                bgColor = if (screenshot.deletionTime <= now) MaterialTheme.colorScheme.errorContainer else semantic.amberBg,
-                                mono = true
-                            )
-                        }
-                        if (screenshot.reminderAtMillis != null && screenshot.reminderAtMillis > System.currentTimeMillis()) {
-                            StatusPill(
-                                label = "Reminder · ${formatTimestamp(screenshot.reminderAtMillis)}",
-                                color = semantic.amber,
-                                bgColor = semantic.amberBg
-                            )
-                        }
-                        if (screenshot.isPrivateVault) {
-                            StatusPill(
-                                label = "Private",
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                bgColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        }
-                    }
-
-                    if (inlineSmartAction != null) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(12.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f))
-                                .zenithBounceClickable(
-                                    pressedScale = 0.94f,
-                                    onClick = {
-                                        ScreenshotActions.copyTextToClipboard(
-                                            context = context,
-                                            label = "AnyShot",
-                                            text = inlineSmartAction.copyValue,
-                                            isSensitive = inlineSmartAction.isSensitive
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            if (inlineSmartAction.isSensitive) "Code copied securely" else "Copied to clipboard",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                )
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                .testTag("detail_inline_smart_copy_pill"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_hud_copy),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = inlineSmartAction.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // Pull-up Details Handle (tap or swipe up for Collection, Note, OCR Text & Timer)
-                val detailsSummary = remember(collectionName, screenshot.note, screenshot.ocrText) {
-                    buildList {
-                        if (!collectionName.isNullOrBlank()) add(collectionName)
-                        if (!screenshot.note.isNullOrBlank()) add("Note")
-                        if (!screenshot.ocrText.isNullOrBlank()) add("Text")
-                    }.joinToString(" · ")
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .pointerInput(Unit) {
-                            var accumulatedY = 0f
-                            detectVerticalDragGestures(
-                                onDragStart = { accumulatedY = 0f },
-                                onVerticalDrag = { _, dragAmount ->
-                                    accumulatedY += dragAmount
-                                    if (accumulatedY < -28f) {
-                                        showDetailsSheet = true
-                                        accumulatedY = 0f
-                                    }
-                                }
-                            )
-                        }
-                        .zenithBounceClickable(
-                            pressedScale = 0.97f,
-                            onClick = { showDetailsSheet = true }
-                        )
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .testTag("detail_pullup_handle"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(28.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.outlineVariant)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (detailsSummary.isNotBlank()) "Details · $detailsSummary" else stringResource(R.string.detail_details_handle),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "Open details",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // 5 Crisp Bottom Actions: Keep, Edit, Pin, Share (hold = Share & Delete), Delete
-                val isKept = screenshot.status == "KEPT"
-                val haptic = LocalHapticFeedback.current
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(horizontal = 6.dp, vertical = 8.dp)
-                        .testTag("detail_bottom_bar"),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DetailBottomAction(
-                        icon = Icons.Rounded.CheckCircle,
-                        label = stringResource(if (isKept) R.string.action_kept else R.string.action_keep),
-                        tint = if (isKept) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        bgColor = if (isKept) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        testTag = "detail_keep_btn",
-                        onClick = onKeep
-                    )
-                    DetailBottomAction(
-                        icon = Icons.Rounded.Edit,
-                        label = stringResource(R.string.action_edit),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        bgColor = Color.Transparent,
-                        testTag = "detail_edit_btn",
-                        onClick = { ScreenshotActions.openEditor(context, screenshot.id, EditorActivity.MODE_CROP_MARKUP) }
-                    )
-                    DetailBottomDrawableAction(
-                        iconRes = R.drawable.ic_hud_pin,
-                        label = "Pin",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        bgColor = Color.Transparent,
-                        testTag = "detail_pin_btn",
-                        onClick = onPinToScreen
-                    )
-                    DetailBottomAction(
-                        icon = Icons.Rounded.Share,
-                        label = stringResource(R.string.action_share),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        bgColor = Color.Transparent,
-                        testTag = "detail_share_btn",
-                        onClick = { onShare(false) },
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onShare(true)
-                        }
-                    )
-                    DetailBottomAction(
-                        icon = Icons.Rounded.Delete,
-                        label = stringResource(R.string.action_delete),
-                        tint = semantic.crimson,
-                        bgColor = Color.Transparent,
-                        testTag = "detail_delete_btn",
-                        onClick = {
-                            onTrash()
-                            onDismiss()
-                        }
-                    )
                 }
             }
         }
     }
 
-    // Expandable Pull-up Details Sheet: Collection, Note, Extracted Text (OCR), and Auto-Delete Timer
+    // Permanent Delete Confirm Dialog for TRASHED screenshots
+    if (showPermanentDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPermanentDeleteConfirm = false },
+            title = { Text("Delete permanently?") },
+            text = { Text("This trashed screenshot will be permanently erased and cannot be recovered.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPermanentDeleteConfirm = false
+                        onTrash()
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete permanently")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermanentDeleteConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    // Grouped Material 3 Expressive Details Inspector Sheet
     if (showDetailsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showDetailsSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
             ) {
                 Text(
-                    text = "Details",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    text = "Organize",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
                 )
 
-                // Auto-Delete Timer (computes from System.currentTimeMillis() + duration)
-                ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
-                    Text("Auto-delete timer", style = MaterialTheme.typography.titleSmall)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(end = 8.dp)
-                    ) {
-                        item {
-                            ExpressiveMorphChip(
-                                label = "Keep",
-                                selected = screenshot.status == "KEPT",
-                                onClick = onKeep
+                // Group 1: Tight 2dp grouped stack (Keep/Timer, Collections, Note)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Retention & Auto-Delete Timer",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        }
-                        items(DetailTimerPresets) { (mins, label) ->
-                            ExpressiveMorphChip(
-                                label = label,
-                                selected = false,
-                                selectedContainerColor = semantic.amberBg,
-                                selectedContentColor = semantic.amber,
-                                onClick = { onSetTimer(mins) },
-                                modifier = Modifier.testTag("detail_timer_${mins}m")
-                            )
-                        }
-                    }
-                }
-
-                // Collection Picker
-                ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
-                    Text("Collection", style = MaterialTheme.typography.titleSmall)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(end = 8.dp)
-                    ) {
-                        item {
-                            ExpressiveMorphChip(
-                                label = "None",
-                                selected = screenshot.collectionId == null,
-                                onClick = { onSelectCollection(null) }
-                            )
-                        }
-                        items(collections, key = { it.id }) { col ->
-                            ExpressiveMorphChip(
-                                label = col.name,
-                                selected = screenshot.collectionId == col.id,
-                                onClick = { onSelectCollection(col.id) }
-                            )
-                        }
-                    }
-                }
-
-                // Searchable Note
-                ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
-                    Text("Note", style = MaterialTheme.typography.titleSmall)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = {
-                            noteText = it
-                            onSaveNote(it)
-                        },
-                        placeholder = { Text(stringResource(R.string.detail_note_placeholder)) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("detail_note_input"),
-                        shape = RoundedCornerShape(14.dp),
-                        maxLines = 3
-                    )
-                }
-
-                // Extracted Text (OCR)
-                ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Extracted text", style = MaterialTheme.typography.titleSmall)
-                        Row {
-                            if (!screenshot.ocrText.isNullOrBlank()) {
-                                IconButton(
-                                    onClick = {
-                                        ScreenshotActions.copyTextToClipboard(context, "AnyShot Text", screenshot.ocrText)
-                                        Toast.makeText(context, "Copied text", Toast.LENGTH_SHORT).show()
-                                    },
-                                    modifier = Modifier.testTag("detail_copy_ocr_btn")
-                                ) {
-                                    Icon(painterResource(R.drawable.ic_hud_copy), contentDescription = "Copy text")
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = screenshot.status == "KEPT",
+                                        onClick = onKeep,
+                                        label = { Text("Keep forever") }
+                                    )
+                                }
+                                items(DetailTimerPresets) { (mins, label) ->
+                                    FilterChip(
+                                        selected = activeTimerMinutes == mins,
+                                        onClick = { onSetTimer(mins) },
+                                        label = { Text(label) }
+                                    )
                                 }
                             }
-                            TextButton(
-                                onClick = onScanOcr,
-                                modifier = Modifier.testTag("detail_scan_ocr_btn")
-                            ) {
-                                Text(if (screenshot.ocrText.isNullOrBlank()) "Scan" else "Re-scan")
+                        }
+                    }
+
+                    ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Collection",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = screenshot.collectionId == null,
+                                        onClick = { onSelectCollection(null) },
+                                        label = { Text("None") }
+                                    )
+                                }
+                                items(collections, key = { it.id }) { col ->
+                                    FilterChip(
+                                        selected = screenshot.collectionId == col.id,
+                                        onClick = { onSelectCollection(col.id) },
+                                        label = { Text(col.name) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { showNewCollectionDialog = true },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text("New") }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    val ocr = screenshot.ocrText
-                    if (!ocr.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 180.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(12.dp)
-                                .verticalScroll(rememberScrollState())
+                    ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SelectionContainer {
-                                Text(
-                                    text = ocr,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                            Text(
+                                text = "Note",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = noteText,
+                                    onValueChange = { noteText = it },
+                                    placeholder = { Text("Add a searchable note…") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Button(
+                                    onClick = {
+                                        onSaveNote(noteText)
+                                        Toast.makeText(context, "Note saved", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Text("Save")
+                                }
                             }
                         }
-                    } else {
-                        Text(
-                            text = stringResource(R.string.detail_ocr_empty),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-        }
-    }
+                Spacer(modifier = Modifier.height(16.dp))
 
-    if (showReminderSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showReminderSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Schedule reminder", style = MaterialTheme.typography.titleLarge)
-                val now = System.currentTimeMillis()
-                val tonight = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, 20); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
-                    if (timeInMillis <= now + 15 * 60_000L) add(Calendar.DAY_OF_YEAR, 1)
-                }.timeInMillis
-                val tomorrow = Calendar.getInstance().apply {
-                    add(Calendar.DAY_OF_YEAR, 1); set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
-                }.timeInMillis
-
-                val presets = listOf(
-                    "In 1 hour" to (now + 3_600_000L),
-                    "In 3 hours" to (now + 3 * 3_600_000L),
-                    "Tonight · 8:00 PM" to tonight,
-                    "Tomorrow · 9:00 AM" to tomorrow,
-                    "In 2 days" to (now + 48 * 3_600_000L)
+                Text(
+                    text = "Intelligence & File Info",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    presets.forEachIndexed { idx, (label, at) ->
-                        val pos = when {
-                            idx == 0 -> GroupedCardPosition.TOP
-                            idx == presets.lastIndex -> GroupedCardPosition.BOTTOM
-                            else -> GroupedCardPosition.MIDDLE
-                        }
-                        ExpressiveGroupedCard(
-                            position = pos,
-                            modifier = Modifier.clickable {
-                                onSetReminder(at, label)
-                                showReminderSheet = false
-                            }
+
+                // Group 2: Smart OCR Chips + Collapsible File Metadata
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(label, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    formatTimestamp(at),
+                                    text = "Extracted Text & Smart Actions",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                TextButton(onClick = onScanOcr) {
+                                    Text(if (screenshot.ocrText.isNullOrBlank()) "Scan now" else "Re-scan")
+                                }
+                            }
+
+                            if (smartChips.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    smartChips.forEach { chip ->
+                                        FilterChip(
+                                            selected = chip.isUrl || chip.isSensitive,
+                                            onClick = {
+                                                if (chip.isUrl) {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse(chip.value))
+                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }.onFailure {
+                                                        Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                } else {
+                                                    ScreenshotActions.copyTextToClipboard(
+                                                        context = context,
+                                                        label = "AnyShot",
+                                                        text = chip.value,
+                                                        isSensitive = chip.isSensitive
+                                                    )
+                                                    Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            label = { Text(chip.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            val text = screenshot.ocrText?.trim().orEmpty()
+                            if (text.isNotBlank()) {
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    text = "No text extracted yet. Tap Scan now to detect links, OTP codes, and text offline.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
+
+                    ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showFileInfoExpanded = !showFileInfoExpanded }
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "File Info",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Icon(
+                                    imageVector = if (showFileInfoExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Toggle file info",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (showFileInfoExpanded) {
+                                val dims = imageDimensions?.let { "${it.first} × ${it.second} px" } ?: "Unknown"
+                                FileMetaRow("File", screenshot.fileName)
+                                FileMetaRow("Resolution", dims)
+                                FileMetaRow("Size", formatBytes(screenshot.fileSizeBytes))
+                                FileMetaRow("Source", screenshot.sourceAppLabel ?: "Unknown")
+                                FileMetaRow("Metadata", "Zero-decode EXIF/PNG scrub on share")
+                                if (screenshot.filePath.isNotBlank()) {
+                                    FileMetaRow("Path", screenshot.filePath)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewCollectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewCollectionDialog = false },
+            title = { Text("New collection") },
+            text = {
+                OutlinedTextField(
+                    value = newCollectionName,
+                    onValueChange = { newCollectionName = it },
+                    placeholder = { Text("Receipts, Tickets, Travel…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newCollectionName.isNotBlank()) {
+                            onCreateCollection(newCollectionName.trim())
+                            newCollectionName = ""
+                            showNewCollectionDialog = false
+                        }
+                    },
+                    shape = CircleShape
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewCollectionDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showFullInfoSheet) {
+        val infoSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var exifSummary by remember(screenshot.id) { mutableStateOf("Checking…") }
+        LaunchedEffect(screenshot.id, screenshot.filePath) {
+            exifSummary = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(screenshot.filePath)
+                    if (!file.exists()) return@runCatching "File metadata unavailable"
+                    val exif = ExifInterface(file.absolutePath)
+                    val model = exif.getAttribute(ExifInterface.TAG_MODEL)
+                    val dt = exif.getAttribute(ExifInterface.TAG_DATETIME)
+                    val gps = exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE)
+                    val tags = listOfNotNull(
+                        model?.let { "Device: $it" },
+                        dt?.let { "EXIF date: $it" },
+                        gps?.let { "GPS present" }
+                    )
+                    if (tags.isEmpty()) "Clean (no camera/GPS EXIF tags)" else tags.joinToString(" · ")
+                }.getOrDefault("Clean (scrubbed on share)")
+            }
+        }
+        val collectionTitle = collections.firstOrNull { it.id == screenshot.collectionId }?.name ?: "None"
+        val formatExt = screenshot.fileName.substringAfterLast('.', "png").uppercase()
+        val dimsText = imageDimensions?.let { (w, h) ->
+            val mp = (w.toLong() * h.toLong()) / 1_000_000.0
+            "$w × $h px (%.1f MP)".format(mp)
+        } ?: "Unknown"
+
+        ModalBottomSheet(
+            onDismissRequest = { showFullInfoSheet = false },
+            sheetState = infoSheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Image Info", style = MaterialTheme.typography.titleLarge)
+                FileMetaRow("File name", screenshot.fileName)
+                FileMetaRow("Format", formatExt)
+                FileMetaRow("Resolution", dimsText)
+                FileMetaRow("File size", "${formatBytes(screenshot.fileSizeBytes)} (${screenshot.fileSizeBytes} B)")
+                FileMetaRow("Captured", formatTimestamp(screenshot.capturedTime))
+                FileMetaRow("Source app", screenshot.sourceAppLabel ?: "Unknown")
+                if (!screenshot.sourcePackage.isNullOrBlank()) {
+                    FileMetaRow("Package", screenshot.sourcePackage)
+                }
+                FileMetaRow("Status", if (screenshot.isPrivateVault) "Private Vault" else screenshot.status)
+                FileMetaRow("Collection", collectionTitle)
+                if (screenshot.deletionTime > 0L) {
+                    FileMetaRow("Scheduled delete", formatTimestamp(screenshot.deletionTime))
+                }
+                if (screenshot.reminderAtMillis != null && screenshot.reminderAtMillis > 0L) {
+                    FileMetaRow("Reminder", formatTimestamp(screenshot.reminderAtMillis))
+                }
+                FileMetaRow("Metadata / EXIF", exifSummary)
+                if (screenshot.filePath.isNotBlank()) {
+                    FileMetaRow("Path", screenshot.filePath)
+                }
+                if (screenshot.uriString.isNotBlank()) {
+                    FileMetaRow("URI", screenshot.uriString)
+                }
+            }
+        }
+    }
+
+    if (showReminderSheet) {
+        val reminderSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showReminderSheet = false },
+            sheetState = reminderSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Remind me about this screenshot", style = MaterialTheme.typography.titleMedium)
+                val presets = listOf(
+                    "In 1 hour" to (System.currentTimeMillis() + 3_600_000L),
+                    "In 3 hours" to (System.currentTimeMillis() + 10_800_000L),
+                    "Tomorrow morning (9:00 AM)" to nextMorningNineMillis()
+                )
+                presets.forEach { (label, ts) ->
+                    Surface(
+                        onClick = {
+                            onSetReminder(ts, label)
+                            showReminderSheet = false
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(label, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
                 if (screenshot.reminderAtMillis != null) {
                     TextButton(
                         onClick = {
-                            onSetReminder(null, "")
+                            onSetReminder(null, "Cleared")
                             showReminderSheet = false
                         },
                         modifier = Modifier.align(Alignment.End)
                     ) {
-                        Text("Clear reminder", color = semantic.crimson)
+                        Text("Clear reminder", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DetailBottomAction(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    bgColor: Color,
-    testTag: String,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
-) {
-    val clickMod = if (onLongClick != null) {
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-    } else {
-        Modifier.zenithBounceClickable(pressedScale = 0.92f, onClick = onClick)
-    }
-    Column(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 58.dp, minHeight = 50.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(bgColor)
-            .then(clickMod)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
-            .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+private fun FileMetaRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DetailBottomDrawableAction(
-    iconRes: Int,
+private fun ViewerActionButton(
     label: String,
-    tint: Color,
-    bgColor: Color,
-    testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    icon: ImageVector? = null,
+    @DrawableRes iconRes: Int? = null,
+    tint: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Column(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 58.dp, minHeight = 50.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(bgColor)
-            .zenithBounceClickable(pressedScale = 0.92f, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
-            .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Icon(painter = painterResource(iconRes), contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+        if (icon != null) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        } else if (iconRes != null) {
+            Icon(painterResource(iconRes), contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint
+        )
     }
 }
 
 @Composable
 private fun ZoomableScreenshotPage(
     screenshot: ScreenshotEntity,
-    onZoomChanged: (Float) -> Unit
+    onTapStage: () -> Unit,
+    onScaleChanged: (Float) -> Unit
 ) {
     val context = LocalContext.current
-    var fullBitmap by remember(screenshot.id, screenshot.filePath) { mutableStateOf<Bitmap?>(null) }
-    var isLoadingImg by remember(screenshot.id) { mutableStateOf(true) }
-    var zoomScale by remember(screenshot.id) { mutableFloatStateOf(1f) }
-    var zoomOffset by remember(screenshot.id) { mutableStateOf(Offset.Zero) }
+    var fullBitmap by remember(screenshot.id) { mutableStateOf<Bitmap?>(null) }
+    var isLoading by remember(screenshot.id) { mutableStateOf(true) }
+    var scale by remember(screenshot.id) { mutableFloatStateOf(1f) }
+    var offset by remember(screenshot.id) { mutableStateOf(Offset.Zero) }
 
-    LaunchedEffect(screenshot.id, screenshot.filePath) {
-        isLoadingImg = true
+    LaunchedEffect(screenshot.id, screenshot.uriString, screenshot.filePath) {
+        isLoading = true
         fullBitmap = ThumbnailCache.loadFullBitmap(
             context = context,
             uriString = screenshot.uriString,
             filePath = screenshot.filePath,
             maxEdgePx = 2048
         )
-        isLoadingImg = false
+        isLoading = false
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .pointerInput(screenshot.id) {
                 detectTapGestures(
+                    onTap = { onTapStage() },
                     onDoubleTap = {
-                        val next = if (zoomScale > 1.2f) 1f else 2.4f
-                        zoomScale = next
-                        zoomOffset = Offset.Zero
-                        onZoomChanged(next)
+                        if (scale > 1.05f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.4f
+                        }
+                        onScaleChanged(scale)
                     }
                 )
             }
             .pointerInput(screenshot.id) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    if (zoom != 1f || zoomScale > 1.05f) {
-                        val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
-                        zoomScale = nextScale
-                        zoomOffset = if (nextScale > 1f) zoomOffset + pan else Offset.Zero
-                        onZoomChanged(nextScale)
-                    }
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointerCount = event.changes.count { it.pressed }
+                        if (pointerCount >= 2 || scale > 1.02f) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
+                            scale = nextScale
+                            onScaleChanged(nextScale)
+                            offset = if (nextScale <= 1.02f) {
+                                Offset.Zero
+                            } else {
+                                Offset(offset.x + panChange.x, offset.y + panChange.y)
+                            }
+                            if (pointerCount >= 2 || scale > 1.02f) {
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             },
         contentAlignment = Alignment.Center
     ) {
         val bmp = fullBitmap
-        if (isLoadingImg) {
-            CircularProgressIndicator()
-        } else if (bmp != null) {
-            Image(
-                bitmap = remember(bmp) { bmp.asImageBitmap() },
-                contentDescription = screenshot.fileName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = zoomScale
-                        scaleY = zoomScale
-                        translationX = zoomOffset.x
-                        translationY = zoomOffset.y
-                    }
-            )
-        } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(24.dp)
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_hud_image),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.size(40.dp)
-                )
+        when {
+            isLoading -> CircularProgressIndicator()
+            bmp != null -> {
+                val imgAspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+                    val fitW = if (imgAspect > boxAspect) maxWidth else maxHeight * imgAspect
+                    val fitH = if (imgAspect > boxAspect) maxWidth / imgAspect else maxHeight
+                    val frameShape = RoundedCornerShape(10.dp)
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = screenshot.fileName,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .size(fitW, fitH)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            }
+                            .clip(frameShape)
+                            .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), frameShape)
+                    )
+                }
+            }
+            else -> {
                 Text(
-                    text = stringResource(R.string.detail_missing_image),
+                    text = "Screenshot file unavailable",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
     }
+}
+
+private fun nextMorningNineMillis(): Long {
+    return Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_YEAR, 1)
+        set(Calendar.HOUR_OF_DAY, 9)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
 }

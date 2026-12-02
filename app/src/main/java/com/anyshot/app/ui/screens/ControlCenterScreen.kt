@@ -1,5 +1,11 @@
 package com.anyshot.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -364,7 +370,52 @@ fun ControlCenterScreen(
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             NativeSectionLabel(stringResource(R.string.settings_section_storage))
 
-            ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val hasAllFiles = Environment.isExternalStorageManager()
+                ExpressiveGroupedCard(
+                    position = GroupedCardPosition.TOP,
+                    modifier = Modifier.clickable {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ExpressiveIconBadge(
+                            iconRes = R.drawable.ic_hud_delete,
+                            containerColor = if (hasAllFiles) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = if (hasAllFiles) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Instant delete (All files access)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = if (hasAllFiles) "Active · deletes silently with zero system popups"
+                                    else "Tap to allow deleting screenshots without Android popups",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            ExpressiveGroupedCard(position = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) GroupedCardPosition.MIDDLE else GroupedCardPosition.TOP) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

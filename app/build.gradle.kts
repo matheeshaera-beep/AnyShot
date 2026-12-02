@@ -130,6 +130,7 @@ dependencies {
   implementation(libs.androidx.biometric)
   implementation(libs.androidx.dynamicanimation)
   implementation(libs.coil.compose)
+  compileOnly(project(":xposed-stub"))
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)
   implementation(libs.play.services.mlkit.text.recognition)

@@ -571,6 +571,7 @@ fun DashboardScreen(
             onScanOcr = { viewModel.scanOcrForScreenshot(activeDetailEntity) },
             onSaveNote = { note -> viewModel.updateNote(activeDetailEntity.id, note) },
             onSelectCollection = { colId -> viewModel.assignCollection(listOf(activeDetailEntity.id), colId) },
+            onCreateCollection = { name -> viewModel.createCollection(name) },
             onSetReminder = { ts, label -> viewModel.setReminder(activeDetailEntity.id, ts, label) }
         )
     }

@@ -530,6 +530,16 @@ class OverlayManager(
                 val resetKey = countdownResetToken
                 val paused = isPaused
 
+                LaunchedEffect(activeSlot) {
+                    mainHandler.post {
+                        overlayDialog?.window?.let { win ->
+                            win.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                            win.decorView.requestLayout()
+                        }
+                        rootHost?.requestLayout()
+                    }
+                }
+
                 LaunchedEffect(resetKey) {
                     countdown.snapTo(1f)
                 }

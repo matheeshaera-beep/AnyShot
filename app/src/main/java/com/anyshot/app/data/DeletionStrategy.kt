@@ -47,7 +47,9 @@ object DeletionStrategy {
 
     fun hasLegacyDirectStorageAccess(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager() || PrivilegeBridge.isRootAvailable()
+            return Environment.isExternalStorageManager() ||
+                PrivilegeBridge.isShizukuEnabledAndActive(context) ||
+                PrivilegeBridge.isRootEnabledAndAvailable(context)
         }
         return ContextCompat.checkSelfPermission(
             context,
@@ -256,10 +258,15 @@ object DeletionStrategy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             val deletedExternalIds = mutableListOf<Long>()
             val remainingExternal = mutableListOf<ScreenshotEntity>()
-            val canUsePrivilege = PrivilegeBridge.isShizukuActive(context) || PrivilegeBridge.isRootAvailable()
+            val canUsePrivilege = PrivilegeBridge.isShizukuEnabledAndActive(context) ||
+                PrivilegeBridge.isRootEnabledAndAvailable(context)
 
             for (item in externalItems) {
-                if (canUsePrivilege &&
+                val missingOnDisk = item.filePath.isNotBlank() && !File(item.filePath).exists()
+                if (missingOnDisk) {
+                    cleanupMediaStoreAfterPrivilegedDelete(context, item)
+                    deletedExternalIds.add(item.id)
+                } else if (canUsePrivilege &&
                     item.filePath.isNotBlank() &&
                     PrivilegeBridge.deleteFileSilently(context, item.filePath)
                 ) {
@@ -331,7 +338,8 @@ object DeletionStrategy {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val canUsePrivilege = PrivilegeBridge.isShizukuActive(context) || PrivilegeBridge.isRootAvailable()
+            val canUsePrivilege = PrivilegeBridge.isShizukuEnabledAndActive(context) ||
+                PrivilegeBridge.isRootEnabledAndAvailable(context)
             if (canUsePrivilege &&
                 screenshot.filePath.isNotBlank() &&
                 PrivilegeBridge.deleteFileSilently(context, screenshot.filePath)
@@ -376,11 +384,20 @@ object DeletionStrategy {
 
     fun deleteExternalMediaDirectly(context: Context, screenshot: ScreenshotEntity): Boolean {
         var deleted = false
+        var existedOnDisk = false
         if (screenshot.filePath.isNotBlank()) {
             val file = File(screenshot.filePath)
-            if (file.exists() && file.delete()) {
+            existedOnDisk = file.exists()
+            if (existedOnDisk) {
+                val removed = runCatching { file.delete() }.getOrDefault(false) ||
+                    PrivilegeBridge.deleteFileSilently(context, screenshot.filePath)
+                if (removed || !file.exists()) {
+                    deleted = true
+                    MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+                }
+            } else {
+                // File is already absent on disk — treat as cleanly deleted so no spurious error occurs
                 deleted = true
-                MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
             }
         }
         if (screenshot.uriString.isNotBlank()) {

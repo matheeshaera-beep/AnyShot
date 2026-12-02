@@ -1,7 +1,7 @@
 {
   "name": "AnyShot",
-  "version": "3.7.2",
-  "description": "100% offline Android screenshot vault and direct-window Compose floating action HUD powered by a slimmed native Rust JNI core, featuring pill-only live blur, Apple-grade Liquid Glass, 1-tap Copy Image, QR/URL Open Site indicator, zero-decode JPEG/PNG metadata stripping, BIOMETRIC_STRONG + FLAG_SECURE Private Vault, Editor Replace Original mode, unified Coil caching, lazy ML Kit OCR & QR search, Shizuku/Root silent deletion, and 0% idle battery auto-delete.",
+  "version": "3.8.3",
+  "description": "100% offline Android screenshot vault, unobstructed Material 3 Expressive viewer, 2-tier Studio Editor, and direct-window Liquid Glass floating bar powered by a slimmed native Rust JNI core — featuring 1-tap Copy Image, Edit on first row, QR/URL Open Site indicator, zero-decode JPEG/PNG metadata stripping, BIOMETRIC_STRONG + FLAG_SECURE Private Vault, Silent Capture + optional LSPosed SystemUI hook, instant silent deletion with Trash confirm dialogs, and 0% idle battery.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

@@ -4,9 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
+import android.view.Display
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -22,8 +24,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.anyshot.app.data.DeletionStrategy
+import com.anyshot.app.data.ScreenshotEntity
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.lang.ref.WeakReference
+import kotlin.coroutines.resume
 
 /**
  * Multi-OEM AccessibilityService watchdog that:
@@ -49,6 +58,97 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         @Volatile
         var lastForegroundAppLabel: String? = null
             private set
+
+        /**
+         * Captures a silent screenshot with ZERO SystemUI popup and ZERO shutter sound:
+         * 1. Android 11+ AccessibilityService.takeScreenshot() (no root needed) when connected.
+         * 2. Gated Shizuku/Root screencap fallback ONLY if the user explicitly enabled Shizuku or Root.
+         */
+        suspend fun captureSilentScreenshot(context: Context): Long? {
+            val appContext = context.applicationContext
+            val app = appContext as? ScreenshotApplication ?: return null
+            val now = System.currentTimeMillis()
+            val fileName = "Screenshot_Silent_$now.png"
+            val tmpFile = File(appContext.cacheDir, fileName)
+
+            val captured = try {
+                val svc = instanceRef?.get()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && svc != null) {
+                    val bmp = suspendCancellableCoroutine<Bitmap?> { cont ->
+                        runCatching {
+                            svc.takeScreenshot(
+                                Display.DEFAULT_DISPLAY,
+                                appContext.mainExecutor,
+                                object : TakeScreenshotCallback {
+                                    override fun onSuccess(screenshot: ScreenshotResult) {
+                                        val hwBmp = runCatching {
+                                            Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                                        }.getOrNull()
+                                        runCatching { screenshot.hardwareBuffer.close() }
+                                        if (cont.isActive) cont.resume(hwBmp)
+                                    }
+
+                                    override fun onFailure(errorCode: Int) {
+                                        if (cont.isActive) cont.resume(null)
+                                    }
+                                }
+                            )
+                        }.onFailure {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                    if (bmp != null) {
+                        withContext(Dispatchers.IO) {
+                            FileOutputStream(tmpFile).use { fos ->
+                                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                            }
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
+                        tmpFile.exists() && tmpFile.length() > 0L
+                    } else {
+                        false
+                    }
+                } else {
+                    withContext(Dispatchers.IO) {
+                        PrivilegeBridge.captureScreenSilentlyViaPrivilege(appContext, tmpFile)
+                    }
+                }
+            } catch (_: Throwable) {
+                false
+            }
+
+            if (!captured) {
+                runCatching { tmpFile.delete() }
+                return null
+            }
+
+            return withContext(Dispatchers.IO) {
+                try {
+                    val fileSize = tmpFile.length()
+                    val written = DeletionStrategy.writeFileBackToScreenshotsGallery(appContext, tmpFile, fileName)
+                        ?: return@withContext null
+                    val entity = ScreenshotEntity(
+                        uriString = written.first,
+                        filePath = written.second,
+                        fileName = fileName,
+                        capturedTime = now,
+                        deletionTime = -1L,
+                        status = "PENDING",
+                        fileSizeBytes = fileSize,
+                        sourcePackage = lastForegroundPackage,
+                        sourceAppLabel = lastForegroundAppLabel
+                    )
+                    val id = app.repository.insertScreenshot(entity)
+                    if (id > 0L) {
+                        HudOverlayController.showHud(appContext, id)
+                        id
+                    } else null
+                } finally {
+                    runCatching { tmpFile.delete() }
+                }
+            }
+        }
 
         private val DEDICATED_SCREENSHOT_PKG_KEYWORDS = listOf(
             "smartcapture",
@@ -264,6 +364,8 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         val app = application as? ScreenshotApplication ?: return
         val settings = app.userPreferences.settings.value
         if (!settings.suppressSystemPopup) return
+        // Strict single-engine mutual exclusion: if Root or Shizuku is enabled, NEVER run Accessibility swipe!
+        if (settings.useRootAccess || settings.useShizukuAccess) return
         if (!forceRestart && activeSweepJob?.isActive == true) return
 
         activeSweepJob?.cancel()
@@ -365,7 +467,7 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             val cx = rect.centerX().coerceIn(24, screenW - 24)
             val cy = rect.centerY().coerceIn(24, screenH - 24)
             scope.launch(Dispatchers.IO) {
-                PrivilegeBridge.dismissPreviewSwipeViaRoot(cx, cy, 8, cy)
+                PrivilegeBridge.dismissPreviewSwipePrivileged(applicationContext, cx, cy, 8, cy)
             }
         }
     }

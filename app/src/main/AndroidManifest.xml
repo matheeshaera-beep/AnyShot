@@ -98,17 +98,19 @@
                 android:resource="@xml/screenshot_suppressor_config" />
         </service>
 
-        <!-- Quick Settings Tile for 1-tap Pause / Resume -->
-        <service
-            android:name=".service.AnyShotTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_hud_ocr"
-            android:label="@string/qs_tile_label"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
+        <!-- Optional LSPosed/Xposed SystemUI hook metadata (inert unless enabled in LSPosed for com.android.systemui) -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="Optionally suppresses the stock Android SystemUI screenshot preview shelf so AnyShot's Liquid Glass bar appears cleanly." />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="93" />
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/xposed_scope" />
 
         <!-- Scheduled Auto-Deletions & Trash Purge Receiver -->
         <receiver

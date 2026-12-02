@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -147,6 +148,8 @@ fun VaultScreen(
 
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
+    var showEmptyTrashConfirmDialog by remember { mutableStateOf(false) }
+    var pendingPermanentDeleteItems by remember { mutableStateOf<List<ScreenshotEntity>>(emptyList()) }
     var showMoveCollectionDialog by remember { mutableStateOf(false) }
     var newCollectionName by remember { mutableStateOf("") }
 
@@ -283,8 +286,12 @@ fun VaultScreen(
                     }
                     IconButton(
                         onClick = {
-                            onTrashMultiple(selectedEntities)
-                            selectedIds.clear()
+                            if (activeFilter == VaultFilter.TRASH || selectedEntities.any { it.status == "TRASHED" }) {
+                                pendingPermanentDeleteItems = selectedEntities
+                            } else {
+                                onTrashMultiple(selectedEntities)
+                                selectedIds.clear()
+                            }
                         },
                         modifier = Modifier.testTag("multi_delete_btn")
                     ) {
@@ -463,7 +470,7 @@ fun VaultScreen(
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
                 TextButton(
-                    onClick = onEmptyTrash,
+                    onClick = { showEmptyTrashConfirmDialog = true },
                     modifier = Modifier.testTag("empty_trash_btn")
                 ) {
                     Text(stringResource(R.string.action_empty_trash), color = MaterialTheme.colorScheme.error)
@@ -739,6 +746,76 @@ fun VaultScreen(
                 }
             }
         }
+    }
+
+    if (showEmptyTrashConfirmDialog) {
+        val count = uiState.trashedScreenshots.size
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirmDialog = false },
+            title = { Text("Empty Trash permanently?") },
+            text = {
+                Text(
+                    "Permanently delete $count trashed screenshot${if (count == 1) "" else "s"}? This cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEmptyTrashConfirmDialog = false
+                        onEmptyTrash()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_empty_trash_btn")
+                ) {
+                    Text("Delete permanently")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirmDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (pendingPermanentDeleteItems.isNotEmpty()) {
+        val itemsToDelete = pendingPermanentDeleteItems
+        val count = itemsToDelete.size
+        AlertDialog(
+            onDismissRequest = { pendingPermanentDeleteItems = emptyList() },
+            title = { Text("Delete permanently?") },
+            text = {
+                Text(
+                    "Permanently delete $count trashed screenshot${if (count == 1) "" else "s"}? This cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingPermanentDeleteItems = emptyList()
+                        onTrashMultiple(itemsToDelete)
+                        selectedIds.clear()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_permanent_delete_btn")
+                ) {
+                    Text("Delete permanently")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPermanentDeleteItems = emptyList() }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 
     if (showNewCollectionDialog) {

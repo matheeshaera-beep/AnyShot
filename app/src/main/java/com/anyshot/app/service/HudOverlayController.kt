@@ -188,14 +188,16 @@ object HudOverlayController {
     ) {
         val settings = app.userPreferences.settings.value
         if (settings.suppressSystemPopup) {
-            val swept = ScreenshotPopupSuppressorService.requestImmediateSweep()
-            if ((settings.useShizukuAccess || settings.useRootAccess) && !swept) {
+            // Strict single-engine mutual exclusion: Root ONLY -> Shizuku ONLY -> Accessibility ONLY
+            if (settings.useRootAccess || settings.useShizukuAccess) {
                 val dm = appContext.resources.displayMetrics
                 val cx = (dm.widthPixels * 0.12f).toInt()
                 val cy = (dm.heightPixels * 0.81f).toInt()
                 ioScope.launch {
                     PrivilegeBridge.dismissPreviewSwipePrivileged(appContext, cx, cy, 4, cy)
                 }
+            } else {
+                ScreenshotPopupSuppressorService.requestImmediateSweep()
             }
         }
 

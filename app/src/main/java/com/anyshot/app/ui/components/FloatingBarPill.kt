@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateColorAsState
@@ -611,8 +612,8 @@ fun FloatingBarPill(
             AnimatedContent(
                 targetState = activeSlot,
                 transitionSpec = {
-                    (fadeIn(tween(120)) + scaleIn(initialScale = 0.96f, animationSpec = spring(0.84f, 520f))) togetherWith
-                        fadeOut(tween(80))
+                    ((fadeIn(tween(120)) + scaleIn(initialScale = 0.96f, animationSpec = spring(0.84f, 520f))) togetherWith
+                        fadeOut(tween(80))).using(SizeTransform(clip = false))
                 },
                 label = "hud_slot"
             ) { slot ->
@@ -642,15 +643,15 @@ fun FloatingBarPill(
                                 onClick = onOpenTimer
                             )
                             HudActionPod(
-                                iconRes = R.drawable.ic_hud_ocr,
-                                desc = "OCR Copy Text",
+                                iconRes = R.drawable.ic_hud_edit,
+                                desc = "Edit",
                                 bg = neutralPodBg,
                                 borderColor = podBorderColor,
                                 tint = neutralInk,
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onRunOcr
+                                onClick = onEdit
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_copy,
@@ -758,8 +759,8 @@ fun FloatingBarPill(
 
                     FloatingBarSlot.MORE -> {
                         val tools: @Composable () -> Unit = {
+                            HudActionPod(R.drawable.ic_hud_ocr, "OCR Copy Text", neutralPodBg, podBorderColor, neutralInk, podSize, iconSize, podCorner, onRunOcr)
                             HudActionPod(R.drawable.ic_hud_pin, "Pin", neutralPodBg, podBorderColor, neutralInk, podSize, iconSize, podCorner, onPin)
-                            HudActionPod(R.drawable.ic_hud_edit, "Edit", neutralPodBg, podBorderColor, neutralInk, podSize, iconSize, podCorner, onEdit)
                             HudActionPod(R.drawable.ic_hud_blur, "Redact", neutralPodBg, podBorderColor, neutralInk, podSize, iconSize, podCorner, onSmartRedact)
                             HudActionPod(R.drawable.ic_ui_flame, "Share & Burn", deletePodBg, podBorderColor, deleteInk, podSize, iconSize, podCorner, onShareAndBurn)
                             HudActionPod(R.drawable.ic_hud_reminder, "Remind", neutralPodBg, podBorderColor, neutralInk, podSize, iconSize, podCorner, onReminder)
@@ -773,65 +774,94 @@ fun FloatingBarPill(
                     }
 
                     FloatingBarSlot.OCR_RESULT -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(neutralPodBg)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                        if (isVertical) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy((6f * scale).dp)
                             ) {
-                                Text(
-                                    text = ocrSummaryText,
-                                    color = neutralInk,
-                                    fontSize = (12.5f * scale).sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                HudActionPod(R.drawable.ic_hud_check, "Copied", keepPodBg, podBorderColor, keepInk, podSize, iconSize, podCorner, onBackToMain)
+                                HudActionPod(R.drawable.ic_hud_delete, "Delete", deletePodBg, podBorderColor, deleteInk, podSize, iconSize, podCorner, onDelete)
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(deletePodBg)
-                                    .clickable(onClick = onDelete)
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             ) {
-                                Text("Delete", color = deleteInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(neutralPodBg)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = ocrSummaryText,
+                                        color = neutralInk,
+                                        fontSize = (12.5f * scale).sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(deletePodBg)
+                                        .clickable(onClick = onDelete)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text("Delete", color = deleteInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
 
                     FloatingBarSlot.UNDO_TRASH -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(neutralPodBg)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                        if (isVertical) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy((6f * scale).dp)
                             ) {
-                                Text(
-                                    text = "Deleted",
-                                    color = neutralInk,
-                                    fontSize = (12.5f * scale).sp,
-                                    fontWeight = FontWeight.SemiBold
+                                HudActionPod(
+                                    iconRes = R.drawable.ic_hud_undo,
+                                    desc = "Undo delete",
+                                    bg = keepPodBg,
+                                    borderColor = podBorderColor,
+                                    tint = keepInk,
+                                    size = podSize,
+                                    iconSize = iconSize,
+                                    corner = podCorner,
+                                    onClick = onUndoDelete
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(keepPodBg)
-                                    .clickable(onClick = onUndoDelete)
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp)
                             ) {
-                                Text("Undo", color = keepInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(neutralPodBg)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Deleted",
+                                        color = neutralInk,
+                                        fontSize = (12.5f * scale).sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(keepPodBg)
+                                        .clickable(onClick = onUndoDelete)
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text("Undo", color = keepInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }

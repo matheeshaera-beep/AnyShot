@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "AnyShot"
 
-include(":app")
+include(":app", ":xposed-stub")

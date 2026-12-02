@@ -3,7 +3,7 @@
 # AnyShot
 **100% Offline Android Screenshot Vault and Floating Action Bar (Powered by Rust)**
 
-[![Version](https://img.shields.io/badge/Version-3.7.2-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.7.2)
+[![Version](https://img.shields.io/badge/Version-3.8.3-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.8.3)
 [![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-green.svg)]()
 [![Core](https://img.shields.io/badge/Core-Rust%20%2B%20Kotlin-orange.svg)]()
 [![Size](https://img.shields.io/badge/Size-~5.9MB-purple.svg)]()
@@ -51,7 +51,7 @@
 
 ## Quick Start
 
-1. Download `AnyShot-v3.7.2.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
+1. Download `AnyShot-v3.8.3.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
 2. Grant **Photos / Media** and **Display Over Other Apps** during setup.
 3. Take a screenshot. The floating bar appears right away so you can act on it in one tap.
 4. *(Optional)* Tune backdrop styles, auto-hide timing, and Root/Shizuku in **Settings**, or set default timers and Per-App Rules in **Rules**.
@@ -114,7 +114,7 @@ KEYSTORE_PATH=/path/to/anyshot-release.jks \
 STORE_PASSWORD=... \
 KEY_ALIAS=upload \
 KEY_PASSWORD=... \
-gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.7.2
+gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.8.3
 ```
 
 ### GitHub Actions Release Signing

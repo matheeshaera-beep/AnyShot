@@ -51,6 +51,7 @@ fun OnboardingSheet(
     onOpenOverlayPermission: () -> Unit,
     onRequestNotificationsPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onRequestUnrestrictedBattery: () -> Unit = {},
     onPreviewBar: () -> Unit,
     onFinish: () -> Unit
 ) {
@@ -117,7 +118,7 @@ fun OnboardingSheet(
                 )
 
                 SetupStepCard(
-                    position = GroupedCardPosition.BOTTOM,
+                    position = GroupedCardPosition.MIDDLE,
                     iconRes = R.drawable.ic_ui_visibility_off,
                     title = stringResource(R.string.setup_step_accessibility_title),
                     body = stringResource(R.string.setup_step_accessibility_body),
@@ -126,6 +127,18 @@ fun OnboardingSheet(
                     optional = true,
                     testTag = "setup_accessibility_btn",
                     onAction = onOpenAccessibilitySettings
+                )
+
+                SetupStepCard(
+                    position = GroupedCardPosition.BOTTOM,
+                    iconRes = R.drawable.ic_ui_shield,
+                    title = stringResource(R.string.setup_step_battery_title),
+                    body = stringResource(R.string.setup_step_battery_body),
+                    granted = permissions.hasUnrestrictedBattery,
+                    actionLabel = "Allow",
+                    optional = true,
+                    testTag = "setup_battery_btn",
+                    onAction = onRequestUnrestrictedBattery
                 )
             }
 

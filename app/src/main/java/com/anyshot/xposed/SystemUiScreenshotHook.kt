@@ -1,5 +1,8 @@
 package com.anyshot.xposed
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -111,9 +114,13 @@ class SystemUiScreenshotHook : IXposedHookLoadPackage {
                             XposedBridge.log(t)
                         }
                     }
+
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        notifyAnyShotSaved(resolveContextField(param.thisObject), null)
+                    }
                 }
             )
-            if (unhooks.isNotEmpty()) {
+                            if (unhooks.isNotEmpty()) {
                 XposedBridge.log("$TAG: hooked $TAKE_SCREENSHOT_EXECUTOR_IMPL#$DISPATCH_TO_CONTROLLER_METHOD (${unhooks.size} method(s))")
                 true
             } else {
@@ -185,7 +192,15 @@ class SystemUiScreenshotHook : IXposedHookLoadPackage {
                                 null
                             }
 
-                            val onSaved = Consumer<Any?> {
+                            val onSaved = Consumer<Any?> { savedResult ->
+                                val savedUri = savedResult?.let {
+                                    try {
+                                        XposedHelpers.getObjectField(it, "uri") as? Uri
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                }
+                                notifyAnyShotSaved(resolveContextField(controller), savedUri)
                                 val finishAction = Runnable {
                                     try {
                                         finishDismissMethod?.invoke(controller)
@@ -303,6 +318,56 @@ class SystemUiScreenshotHook : IXposedHookLoadPackage {
         return null
     }
 
+    private fun resolveContextField(target: Any?): Context? {
+        if (target == null) return null
+        for (name in arrayOf("context", "mContext")) {
+            try {
+                val value = XposedHelpers.getObjectField(target, name) as? Context
+                if (value != null) return value
+            } catch (_: Throwable) {
+            }
+        }
+        var current: Class<*>? = target.javaClass
+        while (current != null && current != Any::class.java) {
+            for (field in current.declaredFields) {
+                if (Context::class.java.isAssignableFrom(field.type)) {
+                    try {
+                        field.isAccessible = true
+                        val value = field.get(target) as? Context
+                        if (value != null) return value
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            current = current.superclass
+        }
+        return null
+    }
+
+    private fun notifyAnyShotSaved(context: Context?, savedUri: Uri?) {
+        val ctx = context?.applicationContext ?: context ?: return
+        val pm = ctx.packageManager
+        for (pkg in arrayOf(ANYSHOT_PACKAGE, ANYSHOT_DEBUG_PACKAGE)) {
+            try {
+                pm.getPackageInfo(pkg, 0)
+            } catch (_: Throwable) {
+                continue
+            }
+            try {
+                val intent = Intent(ACTION_HOOK_SCREENSHOT_SAVED).apply {
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                    if (savedUri != null) {
+                        putExtra(EXTRA_HOOK_HINT_URI, savedUri.toString())
+                    }
+                }
+                ctx.sendBroadcast(intent)
+            } catch (t: Throwable) {
+                XposedBridge.log("$TAG: failed to notify $pkg: ${t.message}")
+            }
+        }
+    }
+
     private fun hasFieldInHierarchy(clazz: Class<*>, fieldName: String): Boolean {
         var current: Class<*>? = clazz
         while (current != null && current != Any::class.java) {
@@ -317,6 +382,8 @@ class SystemUiScreenshotHook : IXposedHookLoadPackage {
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private const val ANYSHOT_PACKAGE = "com.anyshot.app"
         private const val ANYSHOT_DEBUG_PACKAGE = "com.anyshot.app.debug"
+        private const val ACTION_HOOK_SCREENSHOT_SAVED = "com.anyshot.app.action.HOOK_SCREENSHOT_SAVED"
+        private const val EXTRA_HOOK_HINT_URI = "extra_hook_hint_uri"
         private const val TAKE_SCREENSHOT_EXECUTOR_IMPL =
             "com.android.systemui.screenshot.TakeScreenshotExecutorImpl"
         private const val DISPATCH_TO_CONTROLLER_METHOD = "dispatchToController"

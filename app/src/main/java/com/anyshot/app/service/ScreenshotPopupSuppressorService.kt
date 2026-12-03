@@ -4,10 +4,17 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.Display
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
@@ -45,10 +52,14 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var activeSweepJob: Job? = null
     private var fastHandoffJob: Job? = null
+    private var mediaObserverJob: Job? = null
+    private var mediaContentObserver: ContentObserver? = null
     private var lastVerifiedClearTime = 0L
     private var lastGestureDispatchTime = 0L
+    private var lastWatcherAuditElapsedMs = 0L
 
     companion object {
+        private const val WATCHER_AUDIT_INTERVAL_MS = 6L * 60L * 60L * 1000L
         private var instanceRef: WeakReference<ScreenshotPopupSuppressorService>? = null
 
         fun activeService(): ScreenshotPopupSuppressorService? = instanceRef?.get()
@@ -215,6 +226,77 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
         _isServiceConnected.value = true
+        registerMediaObserver()
+        auditWatcherIfNeeded(force = true)
+    }
+
+    private fun registerMediaObserver() {
+        if (mediaContentObserver != null) return
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                val app = application as? ScreenshotApplication ?: return
+                if (!app.userPreferences.settings.value.monitorArmed) return
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm != null && !pm.isInteractive) return
+                triggerMediaObserverHandoff(app, uri)
+            }
+        }
+        runCatching {
+            contentResolver.registerContentObserver(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                observer
+            )
+            mediaContentObserver = observer
+        }
+    }
+
+    private fun unregisterMediaObserver() {
+        mediaObserverJob?.cancel()
+        mediaObserverJob = null
+        mediaContentObserver?.let { observer ->
+            runCatching { contentResolver.unregisterContentObserver(observer) }
+        }
+        mediaContentObserver = null
+    }
+
+    private fun triggerMediaObserverHandoff(app: ScreenshotApplication, hintUri: Uri?) {
+        if (mediaObserverJob?.isActive == true) return
+        mediaObserverJob = scope.launch {
+            val detected = ScreenshotDetector.detectAndRecordNewestScreenshot(
+                context = applicationContext,
+                repository = app.repository,
+                userPreferences = app.userPreferences,
+                hintUri = hintUri
+            )
+            if (detected != null && detected.shouldShowHud) {
+                val settings = app.userPreferences.settings.value
+                val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                    Settings.canDrawOverlays(applicationContext) ||
+                    activeService() != null
+                if (settings.overlayEnabled && canOverlay) {
+                    HudOverlayController.showHudSuspending(applicationContext, detected.entity.id)
+                } else {
+                    ScreenshotMonitorService.postHeadsUpNotification(applicationContext, detected.entity)
+                }
+            }
+        }
+    }
+
+    private fun auditWatcherIfNeeded(force: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastWatcherAuditElapsedMs > 0L &&
+            (now - lastWatcherAuditElapsedMs) < WATCHER_AUDIT_INTERVAL_MS
+        ) {
+            return
+        }
+        lastWatcherAuditElapsedMs = now
+        val app = application as? ScreenshotApplication ?: return
+        if (app.userPreferences.settings.value.monitorArmed &&
+            !ZeroBatteryEngine.refreshArmedState(applicationContext)
+        ) {
+            ZeroBatteryEngine.armZeroBatteryWatcher(applicationContext)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -243,6 +325,7 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         }
 
         if (!settings.monitorArmed) return
+        auditWatcherIfNeeded(force = false)
 
         val shouldSuppress = settings.suppressSystemPopup
         if (!shouldSuppress && !settings.overlayEnabled) return
@@ -563,12 +646,14 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         _isServiceConnected.value = false
         instanceRef?.clear()
+        unregisterMediaObserver()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         _isServiceConnected.value = false
         instanceRef?.clear()
+        unregisterMediaObserver()
         scope.cancel()
         super.onDestroy()
     }

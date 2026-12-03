@@ -1,6 +1,7 @@
 package com.anyshot.app
 
 import com.anyshot.app.service.ScreenshotPopupSuppressorService
+import com.anyshot.app.service.ZeroBatteryEngine
 import com.anyshot.app.ui.DashboardViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,5 +87,16 @@ class UpgradeRegressionTest {
                 defaultLauncherPackage = "com.google.android.apps.nexuslauncher"
             )
         )
+    }
+
+    @Test
+    fun zeroBatteryEngineHookActionAndAlternatingJobIds() {
+        assertEquals(
+            "com.anyshot.app.action.HOOK_SCREENSHOT_SAVED",
+            ZeroBatteryEngine.ACTION_HOOK_SCREENSHOT_SAVED
+        )
+        assertEquals("extra_hook_hint_uri", ZeroBatteryEngine.EXTRA_HOOK_HINT_URI)
+        assertEquals(4108, ZeroBatteryEngine.alternateTriggerJobId(4107))
+        assertEquals(4107, ZeroBatteryEngine.alternateTriggerJobId(4108))
     }
 }

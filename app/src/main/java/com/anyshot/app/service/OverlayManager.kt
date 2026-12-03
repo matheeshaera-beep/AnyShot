@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -166,6 +167,7 @@ class OverlayManager(
     private var overlayDialog: Dialog? = null
     private var blurBoundsDrawable: GradientDrawable? = null
     private var crossWindowBlurListener: Consumer<Boolean>? = null
+    private var blurListenerWm: WindowManager? = null
     private var rootHost: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
@@ -173,10 +175,14 @@ class OverlayManager(
     private var urlScanJob: Job? = null
     private var activeAnimator: ValueAnimator? = null
     private var isClosing = false
+    private var lastBlurSyncW = -1
+    private var lastBlurSyncH = -1
+    private var lastBlurSyncCornerPx = -1f
 
     // Reactive Compose state for single-window rapid-fire retargeting (no window teardown/flicker)
     private var activeScreenshot by mutableStateOf<ScreenshotEntity?>(null)
     private var activeThumbnail by mutableStateOf<ImageBitmap?>(null)
+    private var activeBackdropBitmap by mutableStateOf<Bitmap?>(null)
     private var detectedActionableUrl by mutableStateOf<String?>(null)
     private var activeSlot by mutableStateOf(FloatingBarSlot.MAIN)
     private var ocrSummaryText by mutableStateOf("Copied")
@@ -184,6 +190,8 @@ class OverlayManager(
     private var isRepositioning by mutableStateOf(false)
     private var isDraggingOrMoving by mutableStateOf(false)
     private var overlayContentAlpha by mutableFloatStateOf(0f)
+    private var enterTranslationX by mutableFloatStateOf(0f)
+    private var enterTranslationY by mutableFloatStateOf(0f)
     private var liveCrossWindowBlurEnabled by mutableStateOf(false)
     private var countdownResetToken by mutableIntStateOf(0)
     private var activeTimeoutMs by mutableLongStateOf(5_000L)
@@ -218,6 +226,7 @@ class OverlayManager(
         isClosing = false
         activeScreenshot = screenshot
         activeThumbnail = null
+        activeBackdropBitmap = null
         detectedActionableUrl = null
         activeSlot = FloatingBarSlot.MAIN
         ocrSummaryText = "Copied"
@@ -225,6 +234,11 @@ class OverlayManager(
         isRepositioning = false
         isDraggingOrMoving = false
         overlayContentAlpha = 0f
+        enterTranslationX = 0f
+        enterTranslationY = 0f
+        lastBlurSyncW = -1
+        lastBlurSyncH = -1
+        lastBlurSyncCornerPx = -1f
         activeTimeoutMs = settings.hudTimeoutMillis.coerceAtLeast(0L)
         countdownResetToken++
 
@@ -349,9 +363,6 @@ class OverlayManager(
         val styleSpec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle)
         val wantsWindowBlur = settings.hudBackdropStyle != HudBackdropStyle.SOLID &&
             styleSpec.effectiveBlurDp(1.0f) > 0.5f
-        val crossWindowBlurActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            wantsWindowBlur &&
-            runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
 
         val gestureHost = object : FrameLayout(context) {
             private var downRawX = 0f
@@ -539,6 +550,24 @@ class OverlayManager(
                             win.decorView.requestLayout()
                         }
                         rootHost?.requestLayout()
+                        mainHandler.post {
+                            val host = rootHost ?: return@post
+                            val win = overlayDialog?.window ?: return@post
+                            if (host.width > 0 && host.height > 0) {
+                                val curScale = userPreferences.settings.value.hudScale.coerceIn(
+                                    UserPreferences.MIN_HUD_SCALE, UserPreferences.MAX_HUD_SCALE
+                                )
+                                val corner = minOf(((15f * curScale) + (9f * curScale)) * density, minOf(host.width, host.height) * 0.5f)
+                                blurBoundsDrawable?.cornerRadius = corner
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    win.setBackgroundDrawable(blurBoundsDrawable)
+                                    val blurPx = if (liveCrossWindowBlurEnabled && wantsWindowBlur) {
+                                        (styleSpec.effectiveBlurDp(1.0f) * density).roundToInt().coerceIn(12, 84)
+                                    } else 0
+                                    runCatching { win.setBackgroundBlurRadius(blurPx) }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -568,7 +597,7 @@ class OverlayManager(
                         backdropStyle = curSettings.hudBackdropStyle,
                         blurStrength = 1.0f,
                         thumbnail = activeThumbnail,
-                        screenBackdropBitmap = null,
+                        screenBackdropBitmap = activeBackdropBitmap,
                         windowX = liveWinX,
                         windowY = liveWinY,
                         screenWidthPx = metrics.screenWidth,
@@ -581,8 +610,12 @@ class OverlayManager(
                         isRepositioning = isRepositioning,
                         backdropLuminance = null,
                         hasWindowBlurBehind = liveCrossWindowBlurEnabled,
-                        useHybridAgslBackdrop = false,
-                        modifier = Modifier.graphicsLayer { alpha = overlayContentAlpha },
+                        useHybridAgslBackdrop = !liveCrossWindowBlurEnabled && !isDraggingOrMoving && activeBackdropBitmap != null,
+                        modifier = Modifier.graphicsLayer {
+                            translationX = enterTranslationX
+                            translationY = enterTranslationY
+                            alpha = overlayContentAlpha
+                        },
                         onOpenViewer = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.OpenViewer) },
                         onKeep = { animateOffScreenAndClose(FloatingBarDismissDirection.NONE, OverlayAction.KeepForever) },
                         onOpenTimer = {
@@ -657,11 +690,6 @@ class OverlayManager(
         restX = rx
         restY = ry
         val offPad = (40f * density).roundToInt()
-        val (enterStartX, enterStartY) = when (hudPos) {
-            HudPosition.TOP_ISLAND -> restX to (-measuredH - offPad)
-            HudPosition.RIGHT_VERTICAL -> (metrics.screenWidth + offPad) to restY
-            HudPosition.BOTTOM_DOCK -> restX to (metrics.screenHeight + offPad)
-        }
 
         @Suppress("DEPRECATION")
         val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -678,19 +706,25 @@ class OverlayManager(
             setColor(Color.TRANSPARENT)
         }
         blurBoundsDrawable = pillDrawable
-        liveCrossWindowBlurEnabled = crossWindowBlurActive
 
-        fun applyDialogBlurRadius(targetWin: Window, enabled: Boolean) {
+        fun syncWindowBlur(targetWin: Window, enabled: Boolean, cornerPx: Float) {
+            blurBoundsDrawable?.cornerRadius = cornerPx
+            targetWin.setBackgroundDrawable(blurBoundsDrawable)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val fixedBlurPx = if (enabled && wantsWindowBlur) {
                     (styleSpec.effectiveBlurDp(1.0f) * density).roundToInt().coerceIn(12, 84)
                 } else 0
                 runCatching { targetWin.setBackgroundBlurRadius(fixedBlurPx) }
+                    .onFailure { Log.w("AnyShotOverlay", "setBackgroundBlurRadius($fixedBlurPx) failed: ${it.message}") }
             }
         }
 
-        fun createConfiguredDialog(hostCtx: Context, overlayType: Int): Dialog? {
+        fun createConfiguredDialog(hostCtx: Context, overlayType: Int): Triple<Dialog, WindowManager, Boolean>? {
             (gestureHost.parent as? ViewGroup)?.removeView(gestureHost)
+            val hostWm = (hostCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: windowManager
+            val hostBlurActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                wantsWindowBlur &&
+                runCatching { hostWm.isCrossWindowBlurEnabled }.getOrDefault(false)
             val themedContext = ContextThemeWrapper(hostCtx, R.style.Theme_AnyShot_OverlayDialog)
             val dlg = Dialog(themedContext, R.style.Theme_AnyShot_OverlayDialog).apply {
                 requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -705,18 +739,16 @@ class OverlayManager(
             win.setType(overlayType)
             win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             win.setDimAmount(0f)
-            win.setBackgroundDrawable(pillDrawable)
-            applyDialogBlurRadius(win, crossWindowBlurActive)
             win.setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
             val lp = win.attributes.apply {
                 type = overlayType
-                flags = baseFlags
+                flags = (flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()) or baseFlags
                 format = PixelFormat.TRANSLUCENT
                 width = WindowManager.LayoutParams.WRAP_CONTENT
                 height = WindowManager.LayoutParams.WRAP_CONTENT
                 gravity = Gravity.TOP or Gravity.START
-                x = enterStartX
-                y = enterStartY
+                x = restX
+                y = restY
                 dimAmount = 0f
                 // Keep WindowManager alpha = 1f permanently so SurfaceFlinger never drops/flickers blur
                 alpha = 1f
@@ -724,7 +756,8 @@ class OverlayManager(
             }
             win.attributes = lp
             layoutParams = lp
-            return dlg
+            syncWindowBlur(win, hostBlurActive, exactPillCornerPx)
+            return Triple(dlg, hostWm, hostBlurActive)
         }
 
         val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -735,7 +768,7 @@ class OverlayManager(
         }
 
         val a11yService = ScreenshotPopupSuppressorService.activeService()
-        val dialog = if (a11yService != null) {
+        var activeBundle = if (a11yService != null) {
             createConfiguredDialog(a11yService, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
                 ?: createConfiguredDialog(context, fallbackType)
         } else {
@@ -745,19 +778,12 @@ class OverlayManager(
             return false
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val listener = Consumer<Boolean> { enabled ->
-                mainHandler.post {
-                    liveCrossWindowBlurEnabled = enabled && wantsWindowBlur
-                    overlayDialog?.window?.let { applyDialogBlurRadius(it, enabled) }
-                }
-            }
-            crossWindowBlurListener = listener
-            runCatching { windowManager.addCrossWindowBlurEnabledListener(context.mainExecutor, listener) }
-        }
+        var dialog = activeBundle.first
+        var activeHostWm = activeBundle.second
+        liveCrossWindowBlurEnabled = activeBundle.third
 
-        liveWinX = enterStartX
-        liveWinY = enterStartY
+        liveWinX = restX
+        liveWinY = restY
         overlayDialog = dialog
         rootHost = gestureHost
 
@@ -771,32 +797,47 @@ class OverlayManager(
                     UserPreferences.MIN_HUD_SCALE, UserPreferences.MAX_HUD_SCALE
                 )
                 val syncedCorner = minOf(((15f * curScale) + (9f * curScale)) * density, minOf(w, h) * 0.5f)
-                blurBoundsDrawable?.cornerRadius = syncedCorner
+                if (w != lastBlurSyncW || h != lastBlurSyncH || abs(syncedCorner - lastBlurSyncCornerPx) > 0.5f) {
+                    lastBlurSyncW = w
+                    lastBlurSyncH = h
+                    lastBlurSyncCornerPx = syncedCorner
+                    overlayDialog?.window?.let { win ->
+                        syncWindowBlur(win, liveCrossWindowBlurEnabled, syncedCorner)
+                    }
+                }
                 if (!hasPositioned) {
                     hasPositioned = true
                     val (exactX, exactY) = resolveRestXY()
                     restX = exactX
                     restY = exactY
+                    updateWindowPosition(exactX, exactY, 0f)
                     activeAnimator?.cancel()
-                    val sx = when (hudPos) {
-                        HudPosition.RIGHT_VERTICAL -> metrics.screenWidth + offPad
-                        else -> exactX
+                    val startTx = when (hudPos) {
+                        HudPosition.RIGHT_VERTICAL -> (metrics.screenWidth - exactX + offPad).toFloat()
+                        else -> 0f
                     }
-                    val sy = when (hudPos) {
-                        HudPosition.TOP_ISLAND -> -h - offPad
-                        HudPosition.RIGHT_VERTICAL -> exactY
-                        HudPosition.BOTTOM_DOCK -> metrics.screenHeight + offPad
+                    val startTy = when (hudPos) {
+                        HudPosition.TOP_ISLAND -> -(h + offPad).toFloat()
+                        HudPosition.RIGHT_VERTICAL -> 0f
+                        HudPosition.BOTTOM_DOCK -> (metrics.screenHeight - exactY + offPad).toFloat()
                     }
+                    enterTranslationX = startTx
+                    enterTranslationY = startTy
                     activeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                         duration = 240L
                         interpolator = calmGlassInterpolator
                         addUpdateListener { anim ->
                             val t = anim.animatedValue as Float
-                            val nx = (sx + (exactX - sx) * t).roundToInt()
-                            val ny = (sy + (exactY - sy) * t).roundToInt()
-                            updateWindowPosition(nx, ny, (t * 2.2f).coerceIn(0f, 1f))
+                            enterTranslationX = startTx * (1f - t)
+                            enterTranslationY = startTy * (1f - t)
+                            overlayContentAlpha = (t * 2.2f).coerceIn(0f, 1f)
                         }
                         start()
+                    }
+                } else {
+                    val (clampedX, clampedY) = clampedXY(liveWinX, liveWinY)
+                    if (clampedX != liveWinX || clampedY != liveWinY) {
+                        updateWindowPosition(clampedX, clampedY, overlayContentAlpha)
                     }
                 }
             }
@@ -808,11 +849,15 @@ class OverlayManager(
         }.getOrDefault(false) || run {
             if (a11yService != null) {
                 runCatching { dialog.dismiss() }
-                val fallbackDlg = createConfiguredDialog(context, fallbackType)
-                if (fallbackDlg != null) {
-                    overlayDialog = fallbackDlg
+                val fallbackBundle = createConfiguredDialog(context, fallbackType)
+                if (fallbackBundle != null) {
+                    activeBundle = fallbackBundle
+                    dialog = fallbackBundle.first
+                    activeHostWm = fallbackBundle.second
+                    liveCrossWindowBlurEnabled = fallbackBundle.third
+                    overlayDialog = dialog
                     runCatching {
-                        fallbackDlg.show()
+                        dialog.show()
                         true
                     }.getOrDefault(false)
                 } else false
@@ -820,6 +865,24 @@ class OverlayManager(
         }
 
         if (shown) {
+            dialog.window?.let { syncWindowBlur(it, liveCrossWindowBlurEnabled, exactPillCornerPx) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val listener = Consumer<Boolean> { enabled ->
+                    mainHandler.post {
+                        val activeBlur = enabled && wantsWindowBlur
+                        liveCrossWindowBlurEnabled = activeBlur
+                        overlayDialog?.window?.let { win ->
+                            syncWindowBlur(win, activeBlur, lastBlurSyncCornerPx.takeIf { it > 0f } ?: exactPillCornerPx)
+                        }
+                        if (!activeBlur) {
+                            activeScreenshot?.let { loadBackdropFallbackIfNeeded(it) }
+                        }
+                    }
+                }
+                crossWindowBlurListener = listener
+                blurListenerWm = activeHostWm
+                runCatching { activeHostWm.addCrossWindowBlurEnabledListener(context.mainExecutor, listener) }
+            }
             loadThumbnailAndBackdrop(screenshot)
             detectActionableUrlAsync(screenshot)
             return true
@@ -866,6 +929,35 @@ class OverlayManager(
                 }
                 delay(65L)
             }
+            if (!liveCrossWindowBlurEnabled &&
+                userPreferences.settings.value.hudBackdropStyle != HudBackdropStyle.SOLID
+            ) {
+                loadBackdropBitmapNow(screenshot)
+            }
+        }
+    }
+
+    private fun loadBackdropFallbackIfNeeded(screenshot: ScreenshotEntity) {
+        if (activeBackdropBitmap != null || screenshot.id < 0L) return
+        if (screenshot.uriString.isBlank() && screenshot.filePath.isBlank()) return
+        if (userPreferences.settings.value.hudBackdropStyle == HudBackdropStyle.SOLID) return
+        bgScope.launch {
+            loadBackdropBitmapNow(screenshot)
+        }
+    }
+
+    private suspend fun loadBackdropBitmapNow(screenshot: ScreenshotEntity) {
+        val backdrop = ThumbnailCache.loadBitmapFast(
+            context = context,
+            uriString = screenshot.uriString,
+            filePath = screenshot.filePath,
+            reqWidth = 360,
+            reqHeight = 800
+        ) ?: return
+        withContext(Dispatchers.Main) {
+            if (rootHost != null && !isClosing && activeScreenshot?.id == screenshot.id) {
+                activeBackdropBitmap = backdrop
+            }
         }
     }
 
@@ -884,13 +976,20 @@ class OverlayManager(
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             crossWindowBlurListener?.let { listener ->
-                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
+                val targetWm = blurListenerWm ?: windowManager
+                runCatching { targetWm.removeCrossWindowBlurEnabledListener(listener) }
             }
         }
         crossWindowBlurListener = null
+        blurListenerWm = null
         blurBoundsDrawable = null
         isDraggingOrMoving = false
         overlayContentAlpha = 0f
+        enterTranslationX = 0f
+        enterTranslationY = 0f
+        lastBlurSyncW = -1
+        lastBlurSyncH = -1
+        lastBlurSyncCornerPx = -1f
 
         val dlg = overlayDialog
         overlayDialog = null
@@ -899,6 +998,7 @@ class OverlayManager(
         val owner = lifecycleOwner
         lifecycleOwner = null
         activeThumbnail = null
+        activeBackdropBitmap = null
         activeScreenshot = null
         isClosing = false
         isPaused = false

@@ -186,6 +186,8 @@ object PrivilegeBridge {
         // Lift Android 13-16 Restricted Settings best-effort so Accessibility/permissions never prompt repeatedly
         execViaShizuku("appops set $packageName ACCESS_RESTRICTED_SETTINGS allow")
         execViaShizuku("cmd appops set --uid $packageName ACCESS_RESTRICTED_SETTINGS allow")
+        // Whitelist from Doze / App Standby so background screenshot detection never stalls after ~10h
+        execViaShizuku("dumpsys deviceidle whitelist +$packageName")
         // Safely enable lightweight Accessibility overlay host so floating bar renders over Settings, Quick Settings & Lock Screen
         enableAccessibilityServiceSafely(packageName, useRoot = false)
         return coreOk
@@ -206,6 +208,8 @@ object PrivilegeBridge {
         // Best-effort lift Restricted Settings on Android 13-16
         execRoot("appops set $packageName ACCESS_RESTRICTED_SETTINGS allow")
         execRoot("cmd appops set --uid $packageName ACCESS_RESTRICTED_SETTINGS allow")
+        // Whitelist from Doze / App Standby so background screenshot detection never stalls after ~10h
+        execRoot("dumpsys deviceidle whitelist +$packageName")
         enableAccessibilityServiceSafely(packageName, useRoot = true)
         return ok
     }

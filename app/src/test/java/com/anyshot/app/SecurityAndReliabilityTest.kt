@@ -1,5 +1,7 @@
 package com.anyshot.app
 
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
@@ -12,6 +14,7 @@ import com.anyshot.app.data.DeletionStrategy
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ScreenshotRepository
 import com.anyshot.app.service.ScreenshotDetector
+import com.anyshot.app.service.ZeroBatteryEngine
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -360,5 +363,28 @@ class SecurityAndReliabilityTest {
                 relativePath = "DCIM/Camera/"
             )
         )
+    }
+
+    @Test
+    fun zeroBatteryEngineWatcherUsesHighPriorityAndDeduplicatesCleanly() {
+        assertEquals("com.anyshot.app.action.HOOK_SCREENSHOT_SAVED", ZeroBatteryEngine.ACTION_HOOK_SCREENSHOT_SAVED)
+        assertEquals(4108, ZeroBatteryEngine.alternateTriggerJobId(4107))
+        assertEquals(4107, ZeroBatteryEngine.alternateTriggerJobId(4108))
+
+        ZeroBatteryEngine.armZeroBatteryWatcher(context, jobId = 4107, cancelAlternate = false)
+        ZeroBatteryEngine.armZeroBatteryWatcher(context, jobId = 4108, cancelAlternate = false)
+
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        val jobsBefore = scheduler.allPendingJobs.filter { it.id == 4107 || it.id == 4108 }
+        assertEquals(2, jobsBefore.size)
+        assertEquals(JobInfo.PRIORITY_HIGH, jobsBefore.first().priority)
+
+        ZeroBatteryEngine.deduplicateArmedWatchers(context, keepJobId = 4108)
+        val jobsAfter = scheduler.allPendingJobs.filter { it.id == 4107 || it.id == 4108 }
+        assertEquals(1, jobsAfter.size)
+        assertEquals(4108, jobsAfter.first().id)
+
+        ZeroBatteryEngine.disarmZeroBatteryWatcher(context)
+        assertFalse(ZeroBatteryEngine.refreshArmedState(context))
     }
 }

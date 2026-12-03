@@ -96,7 +96,8 @@ data class PermissionHealthStatus(
     val hasOverlayAccess: Boolean,
     val hasNotificationsAccess: Boolean,
     val hasAccessibilityAccess: Boolean,
-    val hasAllFilesAccess: Boolean = false
+    val hasAllFilesAccess: Boolean = false,
+    val hasUnrestrictedBattery: Boolean = true
 ) {
     val allCoreReady: Boolean
         get() = hasMediaAccess && hasOverlayAccess
@@ -130,6 +131,7 @@ fun ControlCenterScreen(
     onRestoreZipBackup: () -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onOpenSetup: () -> Unit,
+    onRequestUnrestrictedBattery: () -> Unit = {},
     onClearHistory: () -> Unit,
     onRefreshSystemState: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -686,7 +688,7 @@ fun ControlCenterScreen(
             NativeSectionLabel(stringResource(R.string.settings_section_about))
 
             ExpressiveGroupedCard(
-                position = GroupedCardPosition.SINGLE,
+                position = GroupedCardPosition.TOP,
                 modifier = Modifier
                     .clickable(onClick = onOpenSetup)
                     .testTag("settings_setup_row")
@@ -713,6 +715,50 @@ fun ControlCenterScreen(
                         label = if (permissions.allCoreReady) "Ready" else "Set up",
                         color = if (permissions.allCoreReady) MaterialTheme.colorScheme.onPrimaryContainer else semantic.amber,
                         bgColor = if (permissions.allCoreReady) MaterialTheme.colorScheme.primaryContainer else semantic.amberBg
+                    )
+                }
+            }
+
+            ExpressiveGroupedCard(
+                position = GroupedCardPosition.BOTTOM,
+                modifier = Modifier
+                    .clickable(onClick = onRequestUnrestrictedBattery)
+                    .testTag("settings_unrestricted_battery_row")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ExpressiveIconBadge(
+                        iconRes = R.drawable.ic_ui_shield,
+                        containerColor = if (permissions.hasUnrestrictedBattery) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        contentColor = if (permissions.hasUnrestrictedBattery) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.setup_step_battery_title), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (permissions.hasUnrestrictedBattery) {
+                                "Active · prevents Android from pausing detection"
+                            } else {
+                                "Tap to allow unrestricted background usage"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusPill(
+                        label = if (permissions.hasUnrestrictedBattery) "Active" else "Recommended",
+                        color = if (permissions.hasUnrestrictedBattery) MaterialTheme.colorScheme.onPrimaryContainer else semantic.amber,
+                        bgColor = if (permissions.hasUnrestrictedBattery) MaterialTheme.colorScheme.primaryContainer else semantic.amberBg
                     )
                 }
             }

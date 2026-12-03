@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -239,6 +240,27 @@ fun DashboardScreen(
 
     fun openAccessibilitySettings() {
         runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+
+    fun openBatteryOptimizationSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val pkgUri = Uri.parse("package:${context.packageName}")
+        val opened = runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)
+            )
+            true
+        }.getOrDefault(false) || runCatching {
+            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            true
+        }.getOrDefault(false)
+        if (!opened) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                )
+            }
+        }
     }
 
     fun requestNotificationsPermission() {
@@ -529,6 +551,7 @@ fun DashboardScreen(
                                 onRestoreZipBackup = { restoreZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                                 onSetThemeMode = viewModel::setThemeMode,
                                 onOpenSetup = { showSetupSheet = true },
+                                onRequestUnrestrictedBattery = ::openBatteryOptimizationSettings,
                                 onClearHistory = viewModel::clearHistory
                             )
                         }
@@ -601,6 +624,7 @@ fun DashboardScreen(
             onOpenOverlayPermission = ::openOverlayPermission,
             onRequestNotificationsPermission = ::requestNotificationsPermission,
             onOpenAccessibilitySettings = ::openAccessibilitySettings,
+            onRequestUnrestrictedBattery = ::openBatteryOptimizationSettings,
             onPreviewBar = viewModel::previewFloatingHud,
             onFinish = {
                 showSetupSheet = false
@@ -624,12 +648,16 @@ private fun checkPermissionHealth(
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     val hasAllFiles = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
         Environment.isExternalStorageManager()
+    val hasUnrestrictedBattery = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.isIgnoringBatteryOptimizations(context.packageName) == true
 
     return PermissionHealthStatus(
         hasMediaAccess = hasMedia,
         hasOverlayAccess = hasOverlay,
         hasNotificationsAccess = hasNotifs,
         hasAccessibilityAccess = hasAccessibility,
-        hasAllFilesAccess = hasAllFiles
+        hasAllFilesAccess = hasAllFiles,
+        hasUnrestrictedBattery = hasUnrestrictedBattery
     )
 }

@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.view.WindowManager
+import java.util.function.Consumer
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
@@ -148,6 +150,31 @@ fun ControlCenterScreen(
     var rootActive by remember { mutableStateOf(false) }
     var shizukuActive by remember { mutableStateOf(false) }
     var pendingShizukuEnable by remember { mutableStateOf(false) }
+    var systemWindowBlurEnabled by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    (context.getSystemService(WindowManager::class.java))?.isCrossWindowBlurEnabled == true
+                }.getOrDefault(true)
+            } else {
+                true
+            }
+        )
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        DisposableEffect(context) {
+            val wm = context.getSystemService(WindowManager::class.java)
+            val listener = Consumer<Boolean> { enabled -> systemWindowBlurEnabled = enabled }
+            runCatching {
+                systemWindowBlurEnabled = wm?.isCrossWindowBlurEnabled == true
+                wm?.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
+            }
+            onDispose {
+                runCatching { wm?.removeCrossWindowBlurEnabledListener(listener) }
+            }
+        }
+    }
     val currentUseRoot by rememberUpdatedState(settings.useRootAccess)
     val currentUseShizuku by rememberUpdatedState(settings.useShizukuAccess)
     val currentOnSetUseShizuku by rememberUpdatedState(onSetUseShizukuAccess)
@@ -355,6 +382,23 @@ fun ControlCenterScreen(
                     labelProvider = { it.label },
                     testTagProvider = { "hud_backdrop_${it.name.lowercase()}" }
                 )
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    settings.hudBackdropStyle != HudBackdropStyle.SOLID &&
+                    !systemWindowBlurEnabled
+                ) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "System window blurs are currently off — check Battery Saver or Developer Options → Allow window-level blurs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

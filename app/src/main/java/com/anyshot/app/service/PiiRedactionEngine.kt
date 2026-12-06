@@ -215,19 +215,17 @@ object PiiRedactionEngine {
     ): Bitmap {
         val out = source.copy(Bitmap.Config.ARGB_8888, true)
         if (AnyShotNative.isLoaded && regions.isNotEmpty()) {
-            val nativeOut = runCatching {
-                val buf = ByteBuffer.allocate(out.byteCount)
-                out.copyPixelsToBuffer(buf)
-                val regionsJson = regions.joinToString(prefix = "[", postfix = "]") { r ->
-                    "{\"left\":${r.left},\"top\":${r.top},\"right\":${r.right},\"bottom\":${r.bottom}}"
-                }
-                val redacted = AnyShotNative.redactRgba(buf.array(), out.width, out.height, regionsJson, if (style == RedactionStyle.BLACKOUT) 1 else 0)
-                if (redacted != null && redacted.size == out.byteCount) {
-                    out.copyPixelsFromBuffer(ByteBuffer.wrap(redacted))
-                    out
-                } else null
-            }.getOrNull()
-            if (nativeOut != null) return nativeOut
+            val rectsFlat = IntArray(regions.size * 4)
+            regions.forEachIndexed { idx, r ->
+                val base = idx * 4
+                rectsFlat[base] = r.left
+                rectsFlat[base + 1] = r.top
+                rectsFlat[base + 2] = r.right
+                rectsFlat[base + 3] = r.bottom
+            }
+            if (AnyShotNative.safeRedactBitmapInPlace(out, rectsFlat, style == RedactionStyle.BLACKOUT)) {
+                return out
+            }
         }
         val canvas = Canvas(out)
         val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

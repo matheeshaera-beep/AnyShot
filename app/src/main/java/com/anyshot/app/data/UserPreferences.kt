@@ -30,7 +30,7 @@ enum class AppThemeMode(val label: String) {
 data class AppSettings(
     val monitorArmed: Boolean = true,
     val hudPosition: HudPosition = HudPosition.BOTTOM_DOCK,
-    val hudScale: Float = 1.0f, // 0.80f..1.25f
+    val hudScale: Float = 1.0f, // 0.75f..1.35f
     val hudPosX: Float = -1f,   // Normalized 0f..1f inside safe bounds; <0f uses preset
     val hudPosY: Float = -1f,   // Normalized 0f..1f inside safe bounds; <0f uses preset
     val hudPositionLocked: Boolean = false,
@@ -155,6 +155,22 @@ class UserPreferences(context: Context) {
         _settings.value = readSettings()
     }
 
+    fun saveHudPlacement(pos: HudPosition, scale: Float, normX: Float?, normY: Float?) {
+        val clampedScale = scale.coerceIn(MIN_HUD_SCALE, MAX_HUD_SCALE)
+        val editor = prefs.edit()
+            .putString(KEY_HUD_POSITION, pos.name)
+            .putFloat(KEY_HUD_SCALE, clampedScale)
+        if (normX != null && normY != null) {
+            editor.putFloat(KEY_HUD_POS_X, normX.coerceIn(0f, 1f))
+            editor.putFloat(KEY_HUD_POS_Y, normY.coerceIn(0f, 1f))
+        } else {
+            editor.putFloat(KEY_HUD_POS_X, -1f)
+            editor.putFloat(KEY_HUD_POS_Y, -1f)
+        }
+        editor.commit()
+        _settings.value = readSettings()
+    }
+
     fun setHudPositionLocked(locked: Boolean) = update(KEY_HUD_POSITION_LOCKED, locked)
 
     fun setSuppressSystemPopup(enabled: Boolean) = update(KEY_SUPPRESS_POPUP, enabled)
@@ -208,8 +224,8 @@ class UserPreferences(context: Context) {
     }
 
     companion object {
-        const val MIN_HUD_SCALE = 0.80f
-        const val MAX_HUD_SCALE = 1.25f
+        const val MIN_HUD_SCALE = 0.75f
+        const val MAX_HUD_SCALE = 1.35f
 
         private const val PREFS_NAME = "anyshot_user_prefs"
         private const val KEY_MONITOR_ARMED = "monitor_armed"

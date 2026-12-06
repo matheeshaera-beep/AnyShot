@@ -227,6 +227,8 @@ class DashboardViewModel(
     fun setHudScale(scale: Float) = userPreferences.setHudScale(scale)
     fun setHudCustomPosition(normX: Float, normY: Float) = userPreferences.setHudCustomPosition(normX, normY)
     fun resetHudCustomPosition() = userPreferences.resetHudCustomPosition()
+    fun saveHudPlacement(pos: HudPosition, scale: Float, normX: Float?, normY: Float?) =
+        userPreferences.saveHudPlacement(pos, scale, normX, normY)
     fun setHudPositionLocked(locked: Boolean) = userPreferences.setHudPositionLocked(locked)
     fun setSuppressSystemPopup(enabled: Boolean) = userPreferences.setSuppressSystemPopup(enabled)
     fun setDefaultTimerMinutes(minutes: Long) = userPreferences.setDefaultAutoDeleteMinutes(minutes)

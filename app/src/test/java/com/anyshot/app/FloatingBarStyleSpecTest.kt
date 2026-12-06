@@ -70,4 +70,24 @@ class FloatingBarStyleSpecTest {
         assertTrue(shader.contains("touchPos"))
         assertTrue(shader.contains("clamp("))
     }
+
+    @Test
+    fun crossWindowBlurTokensAreCalibratedWithoutAlteringComposeTokens() {
+        val solid = FloatingBarStyleSpec.resolve(HudBackdropStyle.SOLID)
+        val liquid = FloatingBarStyleSpec.resolve(HudBackdropStyle.LIQUID_GLASS)
+        val tinted = FloatingBarStyleSpec.resolve(HudBackdropStyle.TINTED)
+        val frosted = FloatingBarStyleSpec.resolve(HudBackdropStyle.FROSTED)
+
+        assertEquals(0f, solid.windowBlurRadiusDp, 0.001f)
+        assertEquals(18f, liquid.windowBlurRadiusDp, 0.001f)
+        assertEquals(26f, tinted.windowBlurRadiusDp, 0.001f)
+        assertEquals(32f, frosted.windowBlurRadiusDp, 0.001f)
+
+        listOf(liquid, tinted, frosted).forEach { glass ->
+            assertTrue("Live veil alpha must stay non-zero for SurfaceFlinger blur bounds", glass.windowLiveVeilAlphaLight >= 0.16f)
+            assertTrue("Live veil alpha must stay non-zero for SurfaceFlinger blur bounds", glass.windowLiveVeilAlphaDark >= 0.16f)
+            assertTrue(glass.windowFallbackVeilAlphaLight > glass.windowLiveVeilAlphaLight)
+            assertTrue(glass.windowFallbackVeilAlphaDark > glass.windowLiveVeilAlphaDark)
+        }
+    }
 }

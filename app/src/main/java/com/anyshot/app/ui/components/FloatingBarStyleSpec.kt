@@ -23,7 +23,13 @@ data class FloatingBarStyleSpec(
     val useDualArcFresnelRim: Boolean,
     val useMonolithicTransparentPods: Boolean,
     val podTintAlpha: Float,
-    val shadowElevationDp: Float
+    val shadowElevationDp: Float,
+    // Calibrated SurfaceFlinger cross-window blur tokens for NativeHudWindow (API 31+)
+    val windowBlurRadiusDp: Float,
+    val windowLiveVeilAlphaLight: Float,
+    val windowLiveVeilAlphaDark: Float,
+    val windowFallbackVeilAlphaLight: Float,
+    val windowFallbackVeilAlphaDark: Float
 ) {
     fun effectiveBlurDp(blurStrength: Float): Float {
         if (blurRadiusDp <= 0f) return 0f
@@ -46,7 +52,12 @@ data class FloatingBarStyleSpec(
                 useDualArcFresnelRim = false,
                 useMonolithicTransparentPods = false,
                 podTintAlpha = 1.0f,
-                shadowElevationDp = 8f
+                shadowElevationDp = 8f,
+                windowBlurRadiusDp = 0f,
+                windowLiveVeilAlphaLight = 1.0f,
+                windowLiveVeilAlphaDark = 1.0f,
+                windowFallbackVeilAlphaLight = 1.0f,
+                windowFallbackVeilAlphaDark = 1.0f
             )
             HudBackdropStyle.FROSTED -> FloatingBarStyleSpec(
                 style = HudBackdropStyle.FROSTED,
@@ -62,7 +73,12 @@ data class FloatingBarStyleSpec(
                 useDualArcFresnelRim = false,
                 useMonolithicTransparentPods = true,
                 podTintAlpha = 0.14f,
-                shadowElevationDp = 0f
+                shadowElevationDp = 0f,
+                windowBlurRadiusDp = 32f,
+                windowLiveVeilAlphaLight = 0.55f,
+                windowLiveVeilAlphaDark = 0.56f,
+                windowFallbackVeilAlphaLight = 0.88f,
+                windowFallbackVeilAlphaDark = 0.86f
             )
             HudBackdropStyle.TINTED -> FloatingBarStyleSpec(
                 style = HudBackdropStyle.TINTED,
@@ -78,7 +94,12 @@ data class FloatingBarStyleSpec(
                 useDualArcFresnelRim = false,
                 useMonolithicTransparentPods = true,
                 podTintAlpha = 0.16f,
-                shadowElevationDp = 0f
+                shadowElevationDp = 0f,
+                windowBlurRadiusDp = 26f,
+                windowLiveVeilAlphaLight = 0.48f,
+                windowLiveVeilAlphaDark = 0.48f,
+                windowFallbackVeilAlphaLight = 0.86f,
+                windowFallbackVeilAlphaDark = 0.86f
             )
             HudBackdropStyle.LIQUID_GLASS -> FloatingBarStyleSpec(
                 style = HudBackdropStyle.LIQUID_GLASS,
@@ -94,7 +115,12 @@ data class FloatingBarStyleSpec(
                 useDualArcFresnelRim = true,
                 useMonolithicTransparentPods = true,
                 podTintAlpha = 0.10f,
-                shadowElevationDp = 0f
+                shadowElevationDp = 0f,
+                windowBlurRadiusDp = 18f,
+                windowLiveVeilAlphaLight = 0.18f,
+                windowLiveVeilAlphaDark = 0.22f,
+                windowFallbackVeilAlphaLight = 0.87f,
+                windowFallbackVeilAlphaDark = 0.80f
             )
         }
     }

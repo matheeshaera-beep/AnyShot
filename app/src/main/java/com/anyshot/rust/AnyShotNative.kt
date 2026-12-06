@@ -1,5 +1,7 @@
 package com.anyshot.rust
 
+import android.graphics.Bitmap
+
 /**
  * Zero-copy Kotlin JNI binding to `libanyshot_jni.so` (built from `rust/crates/anyshot-jni`).
  * Loads safely so JVM/Robolectric unit tests gracefully fall back to Kotlin when .so is absent.
@@ -15,6 +17,66 @@ object AnyShotNative {
             true
         }.getOrDefault(false)
     }
+
+    external fun computeHudLayoutFlat(
+        params: FloatArray,
+        outMetrics: FloatArray,
+        outRects: FloatArray
+    ): Int
+
+    external fun hudCreate(
+        params: FloatArray,
+        locked: Boolean,
+        timeoutMs: Long
+    ): Long
+
+    external fun hudReconfigure(
+        handle: Long,
+        params: FloatArray,
+        locked: Boolean,
+        timeoutMs: Long,
+        resetCountdown: Boolean,
+        outMetrics: FloatArray,
+        outRects: FloatArray
+    ): Int
+
+    external fun hudStartEnter(handle: Long)
+
+    external fun hudStartExit(handle: Long, direction: Int)
+
+    external fun hudSetPaused(handle: Long, paused: Boolean)
+
+    external fun hudOnPointer(
+        handle: Long,
+        action: Int,
+        localX: Float,
+        localY: Float,
+        rawX: Float,
+        rawY: Float,
+        eventTimeMs: Long
+    ): Int
+
+    external fun hudStepFrame(
+        handle: Long,
+        dtSec: Float,
+        outState: FloatArray
+    ): Int
+
+    external fun hudHitTest(
+        handle: Long,
+        localX: Float,
+        localY: Float
+    ): Int
+
+    external fun hudDestroy(handle: Long)
+
+    external fun redactBitmapInPlace(
+        bitmap: Bitmap,
+        rectsFlat: IntArray,
+        blackout: Int
+    ): Boolean
+
+    external fun computeBitmapMeanLuminance(bitmap: Bitmap): Float
 
     external fun detectPiiJson(ocrText: String): String
 
@@ -60,6 +122,22 @@ object AnyShotNative {
         defaultMinutes: Long,
         nowMs: Long
     ): String
+
+    fun safeRedactBitmapInPlace(
+        bitmap: Bitmap,
+        rectsFlat: IntArray,
+        blackout: Boolean
+    ): Boolean {
+        if (!isLoaded) return false
+        return runCatching {
+            redactBitmapInPlace(bitmap, rectsFlat, if (blackout) 1 else 0)
+        }.getOrDefault(false)
+    }
+
+    fun safeComputeBitmapMeanLuminance(bitmap: Bitmap): Float {
+        if (!isLoaded) return 0.5f
+        return runCatching { computeBitmapMeanLuminance(bitmap) }.getOrDefault(0.5f)
+    }
 
     fun safeMeanLuminanceRgba(rgbaBytes: ByteArray, width: Int, height: Int): Float {
         if (!isLoaded) return 0.5f

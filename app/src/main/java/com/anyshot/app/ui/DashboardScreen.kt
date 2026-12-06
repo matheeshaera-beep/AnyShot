@@ -604,13 +604,7 @@ fun DashboardScreen(
         HudPositionPreviewScreen(
             settings = uiState.settings,
             onSave = { position, scale, normX, normY ->
-                viewModel.setHudPosition(position)
-                viewModel.setHudScale(scale)
-                if (normX != null && normY != null) {
-                    viewModel.setHudCustomPosition(normX, normY)
-                } else {
-                    viewModel.resetHudCustomPosition()
-                }
+                viewModel.saveHudPlacement(position, scale, normX, normY)
                 showHudPositionPreview = false
             },
             onDismiss = { showHudPositionPreview = false }

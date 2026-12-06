@@ -72,6 +72,15 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         var lastForegroundAppLabel: String? = null
             private set
 
+        /**
+         * Unfiltered top visible window package (includes Settings, SystemUI, PermissionController,
+         * Launchers, and AnyShot Activity — excludes only IME & accessibility overlays) so
+         * OverlayManager can dynamically route between TYPE_APPLICATION_OVERLAY and TYPE_ACCESSIBILITY_OVERLAY.
+         */
+        @Volatile
+        var lastVisibleWindowPackage: String? = null
+            private set
+
         private val DEDICATED_SCREENSHOT_PKG_KEYWORDS = listOf(
             "smartcapture",
             "screenshot",
@@ -307,8 +316,21 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         val rawPkg = event.packageName?.toString().orEmpty()
         val eventPkg = rawPkg.lowercase()
 
-        // Track foreground user app on window state changes for per-app rules & source tagging
+        // Track unfiltered top visible window for smart overlay-type routing
         val eventWinType = runCatching { event.source?.window?.type }.getOrNull()
+        val isTransientHelperWin = eventWinType == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+            eventWinType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            rawPkg.isNotBlank() &&
+            !isTransientHelperWin &&
+            !eventPkg.contains("inputmethod") &&
+            !eventPkg.contains("keyboard") &&
+            !eventPkg.contains("gboard")
+        ) {
+            lastVisibleWindowPackage = rawPkg
+        }
+
+        // Track foreground user app on window state changes for per-app rules & source tagging
         val isNonAppWindow = eventWinType != null && eventWinType != AccessibilityWindowInfo.TYPE_APPLICATION
         val defaultLauncher = resolveDefaultLauncherPackage(applicationContext)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&

@@ -734,11 +734,25 @@ internal class NativeHudView(
         if (textLabel != null) {
             labelPaint.color = ink
             labelPaint.textSize = (11.5f * l.effectiveScale) * density
-            val availTextW = (podRect.width() - 12f * density).coerceAtLeast(16f)
-            val ellipsized = TextUtils.ellipsize(textLabel, labelPaint, availTextW, TextUtils.TruncateAt.END).toString()
             val fm = labelPaint.fontMetrics
             val baseline = podRect.centerY() - (fm.ascent + fm.descent) * 0.5f
-            canvas.drawText(ellipsized, podRect.centerX(), baseline, labelPaint)
+            if (el.actionId == NativeHudLayout.ACTION_OPEN_SITE && podRect.width() > 54f * density) {
+                val iconSz = 12.5f * l.effectiveScale * density
+                val iconPad = 7f * density
+                val textAvail = (podRect.width() - iconSz - iconPad * 2.5f).coerceAtLeast(16f)
+                val ellipsized = TextUtils.ellipsize(textLabel, labelPaint, textAvail, TextUtils.TruncateAt.END)
+                val textW = labelPaint.measureText(ellipsized, 0, ellipsized.length)
+                val gap = 4f * density
+                val totalW = iconSz + gap + textW
+                val startX = podRect.centerX() - totalW * 0.5f
+                thumbRect.set(startX, podRect.centerY() - iconSz * 0.5f, startX + iconSz, podRect.centerY() + iconSz * 0.5f)
+                drawCenteredIcon(canvas, R.drawable.ic_ui_arrow_diag, thumbRect, iconSz, ink)
+                canvas.drawText(ellipsized, 0, ellipsized.length, startX + iconSz + gap + textW * 0.5f, baseline, labelPaint)
+            } else {
+                val availTextW = (podRect.width() - 12f * density).coerceAtLeast(16f)
+                val ellipsized = TextUtils.ellipsize(textLabel, labelPaint, availTextW, TextUtils.TruncateAt.END)
+                canvas.drawText(ellipsized, 0, ellipsized.length, podRect.centerX(), baseline, labelPaint)
+            }
         } else {
             val iconRes = iconResForAction(el.actionId)
             if (iconRes != 0) {

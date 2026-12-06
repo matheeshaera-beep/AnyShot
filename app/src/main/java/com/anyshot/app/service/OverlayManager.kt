@@ -167,7 +167,8 @@ class OverlayManager(
         val canDrawOverlays = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
         val a11yService = ScreenshotPopupSuppressorService.activeService()
         val isKeyguardLocked = runCatching { keyguardManager?.isKeyguardLocked == true }.getOrDefault(false)
-        val fgPkg = ScreenshotPopupSuppressorService.lastForegroundPackage
+        val fgPkg = ScreenshotPopupSuppressorService.lastVisibleWindowPackage
+            ?: ScreenshotPopupSuppressorService.lastForegroundPackage
 
         val primaryType = HudWindowRouteResolver.resolveOverlayType(
             canDrawOverlays = canDrawOverlays,
@@ -180,67 +181,68 @@ class OverlayManager(
             return false
         }
 
-        val hostCtx = resolveVisualHostContext(primaryType, defaultDisplay, a11yService)
-        val hostWm = (hostCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: windowManager
-        val metrics = resolveSafeScreenMetrics(hostCtx, hostWm)
-        val isDark = resolveIsDark(hostCtx, settings.themeMode)
         val styleSpec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle)
         val wantsBlur = styleSpec.windowBlurRadiusDp > 0.5f
 
-        liveCrossWindowBlurEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            wantsBlur &&
-            runCatching { hostWm.isCrossWindowBlurEnabled }.getOrDefault(false)
+        fun buildAndShow(overlayType: Int): Boolean {
+            val targetCtx = resolveVisualHostContext(overlayType, defaultDisplay, a11yService)
+            val targetWm = (targetCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: windowManager
+            val metrics = resolveSafeScreenMetrics(targetCtx, targetWm)
+            val isDark = resolveIsDark(targetCtx, settings.themeMode)
 
-        val view = NativeHudView(
-            context = hostCtx,
-            callbacks = object : NativeHudView.Callbacks {
-                override fun onWindowPositionUpdate(x: Int, y: Int) {
-                    applyWindowPosition(x, y)
-                }
+            liveCrossWindowBlurEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                wantsBlur &&
+                runCatching { targetWm.isCrossWindowBlurEnabled }.getOrDefault(false)
 
-                override fun onActionTap(actionId: Int) {
-                    handleHudTapAction(actionId)
-                }
+            hudView?.release()
+            val view = NativeHudView(
+                context = targetCtx,
+                callbacks = object : NativeHudView.Callbacks {
+                    override fun onWindowPositionUpdate(x: Int, y: Int) {
+                        applyWindowPosition(x, y)
+                    }
 
-                override fun onCommitCustomPosition(normX: Float, normY: Float) {
-                    userPreferences.setHudCustomPosition(normX, normY)
-                }
+                    override fun onActionTap(actionId: Int) {
+                        handleHudTapAction(actionId)
+                    }
 
-                override fun onExitFinished() {
-                    val shot = activeScreenshot
-                    val act = pendingExitAction
-                    dismissOverlay(notifyClosed = true)
-                    if (shot != null && act != OverlayAction.Dismiss) {
-                        onActionSelected(shot, act)
+                    override fun onCommitCustomPosition(normX: Float, normY: Float) {
+                        userPreferences.setHudCustomPosition(normX, normY)
+                    }
+
+                    override fun onExitFinished() {
+                        val shot = activeScreenshot
+                        val act = pendingExitAction
+                        dismissOverlay(notifyClosed = true)
+                        if (shot != null && act != OverlayAction.Dismiss) {
+                            onActionSelected(shot, act)
+                        }
                     }
                 }
+            )
+            applyPaletteToView(view, targetCtx, isDark)
+
+            val initialParams = buildLayoutParams(settings, metrics, view)
+            val layout = view.bindSession(
+                params = initialParams,
+                style = settings.hudBackdropStyle,
+                locked = settings.hudPositionLocked,
+                timeoutMs = activeTimeoutMs,
+                defaultTimerMins = settings.defaultAutoDeleteMinutes,
+                ocrText = ocrSummaryText,
+                urlHost = detectedActionableHost
+            )
+
+            val veilColor = resolveCurrentVeilArgb(targetCtx, styleSpec, isDark, liveCrossWindowBlurEnabled)
+            val bgDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = layout.pillCornerPx
+                setColor(veilColor)
             }
-        )
-        applyPaletteToView(view, hostCtx, isDark)
+            pillBgDrawable = bgDrawable
+            hudView = view
+            activeHostWm = targetWm
 
-        val initialParams = buildLayoutParams(settings, metrics, view)
-        val layout = view.bindSession(
-            params = initialParams,
-            style = settings.hudBackdropStyle,
-            locked = settings.hudPositionLocked,
-            timeoutMs = activeTimeoutMs,
-            defaultTimerMins = settings.defaultAutoDeleteMinutes,
-            ocrText = ocrSummaryText,
-            urlHost = detectedActionableHost
-        )
-
-        val veilColor = resolveCurrentVeilArgb(hostCtx, styleSpec, isDark, liveCrossWindowBlurEnabled)
-        val bgDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = layout.pillCornerPx
-            setColor(veilColor)
-        }
-        pillBgDrawable = bgDrawable
-        hudView = view
-        activeHostWm = hostWm
-
-        fun buildAndShow(targetCtx: Context, targetWm: WindowManager, overlayType: Int): Boolean {
-            (view.parent as? ViewGroup)?.removeView(view)
             val themed = ContextThemeWrapper(targetCtx, R.style.Theme_AnyShot_OverlayDialog)
             val dlg = Dialog(themed, R.style.Theme_AnyShot_OverlayDialog).apply {
                 requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -256,7 +258,14 @@ class OverlayManager(
             }
             val win = dlg.window ?: return false
             win.setType(overlayType)
-            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                win.setDecorFitsSystemWindows(false)
+            }
+            win.clearFlags(
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+            )
             win.setDimAmount(0f)
             win.setBackgroundDrawable(bgDrawable)
 
@@ -277,9 +286,13 @@ class OverlayManager(
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
 
+            val clearedMask = WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+
             val lp = win.attributes.apply {
                 type = overlayType
-                flags = (flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()) or flagsMask
+                flags = (flags and clearedMask.inv()) or flagsMask
                 format = PixelFormat.TRANSLUCENT
                 width = layout.pillWidthPx.roundToInt().coerceAtLeast(1)
                 height = layout.pillHeightPx.roundToInt().coerceAtLeast(1)
@@ -292,7 +305,6 @@ class OverlayManager(
                 windowAnimations = 0
             }
             win.attributes = lp
-            win.setLayout(lp.width, lp.height)
             layoutParams = lp
             overlayDialog = dlg
             activeHostWm = targetWm
@@ -322,11 +334,11 @@ class OverlayManager(
             }.getOrDefault(false)
         }
 
-        var shown = buildAndShow(hostCtx, hostWm, primaryType)
+        var shown = buildAndShow(primaryType)
         if (!shown) {
             runCatching { overlayDialog?.dismiss() }
             overlayDialog = null
-            // Attempt alternate overlay route if available
+            // Attempt alternate overlay route if available with fresh context/view
             val altType = if (primaryType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && canDrawOverlays) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -339,9 +351,7 @@ class OverlayManager(
             } else -1
 
             if (altType != -1) {
-                val altCtx = resolveVisualHostContext(altType, defaultDisplay, a11yService)
-                val altWm = (altCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: windowManager
-                shown = buildAndShow(altCtx, altWm, altType)
+                shown = buildAndShow(altType)
             }
         }
 
@@ -362,6 +372,11 @@ class OverlayManager(
         a11yService: ScreenshotPopupSuppressorService?
     ): Context {
         if (overlayType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && a11yService != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && defaultDisplay != null) {
+                return runCatching {
+                    a11yService.createWindowContext(defaultDisplay, overlayType, null)
+                }.getOrDefault(a11yService)
+            }
             return a11yService
         }
         if (defaultDisplay != null) {
@@ -482,10 +497,7 @@ class OverlayManager(
                 width = newW
                 height = newH
             } ?: ViewGroup.LayoutParams(newW, newH)
-            runCatching {
-                win.attributes = lp
-                win.setLayout(newW, newH)
-            }
+            runCatching { win.setLayout(newW, newH) }
             view.requestLayout()
         }
 
@@ -578,10 +590,11 @@ class OverlayManager(
             }
             NativeHudLayout.ACTION_BACK,
             NativeHudLayout.ACTION_OCR_LABEL -> {
+                val fromOcr = activeSlot == FloatingBarSlot.OCR_RESULT
                 activeSlot = FloatingBarSlot.MAIN
                 activeTimeoutMs = curSettings.hudTimeoutMillis.coerceAtLeast(0L)
                 hudView?.setPaused(false)
-                reconfigureLiveOverlay(resetCountdown = false)
+                reconfigureLiveOverlay(resetCountdown = fromOcr)
             }
             NativeHudLayout.ACTION_TIMER_1M -> exitWith(OverlayAction.DeleteAfter(1L))
             NativeHudLayout.ACTION_TIMER_5M -> exitWith(OverlayAction.DeleteAfter(5L))

@@ -814,6 +814,19 @@ class EditorActivity : ComponentActivity() {
                                     viewportWidthPx = cwPx
                                     viewportHeightPx = chPx
                                 }
+                                LaunchedEffect(cwPx, chPx, canvasZoom) {
+                                    if (canvasZoom <= 1.02f) {
+                                        if (canvasPan != Offset.Zero) canvasPan = Offset.Zero
+                                    } else {
+                                        val maxPanX = ((canvasZoom - 1f) * cwPx * 0.5f).coerceAtLeast(0f)
+                                        val maxPanY = ((canvasZoom - 1f) * chPx * 0.5f).coerceAtLeast(0f)
+                                        val clamped = Offset(
+                                            canvasPan.x.coerceIn(-maxPanX, maxPanX),
+                                            canvasPan.y.coerceIn(-maxPanY, maxPanY)
+                                        )
+                                        if (clamped != canvasPan) canvasPan = clamped
+                                    }
+                                }
                                 var activeCropCorner by remember { mutableStateOf(CropCorner.NONE) }
                                 var moveStartTouch by remember { mutableStateOf(Offset.Zero) }
                                 var moveStartCropRect by remember { mutableStateOf(floatArrayOf(0f, 0f, 1f, 1f)) }
@@ -821,8 +834,8 @@ class EditorActivity : ComponentActivity() {
                                 Box(
                                     modifier = Modifier
                                         .size(canvasW + handlePad * 2, canvasH + handlePad * 2)
-                                        // 2-finger pinch-to-zoom & pan
-                                        .pointerInput(Unit) {
+                                        // 2-finger pinch-to-zoom & pan (re-keyed on canvas resize/rotation)
+                                        .pointerInput(cwPx, chPx) {
                                             awaitEachGesture {
                                                 awaitFirstDown(requireUnconsumed = false)
                                                 do {

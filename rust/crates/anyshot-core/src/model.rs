@@ -193,8 +193,8 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    pub const MIN_HUD_SCALE: f32 = 0.80;
-    pub const MAX_HUD_SCALE: f32 = 1.25;
+    pub const MIN_HUD_SCALE: f32 = 0.75;
+    pub const MAX_HUD_SCALE: f32 = 1.35;
 
     #[inline]
     pub fn has_custom_hud_position(&self) -> bool {

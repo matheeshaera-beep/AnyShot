@@ -10,9 +10,9 @@
 
 #[cfg(feature = "full")]
 pub mod backup;
+pub mod hud_engine;
 pub mod image_ops;
 pub mod model;
-#[cfg(feature = "full")]
 pub mod motion;
 pub mod pii;
 pub mod rules;

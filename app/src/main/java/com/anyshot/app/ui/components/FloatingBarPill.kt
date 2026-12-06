@@ -121,6 +121,7 @@ fun ThumbnailCountdownPreview(
     isDark: Boolean,
     isGlassMode: Boolean,
     onClick: () -> Unit,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val accentColor = MaterialTheme.colorScheme.primary
@@ -135,7 +136,7 @@ fun ThumbnailCountdownPreview(
     )
     val trackColor = if (isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f)
     val ringStroke = 2.4.dp
-    val ringGap = 2.2.dp
+    val ringGap = 2.0.dp
     val outerCorner = cornerRadius + ringGap
     val fullPath = remember { Path() }
     val segPath = remember { Path() }
@@ -144,10 +145,16 @@ fun ThumbnailCountdownPreview(
     Box(
         modifier = modifier
             .size(size + ringGap * 2)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
+            .then(
+                if (interactive) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -277,6 +284,7 @@ fun FloatingBarPill(
     backdropLuminance: Float? = null,
     hasWindowBlurBehind: Boolean = false,
     useHybridAgslBackdrop: Boolean = true,
+    interactive: Boolean = true,
     onOpenViewer: () -> Unit = {},
     onKeep: () -> Unit = {},
     onOpenTimer: () -> Unit = {},
@@ -299,11 +307,12 @@ fun FloatingBarPill(
 ) {
     val isDark = LocalIsDarkTheme.current
     val spec = remember(backdropStyle) { FloatingBarStyleSpec.resolve(backdropStyle) }
-    val pad = (9f * scale).dp
-    val podCorner = (15f * scale).dp
+    // Re-baselined 1.0x metrics matching Rust hud_engine.rs 1:1 (zero squishing at 125%+)
+    val pad = (7f * scale).dp
+    val podCorner = (13f * scale).dp
     val pillCorner = podCorner + pad
-    val podSize = (40f * scale).dp
-    val iconSize = (18.5f * scale).dp
+    val podSize = (35f * scale).dp
+    val iconSize = (17.5f * scale).dp
     val pillShape = RoundedCornerShape(pillCorner)
     val isGlass = spec.useMonolithicTransparentPods
 
@@ -367,7 +376,7 @@ fun FloatingBarPill(
         }
     }
 
-    val touchModifier = if (spec.useRefractionShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasComposeBackdrop) {
+    val touchModifier = if (interactive && spec.useRefractionShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasComposeBackdrop) {
         Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
@@ -409,7 +418,7 @@ fun FloatingBarPill(
             solidColor = surfaceHigh,
             solidBorder = outlineColor,
             accentTintColor = primaryContainer,
-            enableTouchSpecular = true
+            enableTouchSpecular = interactive
         )
     } else {
         Modifier
@@ -635,7 +644,8 @@ fun FloatingBarPill(
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onKeep
+                                onClick = onKeep,
+                                interactive = interactive
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_timer,
@@ -646,7 +656,8 @@ fun FloatingBarPill(
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onOpenTimer
+                                onClick = onOpenTimer,
+                                interactive = interactive
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_edit,
@@ -657,7 +668,8 @@ fun FloatingBarPill(
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onEdit
+                                onClick = onEdit,
+                                interactive = interactive
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_copy,
@@ -668,7 +680,8 @@ fun FloatingBarPill(
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onCopyImage
+                                onClick = onCopyImage,
+                                interactive = interactive
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_share,
@@ -679,7 +692,8 @@ fun FloatingBarPill(
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onShare
+                                onClick = onShare,
+                                interactive = interactive
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_delete,
@@ -690,7 +704,8 @@ fun FloatingBarPill(
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onDelete
+                                onClick = onDelete,
+                                interactive = interactive
                             )
                             HudActionPod(
                                 iconRes = R.drawable.ic_hud_more,
@@ -701,18 +716,19 @@ fun FloatingBarPill(
                                 size = podSize,
                                 iconSize = iconSize,
                                 corner = podCorner,
-                                onClick = onOpenMore
+                                onClick = onOpenMore,
+                                interactive = interactive
                             )
                         }
                         if (isVertical) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy((5f * scale).dp)
+                                verticalArrangement = Arrangement.spacedBy((4f * scale).dp)
                             ) { pods() }
                         } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
+                                horizontalArrangement = Arrangement.spacedBy((4f * scale).dp)
                             ) { pods() }
                         }
                     }
@@ -921,17 +937,18 @@ fun FloatingBarPill(
         if (isVertical) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy((6f * scale).dp)
+                verticalArrangement = Arrangement.spacedBy((5f * scale).dp)
             ) {
                 ThumbnailCountdownPreview(
                     thumbnail = thumbnail,
-                    size = (38f * scale).dp,
-                    cornerRadius = (12f * scale).dp,
+                    size = (34f * scale).dp,
+                    cornerRadius = (10.5f * scale).dp,
                     progressProvider = countdownProgressProvider,
                     showCountdown = showCountdown,
                     isDark = isDark,
                     isGlassMode = isGlass,
-                    onClick = onOpenViewer
+                    onClick = onOpenViewer,
+                    interactive = interactive
                 )
                 content()
                 openSiteChip()
@@ -939,21 +956,22 @@ fun FloatingBarPill(
         } else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy((6f * scale).dp)
+                verticalArrangement = Arrangement.spacedBy((5f * scale).dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((7f * scale).dp)
+                    horizontalArrangement = Arrangement.spacedBy((6f * scale).dp)
                 ) {
                     ThumbnailCountdownPreview(
                         thumbnail = thumbnail,
-                        size = (38f * scale).dp,
-                        cornerRadius = (12f * scale).dp,
+                        size = (34f * scale).dp,
+                        cornerRadius = (10.5f * scale).dp,
                         progressProvider = countdownProgressProvider,
                         showCountdown = showCountdown,
                         isDark = isDark,
                         isGlassMode = isGlass,
-                        onClick = onOpenViewer
+                        onClick = onOpenViewer,
+                        interactive = interactive
                     )
                     content()
                 }
@@ -973,16 +991,17 @@ private fun HudActionPod(
     size: Dp,
     iconSize: Dp,
     corner: Dp,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    interactive: Boolean = true
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
+        targetValue = if (interactive && pressed) 0.93f else 1f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 760f),
         label = "hud_pod_press"
     )
-    val pressHighlight = if (pressed) Color.White.copy(alpha = 0.16f) else Color.Transparent
+    val pressHighlight = if (interactive && pressed) Color.White.copy(alpha = 0.16f) else Color.Transparent
     val shape = remember(corner) { RoundedCornerShape(corner) }
 
     Box(
@@ -999,7 +1018,13 @@ private fun HudActionPod(
                 else Modifier
             )
             .background(pressHighlight)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .then(
+                if (interactive) {
+                    Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(

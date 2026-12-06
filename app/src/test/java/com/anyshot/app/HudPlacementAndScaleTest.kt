@@ -4,11 +4,19 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
+import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.data.HudPosition
 import com.anyshot.app.data.UserPreferences
+import com.anyshot.app.service.HudLayoutParams
+import com.anyshot.app.service.HudWindowRouteResolver
+import com.anyshot.app.service.HudWindowVisuals
+import com.anyshot.app.service.NativeHudLayout
 import com.anyshot.app.service.PiiRedactionEngine
 import com.anyshot.app.service.RedactionStyle
+import com.anyshot.app.ui.components.FloatingBarSlot
+import com.anyshot.app.ui.components.FloatingBarStyleSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,5 +88,99 @@ class HudPlacementAndScaleTest {
         assertEquals(Color.WHITE, redacted.getPixel(30, 30))
         redacted.recycle()
         src.recycle()
+    }
+
+    @Test
+    fun dynamicRoutingUsesApplicationOverlayForNormalAppsAndA11yForSystemSurfaces() {
+        assertEquals(
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            HudWindowRouteResolver.resolveOverlayType(
+                canDrawOverlays = true,
+                hasA11yService = true,
+                isKeyguardLocked = false,
+                foregroundPackage = "com.android.chrome",
+                sdkInt = 36
+            )
+        )
+        assertEquals(
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            HudWindowRouteResolver.resolveOverlayType(
+                canDrawOverlays = true,
+                hasA11yService = true,
+                isKeyguardLocked = true,
+                foregroundPackage = "com.android.chrome",
+                sdkInt = 36
+            )
+        )
+        assertEquals(
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            HudWindowRouteResolver.resolveOverlayType(
+                canDrawOverlays = true,
+                hasA11yService = true,
+                isKeyguardLocked = false,
+                foregroundPackage = "com.android.settings",
+                sdkInt = 36
+            )
+        )
+        assertEquals(
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            HudWindowRouteResolver.resolveOverlayType(
+                canDrawOverlays = false,
+                hasA11yService = true,
+                isKeyguardLocked = false,
+                foregroundPackage = "com.android.chrome",
+                sdkInt = 36
+            )
+        )
+        assertEquals(
+            -1,
+            HudWindowRouteResolver.resolveOverlayType(
+                canDrawOverlays = false,
+                hasA11yService = false,
+                isKeyguardLocked = false,
+                foregroundPackage = null,
+                sdkInt = 36
+            )
+        )
+    }
+
+    @Test
+    fun nativeHudLayoutMatchesRebaselinedNoSquishContractAndNonZeroVeils() {
+        val narrow = HudLayoutParams(
+            isVertical = false,
+            scale = 1.35f,
+            density = 2.625f,
+            slot = FloatingBarSlot.MAIN,
+            hasActionableUrl = false,
+            screenW = 945, // 360dp portrait
+            screenH = 2100,
+            safeLeft = 0,
+            safeTop = 90,
+            safeRight = 945,
+            safeBottom = 2040,
+            preset = HudPosition.BOTTOM_DOCK,
+            hasCustomPos = false,
+            normX = 0.5f,
+            normY = 0.88f
+        )
+        val layout = NativeHudLayout.computeLayout(narrow)
+        assertEquals(8, layout.elements.size)
+        assertTrue(layout.effectiveScale < 1.35f)
+        val podW = layout.elements[1].right - layout.elements[1].left
+        for (i in 2 until layout.elements.size) {
+            assertEquals(podW, layout.elements[i].right - layout.elements[i].left, 0.05f)
+        }
+
+        // Every non-solid style must keep non-zero alpha (>= 0x28) for SurfaceFlinger blur bounds
+        for (style in listOf(HudBackdropStyle.LIQUID_GLASS, HudBackdropStyle.FROSTED, HudBackdropStyle.TINTED)) {
+            val spec = FloatingBarStyleSpec.resolve(style)
+            for (dark in listOf(true, false)) {
+                for (live in listOf(true, false)) {
+                    val argb = HudWindowVisuals.resolveVeilArgb(spec, dark, live, 0xFF1A3A6E.toInt(), 0xFF141418.toInt())
+                    val alpha = Color.alpha(argb)
+                    assertTrue("Expected non-zero alpha for $style dark=$dark live=$live, got $alpha", alpha >= 0x28)
+                }
+            }
+        }
     }
 }

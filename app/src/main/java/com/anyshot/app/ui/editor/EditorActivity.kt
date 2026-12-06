@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,10 +56,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -778,110 +782,10 @@ class EditorActivity : ComponentActivity() {
             }
         }
 
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            topBar = {
-                // Minimal 3-zone Top Bar: Close | Undo / Redo / Compare | Save [Copy/Replace] + Share
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onClose,
-                            enabled = saveState != EditorSaveState.SAVING,
-                            modifier = Modifier.testTag("editor_close_btn")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close")
-                        }
-                    },
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            IconButton(
-                                onClick = { performUndo() },
-                                enabled = undoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
-                                modifier = Modifier.testTag("editor_undo_btn")
-                            ) {
-                                Icon(painterResource(R.drawable.ic_hud_undo), contentDescription = "Undo")
-                            }
-                            IconButton(
-                                onClick = { performRedo() },
-                                enabled = redoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
-                                modifier = Modifier.testTag("editor_redo_btn")
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_hud_undo),
-                                    contentDescription = "Redo",
-                                    modifier = Modifier.graphicsLayer(scaleX = -1f)
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        // Copy edited image to clipboard without saving
-                        IconButton(
-                            onClick = { copyEditedToClipboard() },
-                            enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                            modifier = Modifier.testTag("editor_copy_btn")
-                        ) {
-                            Icon(painterResource(R.drawable.ic_hud_copy), contentDescription = "Copy edited image")
-                        }
-
-                        // Save icon = Replace & Save Original
-                        IconButton(
-                            onClick = { saveAndFinish(shareAfter = false, replaceTarget = true) },
-                            enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                            modifier = Modifier.testTag("editor_save_btn")
-                        ) {
-                            AnimatedContent(
-                                targetState = saveState,
-                                transitionSpec = {
-                                    (fadeIn() + scaleIn(initialScale = 0.6f, animationSpec = spring(0.75f, 520f))) togetherWith
-                                        (fadeOut() + scaleOut(targetScale = 0.7f))
-                                },
-                                label = "editor_save_anim"
-                            ) { state ->
-                                when (state) {
-                                    EditorSaveState.IDLE -> Icon(painterResource(R.drawable.ic_ui_save), contentDescription = "Save & replace original")
-                                    EditorSaveState.SAVING -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    EditorSaveState.SAVED -> Icon(Icons.Rounded.Check, contentDescription = "Saved", tint = semantic.mint)
-                                }
-                            }
-                        }
-
-                        // Save as Copy icon
-                        IconButton(
-                            onClick = { saveAndFinish(shareAfter = false, replaceTarget = false) },
-                            enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                            modifier = Modifier.testTag("editor_save_copy_btn")
-                        ) {
-                            Icon(painterResource(R.drawable.ic_ui_layers), contentDescription = "Save as copy")
-                        }
-
-                        IconButton(
-                            onClick = { saveAndFinish(shareAfter = true, replaceTarget = false) },
-                            enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                            modifier = Modifier.testTag("editor_share_btn")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = "Share")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-                )
-            }
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
+        val interactiveCanvasStage: @Composable (Modifier) -> Unit = { stageModifier ->
                 // Interactive Elevated Canvas Stage with 2-finger pinch-zoom + 1dp hairline frame
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = stageModifier,
                     contentAlignment = Alignment.Center
                 ) {
                     val displayBmp = if (isComparingOriginal) baseBitmap else (liveRedactPreviewBitmap ?: baseBitmap)
@@ -1390,13 +1294,420 @@ class EditorActivity : ComponentActivity() {
                         }
                     }
                 }
+        }
 
-                // 2-Tier Studio Dock: Tier 1 = Contextual Tool Tray, Tier 2 = Calm 5-Tool Icon Rail
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+        ) {
+            val isLandscape = EditorLayoutSpec.isLandscapeLayout(maxWidth.value, maxHeight.value)
+
+            if (isLandscape) {
+                // Adaptive 3-Column Landscape Studio Workspace:
+                // Slim Left Action Rail (56dp) | Full-Height Center Canvas (~85-90% height!) | Right 2-Column Studio Dock
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
                 ) {
+                    // 1. Slim Left Action Rail
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .fillMaxHeight()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(
+                                onClick = onClose,
+                                enabled = saveState != EditorSaveState.SAVING,
+                                modifier = Modifier.testTag("editor_close_btn")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close")
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { performUndo() },
+                                    enabled = undoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_undo_btn")
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_hud_undo), contentDescription = "Undo")
+                                }
+                                IconButton(
+                                    onClick = { performRedo() },
+                                    enabled = redoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_redo_btn")
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_hud_undo),
+                                        contentDescription = "Redo",
+                                        modifier = Modifier.graphicsLayer(scaleX = -1f)
+                                    )
+                                }
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { copyEditedToClipboard() },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_copy_btn")
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_hud_copy), contentDescription = "Copy edited image")
+                                }
+                                IconButton(
+                                    onClick = { saveAndFinish(shareAfter = false, replaceTarget = true) },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_save_btn")
+                                ) {
+                                    AnimatedContent(
+                                        targetState = saveState,
+                                        transitionSpec = {
+                                            (fadeIn() + scaleIn(initialScale = 0.6f, animationSpec = spring(0.75f, 520f))) togetherWith
+                                                (fadeOut() + scaleOut(targetScale = 0.7f))
+                                        },
+                                        label = "editor_save_anim_land"
+                                    ) { state ->
+                                        when (state) {
+                                            EditorSaveState.IDLE -> Icon(painterResource(R.drawable.ic_ui_save), contentDescription = "Save & replace original")
+                                            EditorSaveState.SAVING -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            EditorSaveState.SAVED -> Icon(Icons.Rounded.Check, contentDescription = "Saved", tint = semantic.mint)
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { saveAndFinish(shareAfter = false, replaceTarget = false) },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_save_copy_btn")
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_ui_layers), contentDescription = "Save as copy")
+                                }
+                                IconButton(
+                                    onClick = { saveAndFinish(shareAfter = true, replaceTarget = false) },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_share_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = "Share")
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Full-Height Center Canvas Stage
+                    interactiveCanvasStage(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+
+                    // 3. Right 2-Column Studio Dock (Contextual Strip + 5-Tool Vertical Rail)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // Inner Contextual Tool Column
+                            Column(
+                                modifier = Modifier
+                                    .width(84.dp)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                when (activeTab) {
+                                    StudioDockTab.CROP -> {
+                                        CropAspect.entries.forEach { aspect ->
+                                            CompactLandscapeChip(
+                                                label = aspect.label,
+                                                selected = cropAspect == aspect,
+                                                onClick = { applyCropAspect(aspect) }
+                                            )
+                                        }
+                                        CompactLandscapeChip(
+                                            label = "90°",
+                                            selected = false,
+                                            onClick = {
+                                                pushUndo()
+                                                rotationDegrees = (rotationDegrees + 90) % 360
+                                            }
+                                        )
+                                        CompactLandscapeChip(
+                                            label = "Reset",
+                                            selected = false,
+                                            onClick = {
+                                                pushUndo()
+                                                cropLeft = 0f; cropTop = 0f; cropRight = 1f; cropBottom = 1f
+                                                cropAspect = CropAspect.FREE
+                                                rotationDegrees = 0
+                                                canvasZoom = 1f; canvasPan = Offset.Zero
+                                            }
+                                        )
+                                    }
+
+                                    StudioDockTab.DRAW -> {
+                                        DrawSubTool.entries.forEach { sub ->
+                                            CompactLandscapeChip(
+                                                label = if (sub == DrawSubTool.HIGHLIGHT) "Hi-lite" else sub.label,
+                                                selected = drawSubTool == sub,
+                                                onClick = { drawSubTool = sub }
+                                            )
+                                        }
+                                        StrokePresetGrid(
+                                            presets = EditorLayoutSpec.STROKE_PRESETS,
+                                            currentValue = strokeWidthDp,
+                                            onSelect = { strokeWidthDp = it }
+                                        )
+                                        ColorSwatchGrid2Col(
+                                            selectedColor = selectedColor,
+                                            onSelect = { selectedColor = it }
+                                        )
+                                    }
+
+                                    StudioDockTab.SHAPES -> {
+                                        ShapeSubTool.entries.forEach { sub ->
+                                            CompactLandscapeChip(
+                                                label = sub.label,
+                                                selected = shapeSubTool == sub,
+                                                onClick = { shapeSubTool = sub }
+                                            )
+                                        }
+                                        StrokePresetGrid(
+                                            presets = EditorLayoutSpec.SHAPE_STROKE_PRESETS,
+                                            currentValue = strokeWidthDp,
+                                            onSelect = { strokeWidthDp = it }
+                                        )
+                                        ColorSwatchGrid2Col(
+                                            selectedColor = selectedColor,
+                                            onSelect = { selectedColor = it }
+                                        )
+                                    }
+
+                                    StudioDockTab.TEXT -> {
+                                        CompactLandscapeChip(
+                                            label = "+ Text",
+                                            selected = true,
+                                            onClick = {
+                                                pendingTextPosition = Offset(0.5f, 0.5f)
+                                                pendingTextInput = ""
+                                                showTextInputDialog = true
+                                            }
+                                        )
+                                        StrokePresetGrid(
+                                            presets = EditorLayoutSpec.TEXT_SIZE_PRESETS,
+                                            currentValue = textSizeSp,
+                                            onSelect = { textSizeSp = it }
+                                        )
+                                        ColorSwatchGrid2Col(
+                                            selectedColor = selectedColor,
+                                            onSelect = { selectedColor = it }
+                                        )
+                                    }
+
+                                    StudioDockTab.REDACT -> {
+                                        CompactLandscapeChip(
+                                            label = "Pixel",
+                                            selected = redactionStyle == RedactionStyle.PIXELATE,
+                                            onClick = { redactionStyle = RedactionStyle.PIXELATE }
+                                        )
+                                        CompactLandscapeChip(
+                                            label = "Black",
+                                            selected = redactionStyle == RedactionStyle.BLACKOUT,
+                                            onClick = { redactionStyle = RedactionStyle.BLACKOUT }
+                                        )
+                                        CompactLandscapeChip(
+                                            label = if (isScanningPii) "Scan…" else "Scan PII",
+                                            selected = false,
+                                            onClick = { baseBitmap?.let { runSmartPiiScan(it) } }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Outer 5-Tool Vertical Icon Rail
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .width(62.dp)
+                                    .fillMaxHeight()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    StudioDockTab.entries.forEach { tab ->
+                                        val selected = activeTab == tab
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(
+                                                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                                                    else Color.Transparent
+                                                )
+                                                .clickable { activeTab = tab }
+                                                .padding(vertical = 6.dp, horizontal = 2.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(tab.iconRes),
+                                                contentDescription = tab.label,
+                                                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = tab.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Portrait Studio Workspace
+                Scaffold(
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    topBar = {
+                        // Minimal 3-zone Top Bar: Close | Undo / Redo | Copy / Save / Save Copy / Share
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = onClose,
+                                    enabled = saveState != EditorSaveState.SAVING,
+                                    modifier = Modifier.testTag("editor_close_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close")
+                                }
+                            },
+                            title = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { performUndo() },
+                                        enabled = undoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
+                                        modifier = Modifier.testTag("editor_undo_btn")
+                                    ) {
+                                        Icon(painterResource(R.drawable.ic_hud_undo), contentDescription = "Undo")
+                                    }
+                                    IconButton(
+                                        onClick = { performRedo() },
+                                        enabled = redoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
+                                        modifier = Modifier.testTag("editor_redo_btn")
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_hud_undo),
+                                            contentDescription = "Redo",
+                                            modifier = Modifier.graphicsLayer(scaleX = -1f)
+                                        )
+                                    }
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { copyEditedToClipboard() },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_copy_btn")
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_hud_copy), contentDescription = "Copy edited image")
+                                }
+                                IconButton(
+                                    onClick = { saveAndFinish(shareAfter = false, replaceTarget = true) },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_save_btn")
+                                ) {
+                                    AnimatedContent(
+                                        targetState = saveState,
+                                        transitionSpec = {
+                                            (fadeIn() + scaleIn(initialScale = 0.6f, animationSpec = spring(0.75f, 520f))) togetherWith
+                                                (fadeOut() + scaleOut(targetScale = 0.7f))
+                                        },
+                                        label = "editor_save_anim"
+                                    ) { state ->
+                                        when (state) {
+                                            EditorSaveState.IDLE -> Icon(painterResource(R.drawable.ic_ui_save), contentDescription = "Save & replace original")
+                                            EditorSaveState.SAVING -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            EditorSaveState.SAVED -> Icon(Icons.Rounded.Check, contentDescription = "Saved", tint = semantic.mint)
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { saveAndFinish(shareAfter = false, replaceTarget = false) },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_save_copy_btn")
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_ui_layers), contentDescription = "Save as copy")
+                                }
+                                IconButton(
+                                    onClick = { saveAndFinish(shareAfter = true, replaceTarget = false) },
+                                    enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_share_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = "Share")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                        )
+                    }
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        interactiveCanvasStage(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+
+                        // 2-Tier Studio Dock: Tier 1 = Contextual Tool Tray, Tier 2 = Calm 5-Tool Icon Rail
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1593,6 +1904,8 @@ class EditorActivity : ComponentActivity() {
                     }
                 }
             }
+            }
+        }
         }
 
         if (showTextInputDialog) {
@@ -1686,6 +1999,140 @@ private fun ColorSwatchRow(
                     )
                     .clickable { onSelect(color) }
             )
+        }
+    }
+}
+
+object EditorLayoutSpec {
+    fun isLandscapeLayout(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp
+
+    val STROKE_PRESETS: List<Pair<String, Float>> = listOf(
+        "S" to 3f,
+        "M" to 6f,
+        "L" to 10f,
+        "XL" to 15f
+    )
+
+    val SHAPE_STROKE_PRESETS: List<Pair<String, Float>> = listOf(
+        "S" to 3f,
+        "M" to 6f,
+        "L" to 10f,
+        "XL" to 14f
+    )
+
+    val TEXT_SIZE_PRESETS: List<Pair<String, Float>> = listOf(
+        "S" to 14f,
+        "M" to 20f,
+        "L" to 28f
+    )
+}
+
+@Composable
+private fun CompactLandscapeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (selected) null else BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun StrokePresetGrid(
+    presets: List<Pair<String, Float>>,
+    currentValue: Float,
+    onSelect: (Float) -> Unit
+) {
+    val closest = presets.minByOrNull { kotlin.math.abs(it.second - currentValue) }?.first
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        presets.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                pair.forEach { (label, value) ->
+                    val selected = label == closest
+                    Surface(
+                        onClick = { onSelect(value) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = if (selected) null else BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorSwatchGrid2Col(
+    selectedColor: Color,
+    onSelect: (Color) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        STUDIO_COLORS.chunked(2).forEach { pair ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                pair.forEach { color ->
+                    val selected = color == selectedColor
+                    Box(
+                        modifier = Modifier
+                            .size(if (selected) 26.dp else 22.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                            .border(
+                                width = if (selected) 2.2.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                shape = CircleShape
+                            )
+                            .clickable { onSelect(color) }
+                    )
+                }
+            }
         }
     }
 }

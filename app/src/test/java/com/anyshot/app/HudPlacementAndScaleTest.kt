@@ -17,6 +17,8 @@ import com.anyshot.app.service.PiiRedactionEngine
 import com.anyshot.app.service.RedactionStyle
 import com.anyshot.app.ui.components.FloatingBarSlot
 import com.anyshot.app.ui.components.FloatingBarStyleSpec
+import com.anyshot.app.ui.editor.EditorLayoutSpec
+import com.anyshot.app.ui.screens.HudPreviewGestureMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -182,5 +184,50 @@ class HudPlacementAndScaleTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun placementStudioPinchTransformClampsScaleAndNormalizedBounds() {
+        val zoomedIn = HudPreviewGestureMath.applyTransform(
+            scale = 1.0f,
+            normX = 0.5f,
+            normY = 0.5f,
+            zoomFactor = 2.0f,
+            panX = 50f,
+            panY = -40f,
+            availW = 200f,
+            availH = 400f
+        )
+        assertEquals(UserPreferences.MAX_HUD_SCALE, zoomedIn.scale, 0.001f)
+        assertTrue(zoomedIn.hitScaleBound)
+        assertEquals(0.75f, zoomedIn.normX, 0.001f)
+        assertEquals(0.40f, zoomedIn.normY, 0.001f)
+
+        val zoomedOut = HudPreviewGestureMath.applyTransform(
+            scale = 0.85f,
+            normX = 0.1f,
+            normY = 0.95f,
+            zoomFactor = 0.4f,
+            panX = -500f,
+            panY = 500f,
+            availW = 200f,
+            availH = 400f
+        )
+        assertEquals(UserPreferences.MIN_HUD_SCALE, zoomedOut.scale, 0.001f)
+        assertTrue(zoomedOut.hitScaleBound)
+        assertEquals(0f, zoomedOut.normX, 0.001f)
+        assertEquals(1f, zoomedOut.normY, 0.001f)
+    }
+
+    @Test
+    fun landscapeEditorLayoutBreakpointAndPresetsStayValid() {
+        assertTrue(EditorLayoutSpec.isLandscapeLayout(915f, 411f))
+        assertTrue(EditorLayoutSpec.isLandscapeLayout(800f, 360f))
+        assertFalse(EditorLayoutSpec.isLandscapeLayout(411f, 915f))
+        assertFalse(EditorLayoutSpec.isLandscapeLayout(500f, 500f))
+
+        EditorLayoutSpec.STROKE_PRESETS.forEach { (_, v) -> assertTrue(v in 2f..18f) }
+        EditorLayoutSpec.SHAPE_STROKE_PRESETS.forEach { (_, v) -> assertTrue(v in 2f..14f) }
+        EditorLayoutSpec.TEXT_SIZE_PRESETS.forEach { (_, v) -> assertTrue(v in 12f..32f) }
     }
 }

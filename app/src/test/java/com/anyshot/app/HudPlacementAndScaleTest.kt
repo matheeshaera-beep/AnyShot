@@ -27,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -66,6 +67,50 @@ class HudPlacementAndScaleTest {
 
         prefs.saveHudPlacement(HudPosition.BOTTOM_DOCK, 0.1f, 0.5f, 0.8f)
         assertEquals(UserPreferences.MIN_HUD_SCALE, prefs.settings.value.hudScale, 0.001f)
+    }
+
+    @Test
+    fun hudScaleSetterIsDurableOnDiskImmediatelySoItSurvivesRestart() {
+        val prefs = UserPreferences(context)
+        prefs.setHudScale(1.32f)
+
+        // Simulate the phone being shut down/restarted immediately after the
+        // user sets a custom size: the value must already be on disk when the
+        // setter returns, not only in an in-memory map that an async apply()
+        // write would eventually flush (and may never flush before shutdown).
+        val prefsFile = File(context.applicationContext.dataDir, "shared_prefs/anyshot_user_prefs.xml")
+        assertTrue("Expected prefs file to exist at $prefsFile", prefsFile.isFile)
+        val xml = prefsFile.readText()
+        assertTrue(
+            "Expected hud_scale=1.32 on disk immediately after setHudScale, got: $xml",
+            xml.contains("hud_scale") && xml.contains("1.32")
+        )
+
+        // A fresh process after restart must load the custom size, not 1.0f.
+        val afterRestart = UserPreferences(context).settings.value
+        assertEquals(1.32f, afterRestart.hudScale, 0.001f)
+    }
+
+    @Test
+    fun hudPlacementSettersSurviveFreshInstanceLikeARestart() {
+        val prefs = UserPreferences(context)
+        prefs.setHudScale(0.82f)
+        prefs.setHudCustomPosition(0.25f, 0.14f)
+
+        var reloaded = UserPreferences(context).settings.value
+        assertEquals(0.82f, reloaded.hudScale, 0.001f)
+        assertTrue(reloaded.hasCustomHudPosition)
+        assertEquals(0.25f, reloaded.hudPosX, 0.001f)
+        assertEquals(0.14f, reloaded.hudPosY, 0.001f)
+
+        prefs.resetHudCustomPosition()
+        prefs.setHudPosition(HudPosition.TOP_ISLAND)
+
+        reloaded = UserPreferences(context).settings.value
+        // Switching the preset must not lose the custom size.
+        assertEquals(0.82f, reloaded.hudScale, 0.001f)
+        assertEquals(HudPosition.TOP_ISLAND, reloaded.hudPosition)
+        assertFalse(reloaded.hasCustomHudPosition)
     }
 
     @Test

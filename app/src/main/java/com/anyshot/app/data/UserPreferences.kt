@@ -123,19 +123,22 @@ class UserPreferences(context: Context) {
 
     fun setMonitorArmed(armed: Boolean) = update(KEY_MONITOR_ARMED, armed)
 
+    // HUD placement setters use synchronous commit() (like saveHudPlacement below) rather than
+    // async apply(): an apply() write that has not flushed to disk yet is lost when the phone
+    // shuts down/restarts, which reset the custom bar size to the default 1.0f after reboot.
     fun setHudPosition(pos: HudPosition) {
         prefs.edit()
             .putString(KEY_HUD_POSITION, pos.name)
             .putFloat(KEY_HUD_POS_X, -1f)
             .putFloat(KEY_HUD_POS_Y, -1f)
-            .apply()
+            .commit()
         _settings.value = readSettings()
     }
 
     fun setHudScale(scale: Float) {
         prefs.edit()
             .putFloat(KEY_HUD_SCALE, scale.coerceIn(MIN_HUD_SCALE, MAX_HUD_SCALE))
-            .apply()
+            .commit()
         _settings.value = readSettings()
     }
 
@@ -143,7 +146,7 @@ class UserPreferences(context: Context) {
         prefs.edit()
             .putFloat(KEY_HUD_POS_X, normX.coerceIn(0f, 1f))
             .putFloat(KEY_HUD_POS_Y, normY.coerceIn(0f, 1f))
-            .apply()
+            .commit()
         _settings.value = readSettings()
     }
 
@@ -151,7 +154,7 @@ class UserPreferences(context: Context) {
         prefs.edit()
             .putFloat(KEY_HUD_POS_X, -1f)
             .putFloat(KEY_HUD_POS_Y, -1f)
-            .apply()
+            .commit()
         _settings.value = readSettings()
     }
 

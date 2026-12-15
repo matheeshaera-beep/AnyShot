@@ -76,25 +76,16 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_FILE="${GITHUB_WORKSPACE}/anyshot-release.jks"
-          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ]; then
-            echo "${KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
-            EFFECTIVE_KEY_PASS="${KEY_PASSWORD:-${KEYSTORE_PASSWORD}}"
-            echo "STORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=${KEY_ALIAS:-upload}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${EFFECTIVE_KEY_PASS}" >> "$GITHUB_ENV"
-          else
-            echo "Release signing secrets not configured — generating fallback release keystore."
-            keytool -genkeypair -v \
-              -keystore "${KEYSTORE_FILE}" \
-              -storepass "anyshot-fallback-store" \
-              -alias "upload" \
-              -keypass "anyshot-fallback-store" \
-              -keyalg RSA -keysize 4096 -validity 10000 \
-              -dname "CN=AnyShot Release,O=AnyShot,C=US"
-            echo "STORE_PASSWORD=anyshot-fallback-store" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=upload" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=anyshot-fallback-store" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Persistent release signing secrets are required. Refusing to publish with a fallback key."
+            exit 1
           fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          echo "STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=${KEY_ALIAS:-upload}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
           echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
 
       - name: Run Android unit tests
@@ -104,6 +95,29 @@ jobs:
         run: |
           gradle :app:assembleRelease --no-daemon \
             -PanyshotVersionName="${{ steps.version.outputs.version_name }}"
+
+      - name: Verify APK uses the persistent release certificate
+        env:
+          EXPECTED_CERT_SHA256: '6db42dcc7091c2deb525245949d0776fec7166b88752203c742aaf872e44c41e'
+        run: |
+          set -euo pipefail
+          mapfile -t tools < <(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V)
+          if [[ "${#tools[@]}" -eq 0 ]]; then
+            echo "::error::Android apksigner is unavailable."
+            exit 1
+          fi
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [[ "${#apks[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one release APK."
+            exit 1
+          fi
+          certificate_report=$("${tools[-1]}" verify --print-certs "${apks[0]}")
+          mapfile -t digests < <(awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print tolower($NF)}' <<< "$certificate_report")
+          if [[ "${#digests[@]}" -ne 1 || "${digests[0]:-}" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::APK does not have the expected persistent release signing certificate. Publication blocked."
+            exit 1
+          fi
 
       - name: Rename release artifact & checksum
         run: |

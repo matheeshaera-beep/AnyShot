@@ -3,18 +3,18 @@
 # AnyShot
 **100% Offline Android Screenshot Vault and Floating Action Bar (Powered by Rust)**
 
-[![Version](https://img.shields.io/badge/Version-3.8.5-blue.svg)](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.8.5)
+[![Latest release](https://img.shields.io/github/v/release/matheeshaera-beep/AnyShot?label=Latest%20release)](https://github.com/matheeshaera-beep/AnyShot/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-green.svg)]()
 [![Core](https://img.shields.io/badge/Core-Rust%20%2B%20Kotlin-orange.svg)]()
 [![Size](https://img.shields.io/badge/Size-~5.9MB-purple.svg)]()
-[![Offline](https://img.shields.io/badge/Network-0%25%20Offline-emerald.svg)]()
+[![Offline](https://img.shields.io/badge/Network-Offline-emerald.svg)]()
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 
 </div>
 
 ## Overview
 
-**AnyShot** is a lightweight, offline screenshot manager for Android built with **Rust** and **Kotlin (Jetpack Compose)**. Whenever you take a screenshot, a floating action bar slides in directly via an `ApplicationContext`-scoped overlay controller so you can keep, organize, copy the image, jump straight to a QR link, extract text, blur, share with metadata stripped, or schedule auto-deletion in one tap — all with zero network access and 0% idle battery drain.
+**AnyShot** is a lightweight, offline screenshot manager for Android built with **Rust** and **Kotlin (Jetpack Compose)**. Whenever you take a screenshot, a floating action bar slides in directly via an `ApplicationContext`-scoped overlay controller so you can keep, organize, copy the image, jump straight to a QR link, extract text, blur, share with metadata stripped, or schedule auto-deletion in one tap — using on-device processing and an event-driven design rather than background polling.
 
 ## Screenshots
 
@@ -70,14 +70,16 @@
 * **Slimmed Native Rust core:** Compiled to `libanyshot_jni.so` (`arm64-v8a` and `armeabi-v7a`) with unused `rusqlite`/`zip` crates gated behind an opt-in `full` Cargo feature. Handles zero-decode JPEG & PNG metadata stripping, overflow-checked in-place RGBA redaction, luminance sampling, downscale+blur, and 64-bit perceptual `dHash` grouping.
 * **Android 14–17 Background HUD & Settings Overlay Reliability:** `HudOverlayController` opens the floating bar immediately without blocking shell timeouts, prefers `TYPE_ACCESSIBILITY_OVERLAY` when Accessibility is active so the bar stays visible over Android Settings (`HIDE_NON_SYSTEM_OVERLAY_WINDOWS`), and falls back to `TYPE_APPLICATION_OVERLAY` directly via `ApplicationContext`.
 * **Bundled LSPosed / Vector Zero-Flash Hook (Android 14–17):** Includes an optional Xposed/LSPosed hook (`SystemUiScreenshotHook`) with self-hook detection (`XposedHookStatus`) that routes SystemUI through `HeadlessScreenshotHandler` (Android 15–16) or `ScreenshotController#saveScreenshotInBackground` (Android 17+) for true zero-flash capture without attaching `ScreenshotWindow`.
-* **0% idle battery footprint:** Uses an event-driven `MediaStore` `JobScheduler` trigger and scoped exact alarms (sweeping only overdue items on fire), with zero background polling loops and immediate overlay/ML Kit idle cleanup.
+* **Event-driven idle behavior:** Uses an event-driven `MediaStore` `JobScheduler` trigger and scoped exact alarms (sweeping only overdue items on fire), with zero background polling loops and immediate overlay/ML Kit idle cleanup.
 * **Optional Root and Shizuku support:** Integrates the official Shizuku SDK (with sticky binder lifecycle listeners) and optional Magisk/`su` root access for one-tap permission setup and fallback silent deletion when All Files Access isn't granted.
 
 ---
 
 ## Quick Start
 
-1. Download `AnyShot-v3.8.5.apk` from [Releases](https://github.com/matheeshaera-beep/AnyShot/releases) and install it on Android 7.0+ (API 24+).
+> **Upgrading from v3.9.0?** Do not uninstall until you have verified copies of your important Private Vault images outside AnyShot. Android deletes app-local data on uninstall, and AnyShot's built-in ZIP backup excludes Private Vault images. See the [v3.9.1 upgrade note](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.9.1).
+
+1. Download the signed APK from the [latest release notes](https://github.com/matheeshaera-beep/AnyShot/releases/latest) and install it on Android 7.0+ (API 24+).
 2. Grant **Photos / Media** and **Display Over Other Apps** during setup.
 3. Take a screenshot. The floating bar appears right away so you can act on it in one tap.
 4. *(Optional)* Tune backdrop styles, auto-hide timing, and Root/Shizuku in **Settings**, or set default timers and Per-App Rules in **Rules**.
@@ -141,7 +143,7 @@ KEYSTORE_PATH=/path/to/anyshot-release.jks \
 STORE_PASSWORD=... \
 KEY_ALIAS=upload \
 KEY_PASSWORD=... \
-gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.8.5
+gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.9.1
 ```
 
 ### GitHub Actions Release Signing

@@ -72,6 +72,21 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
+  flavorDimensions += "edition"
+  productFlavors {
+    create("standard") {
+      dimension = "edition"
+      isDefault = true
+      buildConfigField("boolean", "HAS_POWER_TOOLS", "false")
+      buildConfigField("String", "EDITION_LABEL", "\"Standard\"")
+    }
+    create("power") {
+      dimension = "edition"
+      buildConfigField("boolean", "HAS_POWER_TOOLS", "true")
+      buildConfigField("String", "EDITION_LABEL", "\"Power\"")
+    }
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
@@ -98,7 +113,7 @@ android {
 val releaseKeystoreFile = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/anyshot-release.jks")
 val releaseStorePassword = System.getenv("STORE_PASSWORD") ?: ""
 tasks.configureEach {
-  if (name == "assembleRelease" || name == "bundleRelease") {
+  if ((name.startsWith("assemble") || name.startsWith("bundle")) && name.endsWith("Release")) {
     val ksFile = releaseKeystoreFile
     val storePass = releaseStorePassword
     doFirst {
@@ -130,9 +145,9 @@ dependencies {
   implementation(libs.androidx.biometric)
   implementation(libs.androidx.dynamicanimation)
   implementation(libs.coil.compose)
-  compileOnly(project(":xposed-stub"))
-  implementation(libs.shizuku.api)
-  implementation(libs.shizuku.provider)
+  "powerCompileOnly"(project(":xposed-stub"))
+  "powerImplementation"(libs.shizuku.api)
+  "powerImplementation"(libs.shizuku.provider)
   implementation(libs.play.services.mlkit.text.recognition)
   implementation(libs.play.services.mlkit.barcode.scanning)
   implementation(libs.kotlinx.coroutines.android)

@@ -62,6 +62,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -85,9 +86,7 @@ import com.anyshot.app.ui.components.StatusPill
 import com.anyshot.app.ui.components.ZenithExpressiveSwitch
 import com.anyshot.app.ui.components.ZenithSlidingSegmentedControl
 import com.anyshot.app.ui.theme.AppTheme
-import android.content.pm.PackageManager
 import com.anyshot.rust.PrivilegeBridge
-import rikka.shizuku.Shizuku
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -180,7 +179,15 @@ fun ControlCenterScreen(
     val currentOnSetUseShizuku by rememberUpdatedState(onSetUseShizukuAccess)
     val currentOnRefreshSystemState by rememberUpdatedState(onRefreshSystemState)
 
+    val hasPowerTools = BuildConfig.HAS_POWER_TOOLS
+
     fun refreshPrivilegeStatus() {
+        if (!hasPowerTools) {
+            rootActive = false
+            shizukuActive = false
+            pendingShizukuEnable = false
+            return
+        }
         uiScope.launch(Dispatchers.Main) {
             val (rActive, sActive) = withContext(Dispatchers.IO) {
                 val r = currentUseRoot && PrivilegeBridge.isRootAvailable(forceRecheck = true)
@@ -216,7 +223,12 @@ fun ControlCenterScreen(
         }
     }
 
-    LaunchedEffect(settings.useRootAccess, settings.useShizukuAccess) {
+    LaunchedEffect(settings.useRootAccess, settings.useShizukuAccess, hasPowerTools) {
+        if (!hasPowerTools) {
+            rootActive = false
+            shizukuActive = false
+            return@LaunchedEffect
+        }
         val (rActive, sActive) = withContext(Dispatchers.IO) {
             val r = settings.useRootAccess && PrivilegeBridge.isRootAvailable(forceRecheck = true)
             val s = settings.useShizukuAccess && PrivilegeBridge.isShizukuActive(context)
@@ -238,10 +250,11 @@ fun ControlCenterScreen(
         }
     }
 
-    DisposableEffect(context) {
-        val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-            if (requestCode == PrivilegeBridge.SHIZUKU_PERMISSION_REQUEST_CODE) {
-                val granted = grantResult == PackageManager.PERMISSION_GRANTED
+    DisposableEffect(context, hasPowerTools) {
+        if (!hasPowerTools) {
+            onDispose {}
+        } else {
+            val unregister = PrivilegeBridge.registerShizukuPermissionResultListener { granted ->
                 uiScope.launch(Dispatchers.Main) {
                     val shouldEnable = pendingShizukuEnable || currentUseShizuku
                     pendingShizukuEnable = false
@@ -261,10 +274,9 @@ fun ControlCenterScreen(
                     }
                 }
             }
-        }
-        runCatching { Shizuku.addRequestPermissionResultListener(listener) }
-        onDispose {
-            runCatching { Shizuku.removeRequestPermissionResultListener(listener) }
+            onDispose {
+                unregister()
+            }
         }
     }
 
@@ -300,7 +312,7 @@ fun ControlCenterScreen(
                 )
             }
             StatusPill(
-                label = "v${BuildConfig.VERSION_NAME}",
+                label = "v${BuildConfig.VERSION_NAME} · ${BuildConfig.EDITION_LABEL}",
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 bgColor = MaterialTheme.colorScheme.primaryContainer,
                 mono = true
@@ -471,15 +483,19 @@ fun ControlCenterScreen(
                 PrivilegeToggleRow(
                     iconRes = R.drawable.ic_ui_shield,
                     title = "Root access",
-                    subtitle = if (rootActive) {
+                    subtitle = if (!hasPowerTools) {
+                        "Not included in the Standard release"
+                    } else if (rootActive) {
                         "Active · silent delete & setup (Accessibility still needed over Settings & non-LSPosed popup hide)"
                     } else {
                         "Not active · tap to grant via su"
                     },
-                    isActive = rootActive,
-                    checked = settings.useRootAccess,
+                    isActive = hasPowerTools && rootActive,
+                    checked = hasPowerTools && settings.useRootAccess,
+                    enabled = hasPowerTools,
                     testTag = "settings_root_access_switch",
                     onCheckedChange = { enabled ->
+                        if (!hasPowerTools) return@PrivilegeToggleRow
                         if (!enabled) {
                             rootActive = false
                             onSetUseRootAccess(false)
@@ -507,15 +523,19 @@ fun ControlCenterScreen(
                 PrivilegeToggleRow(
                     iconRes = R.drawable.ic_ui_sparkle,
                     title = "Shizuku access",
-                    subtitle = if (shizukuActive) {
+                    subtitle = if (!hasPowerTools) {
+                        "Not included in the Standard release"
+                    } else if (shizukuActive) {
                         "Active · silent delete & setup (Accessibility still needed over Settings & non-LSPosed popup hide)"
                     } else {
                         "Not active · tap to allow in Shizuku"
                     },
-                    isActive = shizukuActive,
-                    checked = settings.useShizukuAccess,
+                    isActive = hasPowerTools && shizukuActive,
+                    checked = hasPowerTools && settings.useShizukuAccess,
+                    enabled = hasPowerTools,
                     testTag = "settings_shizuku_access_switch",
                     onCheckedChange = { enabled ->
+                        if (!hasPowerTools) return@PrivilegeToggleRow
                         if (!enabled) {
                             pendingShizukuEnable = false
                             shizukuActive = false
@@ -548,6 +568,37 @@ fun ControlCenterScreen(
                         }
                     }
                 )
+                if (!hasPowerTools) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("settings_power_build_note"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Root, Shizuku & LSPosed tools are only included in the Power build.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusPill(
+                            label = "Power build",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            bgColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                    }
+                }
             }
         }
 
@@ -953,18 +1004,29 @@ private fun PrivilegeToggleRow(
     isActive: Boolean,
     checked: Boolean,
     testTag: String,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box {
             ExpressiveIconBadge(
                 iconRes = iconRes,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                containerColor = if (enabled) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (enabled) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
             Box(
                 modifier = Modifier
@@ -974,11 +1036,21 @@ private fun PrivilegeToggleRow(
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .padding(1.5.dp)
                     .clip(CircleShape)
-                    .background(if (isActive) Color(0xFF22C55E) else Color(0xFFEF4444))
+                    .background(
+                        when {
+                            !enabled -> MaterialTheme.colorScheme.outlineVariant
+                            isActive -> Color(0xFF22C55E)
+                            else -> Color(0xFFEF4444)
+                        }
+                    )
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -986,7 +1058,8 @@ private fun PrivilegeToggleRow(
             )
         }
         ZenithExpressiveSwitch(
-            checked = checked,
+            checked = if (enabled) checked else false,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
         )

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Shizuku package visibility on Android 11+ (Power build only) -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+
+    <application>
+        <!-- Optional LSPosed/Xposed SystemUI hook metadata (inert unless enabled in LSPosed for com.android.systemui) -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="Optionally suppresses the stock Android SystemUI screenshot preview shelf so AnyShot's Liquid Glass bar appears cleanly." />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="93" />
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/xposed_scope" />
+
+        <!-- Direct SystemUI LSPosed hook handoff (0ms trigger, bypasses JobScheduler quotas) -->
+        <receiver
+            android:name=".service.ScreenshotCapturedHookReceiver"
+            android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE">
+            <intent-filter>
+                <action android:name="com.anyshot.app.action.HOOK_SCREENSHOT_SAVED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Official Shizuku Provider so AnyShot appears in Shizuku Authorized Apps & prompts directly -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+
+</manifest>

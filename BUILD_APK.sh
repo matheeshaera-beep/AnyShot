@@ -216,11 +216,28 @@ rustup target add aarch64-linux-android armv7-linux-androideabi >/dev/null 2>&1 
 # ------------------------------------------------------------------------------
 # [6/6] Build Signed Release APK & Verify Signature
 # ------------------------------------------------------------------------------
-echo "==> [6/6] Building signed, minified Release APK (v${VERSION_NAME})..."
-"$GRADLE_BIN" :app:assembleRelease --no-daemon -PanyshotVersionName="$VERSION_NAME"
+EDITION="${EDITION:-standard}"
+case "$EDITION" in
+  standard)
+    GRADLE_TASK=":app:assembleStandardRelease"
+    APK_DIR="app/build/outputs/apk/standard/release"
+    APK_OUT="$ROOT_DIR/AnyShot-v${VERSION_NAME}.apk"
+    ;;
+  power)
+    GRADLE_TASK=":app:assemblePowerRelease"
+    APK_DIR="app/build/outputs/apk/power/release"
+    APK_OUT="$ROOT_DIR/AnyShot-v${VERSION_NAME}-power.apk"
+    ;;
+  *)
+    echo "Unsupported EDITION='$EDITION' (expected 'standard' or 'power')"
+    exit 1
+    ;;
+esac
 
-APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-APK_OUT="$ROOT_DIR/AnyShot-v${VERSION_NAME}.apk"
+echo "==> [6/6] Building signed, minified ${EDITION^} Release APK (v${VERSION_NAME})..."
+"$GRADLE_BIN" "$GRADLE_TASK" --no-daemon -PanyshotVersionName="$VERSION_NAME"
+
+APK_SRC=$(ls "$APK_DIR"/*.apk | head -n 1)
 cp "$APK_SRC" "$APK_OUT"
 
 APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
@@ -233,7 +250,7 @@ fi
 ADB="$SDK_DIR/platform-tools/adb"
 if [[ -x "$ADB" ]] && "$ADB" devices | grep -qE '\tdevice$'; then
   echo ""
-  read -rp "Phone detected over USB! Install AnyShot-v${VERSION_NAME}.apk now? [y/N]: " ans
+  read -rp "Phone detected over USB! Install $(basename "$APK_OUT") now? [y/N]: " ans
   if [[ "$ans" =~ ^[Yy]$ ]]; then
     "$ADB" install -r "$APK_OUT"
   fi

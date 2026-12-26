@@ -59,6 +59,36 @@ object PrivilegeBridge {
     private val _shizukuBinderState = MutableStateFlow(false)
     val shizukuBinderState: StateFlow<Boolean> = _shizukuBinderState.asStateFlow()
 
+    private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
+        onShizukuBinderReceived()
+    }
+
+    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
+        onShizukuBinderDead()
+    }
+
+    fun registerShizukuLifecycle() {
+        runCatching {
+            // ShizukuProvider runs in this same main process and delivers the binder automatically;
+            // only register sticky/dead listeners here (calling requestBinderForNonProviderProcess
+            // in the provider process causes duplicate concurrent binder delivery).
+            Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
+            Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
+        }
+    }
+
+    fun registerShizukuPermissionResultListener(onResult: (granted: Boolean) -> Unit): () -> Unit {
+        val listener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == SHIZUKU_PERMISSION_REQUEST_CODE) {
+                onResult(grantResult == PackageManager.PERMISSION_GRANTED)
+            }
+        }
+        runCatching { Shizuku.addRequestPermissionResultListener(listener) }
+        return {
+            runCatching { Shizuku.removeRequestPermissionResultListener(listener) }
+        }
+    }
+
     fun onShizukuBinderReceived() {
         shizukuBinderReady = true
         _shizukuBinderState.value = true

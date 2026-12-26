@@ -23,10 +23,8 @@
     <!-- Re-arm screenshot watcher, pending auto-deletions, and reminders after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Allow listing installed launcher apps for Per-App Rules picker without QUERY_ALL_PACKAGES,
-         and querying Shizuku package visibility on Android 11+ -->
+    <!-- Allow listing installed launcher apps for Per-App Rules picker without QUERY_ALL_PACKAGES -->
     <queries>
-        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -100,20 +98,6 @@
                 android:resource="@xml/screenshot_suppressor_config" />
         </service>
 
-        <!-- Optional LSPosed/Xposed SystemUI hook metadata (inert unless enabled in LSPosed for com.android.systemui) -->
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="Optionally suppresses the stock Android SystemUI screenshot preview shelf so AnyShot's Liquid Glass bar appears cleanly." />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="93" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
-
         <!-- Scheduled Auto-Deletions & Trash Purge Receiver -->
         <receiver
             android:name=".service.DeletionAlarmReceiver"
@@ -139,16 +123,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- Direct SystemUI LSPosed hook handoff (0ms trigger, bypasses JobScheduler quotas) -->
-        <receiver
-            android:name=".service.ScreenshotCapturedHookReceiver"
-            android:exported="true"
-            android:permission="android.permission.STATUS_BAR_SERVICE">
-            <intent-filter>
-                <action android:name="com.anyshot.app.action.HOOK_SCREENSHOT_SAVED" />
-            </intent-filter>
-        </receiver>
-
         <!-- Home Screen Search Widget -->
         <receiver
             android:name=".widget.AnyShotSearchWidgetProvider"
@@ -161,15 +135,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/anyshot_search_widget_info" />
         </receiver>
-
-        <!-- Official Shizuku Provider so AnyShot appears in Shizuku Authorized Apps & prompts directly -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 
 </manifest>

@@ -98,19 +98,24 @@ jobs:
           echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
 
       - name: Run Android unit tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+        run: gradle :app:testStandardDebugUnitTest :app:testPowerDebugUnitTest --no-daemon
 
-      - name: Build signed minified Release APK
+      - name: Build signed minified Release APKs (Standard & Power)
         run: |
-          gradle :app:assembleRelease --no-daemon \
+          gradle :app:assembleStandardRelease :app:assemblePowerRelease --no-daemon \
             -PanyshotVersionName="${{ steps.version.outputs.version_name }}"
 
-      - name: Rename release artifact & checksum
+      - name: Rename release artifacts & checksums
         run: |
-          APK_SRC=$(ls -t app/build/outputs/apk/release/*.apk | head -n 1)
+          STD_APK=$(ls -t app/build/outputs/apk/standard/release/*.apk | head -n 1)
+          PWR_APK=$(ls -t app/build/outputs/apk/power/release/*.apk | head -n 1)
           mkdir -p dist
-          cp "${APK_SRC}" "dist/AnyShot-${{ steps.version.outputs.tag }}.apk"
-          (cd dist && sha256sum "AnyShot-${{ steps.version.outputs.tag }}.apk" > SHA256SUMS.txt)
+          cp "${STD_APK}" "dist/AnyShot-${{ steps.version.outputs.tag }}.apk"
+          cp "${PWR_APK}" "dist/AnyShot-${{ steps.version.outputs.tag }}-power.apk"
+          (cd dist && sha256sum \
+            "AnyShot-${{ steps.version.outputs.tag }}.apk" \
+            "AnyShot-${{ steps.version.outputs.tag }}-power.apk" \
+            > SHA256SUMS.txt)
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -119,5 +124,6 @@ jobs:
           name: AnyShot ${{ steps.version.outputs.tag }}
           files: |
             dist/AnyShot-${{ steps.version.outputs.tag }}.apk
+            dist/AnyShot-${{ steps.version.outputs.tag }}-power.apk
             dist/SHA256SUMS.txt
           generate_release_notes: true

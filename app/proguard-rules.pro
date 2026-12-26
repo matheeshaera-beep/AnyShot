@@ -1,4 +1,6 @@
-# Full R8 release optimization rules for AnyShot
+# Full R8 release shrinking rules for AnyShot
+# Keep class/method names readable (open-source GPL app) to avoid AV/Play Protect obfuscation false positives
+-dontobfuscate
 
 # Keep Room database, migrations, DAOs, and FTS4 entities intact under R8
 -keep class * extends androidx.room.RoomDatabase

@@ -44,7 +44,7 @@ android {
       storePassword = System.getenv("STORE_PASSWORD")
       keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD") ?: System.getenv("STORE_PASSWORD")
-      enableV1Signing = true
+      enableV1Signing = false
       enableV2Signing = true
       enableV3Signing = true
     }

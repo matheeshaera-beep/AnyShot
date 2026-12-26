@@ -246,11 +246,6 @@ fun DashboardScreen(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val pkgUri = Uri.parse("package:${context.packageName}")
         val opened = runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)
-            )
-            true
-        }.getOrDefault(false) || runCatching {
             context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             true
         }.getOrDefault(false)

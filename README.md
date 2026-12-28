@@ -155,6 +155,11 @@ For automated signed builds via `.github/workflows/build-release.yml`, add these
 * `KEY_ALIAS`: Signing key alias (defaults to `upload`)
 * `KEY_PASSWORD`: Key password (optional if identical to `KEYSTORE_PASSWORD`)
 
+Releases require the original AnyShot signing key. Missing credentials stop the build.
+Before publishing, `scripts/package-release.sh` verifies both Standard and Power APKs
+against the pinned SHA-256 fingerprint of the release certificate. A newly generated
+local keystore cannot sign an update for existing users. Never commit the private key.
+
 ---
 
 ## License

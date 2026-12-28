@@ -55,73 +55,59 @@ jobs:
 
       - name: Resolve release tag and version
         id: version
+        env:
+          REQUESTED_VERSION: ${{ github.event.inputs.version_name }}
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
-            TAG="v${{ github.event.inputs.version_name }}"
+          elif [[ -n "${REQUESTED_VERSION}" ]]; then
+            TAG="v${REQUESTED_VERSION}"
           else
             TAG="v3.4.${GITHUB_RUN_NUMBER}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "::error::Invalid release version."
+            exit 1
           fi
           VER_NAME="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare release signing keystore
-        id: sign
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          KEYSTORE_FILE="${GITHUB_WORKSPACE}/anyshot-release.jks"
-          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ]; then
-            echo "${KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
-            EFFECTIVE_KEY_PASS="${KEY_PASSWORD:-${KEYSTORE_PASSWORD}}"
-            echo "STORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=${KEY_ALIAS:-upload}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${EFFECTIVE_KEY_PASS}" >> "$GITHUB_ENV"
-          else
-            echo "Release signing secrets not configured — generating fallback release keystore."
-            keytool -genkeypair -v \
-              -keystore "${KEYSTORE_FILE}" \
-              -storepass "anyshot-fallback-store" \
-              -alias "upload" \
-              -keypass "anyshot-fallback-store" \
-              -keyalg RSA -keysize 4096 -validity 10000 \
-              -dname "CN=AnyShot Release,O=AnyShot,C=US"
-            echo "STORE_PASSWORD=anyshot-fallback-store" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=upload" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=anyshot-fallback-store" >> "$GITHUB_ENV"
-          fi
-          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
-
       - name: Run Android unit tests
         run: gradle :app:testStandardDebugUnitTest :app:testPowerDebugUnitTest --no-daemon
 
       - name: Build signed minified Release APKs (Standard & Power)
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" ]]; then
+            echo "::error::KEYSTORE_BASE64 and KEYSTORE_PASSWORD are required for releases."
+            exit 1
+          fi
+          KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/anyshot.XXXXXXXX")
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          export KEYSTORE_PATH KEY_ALIAS="${KEY_ALIAS:-upload}" KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
           gradle :app:assembleStandardRelease :app:assemblePowerRelease --no-daemon \
-            -PanyshotVersionName="${{ steps.version.outputs.version_name }}"
+            -PanyshotVersionName="$VERSION_NAME"
 
-      - name: Rename release artifacts & checksums
-        run: |
-          STD_APK=$(ls -t app/build/outputs/apk/standard/release/*.apk | head -n 1)
-          PWR_APK=$(ls -t app/build/outputs/apk/power/release/*.apk | head -n 1)
-          mkdir -p dist
-          cp "${STD_APK}" "dist/AnyShot-${{ steps.version.outputs.tag }}.apk"
-          cp "${PWR_APK}" "dist/AnyShot-${{ steps.version.outputs.tag }}-power.apk"
-          (cd dist && sha256sum \
-            "AnyShot-${{ steps.version.outputs.tag }}.apk" \
-            "AnyShot-${{ steps.version.outputs.tag }}-power.apk" \
-            > SHA256SUMS.txt)
+      - name: Verify both release signatures and generate checksums
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: bash scripts/package-release.sh "$TAG"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: AnyShot ${{ steps.version.outputs.tag }}
+          fail_on_unmatched_files: true
           files: |
             dist/AnyShot-${{ steps.version.outputs.tag }}.apk
             dist/AnyShot-${{ steps.version.outputs.tag }}-power.apk

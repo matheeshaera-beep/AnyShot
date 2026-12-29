@@ -61,7 +61,8 @@ import kotlin.math.roundToInt
 class LiquidGlassBackdropState(
     val layer: GraphicsLayer
 ) {
-    var hostOffsetInRoot by mutableStateOf(Offset.Zero)
+    var hostOffsetInRoot: Offset = Offset.Zero
+    var hasRecorded: Boolean = false
 }
 
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
@@ -98,6 +99,7 @@ fun LiquidGlassBackdropHost(
                                 drawRect(color = backdropFloorColor)
                                 this@drawWithContent.drawContent()
                             }
+                            state.hasRecorded = true
                             drawLayer(graphicsLayer)
                         } else {
                             drawContent()
@@ -409,7 +411,7 @@ object LiquidGlass {
     ): Modifier = composed {
         val backdrop = LocalLiquidGlassBackdrop.current
         val spec = remember(style) { FloatingBarStyleSpec.resolve(style) }
-        var myPosInRoot by remember { mutableStateOf(Offset.Zero) }
+        val myPosRef = remember { FloatArray(2) }
         val glassLayer = rememberGraphicsLayer()
         val effectHolder = remember { CachedRenderEffectHolder() }
 
@@ -508,16 +510,18 @@ object LiquidGlass {
 
         this
             .onGloballyPositioned { coords: LayoutCoordinates ->
-                myPosInRoot = coords.positionInRoot()
+                val p = coords.positionInRoot()
+                myPosRef[0] = p.x
+                myPosRef[1] = p.y
             }
             .then(touchModifier)
             .clip(shape)
             .drawBehind {
                 val cornerPx = min(cornerRadius.toPx(), min(size.width, size.height) * 0.5f)
                 val blurPx = spec.effectiveBlurDp(blurStrength) * density
-                if (backdrop != null && size.width > 1f && size.height > 1f) {
-                    val dx = -(myPosInRoot.x - backdrop.hostOffsetInRoot.x)
-                    val dy = -(myPosInRoot.y - backdrop.hostOffsetInRoot.y)
+                if (backdrop != null && backdrop.hasRecorded && size.width > 1f && size.height > 1f) {
+                    val dx = -(myPosRef[0] - backdrop.hostOffsetInRoot.x)
+                    val dy = -(myPosRef[1] - backdrop.hostOffsetInRoot.y)
                     glassLayer.record(
                         size = androidx.compose.ui.unit.IntSize(
                             max(1, size.width.toInt()),

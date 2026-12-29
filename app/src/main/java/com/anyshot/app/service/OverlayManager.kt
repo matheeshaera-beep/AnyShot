@@ -69,10 +69,11 @@ class OverlayManager(
         data object CopyImage : OverlayAction()
         data class OpenUrl(val url: String) : OverlayAction()
         data object Share : OverlayAction()
-        data object MoveToTrash : OverlayAction()
+        data class MoveToTrash(val onResult: (Boolean) -> Unit) : OverlayAction()
         data object UndoTrash : OverlayAction()
         data object OpenViewer : OverlayAction()
         data object PinToScreen : OverlayAction()
+        data class CaptureMore(val layout: HudLayout) : OverlayAction()
         data object OpenEditor : OverlayAction()
         data object OpenSmartRedact : OverlayAction()
         data object ShareAndBurn : OverlayAction()
@@ -118,6 +119,7 @@ class OverlayManager(
     private var activeSlot: FloatingBarSlot = FloatingBarSlot.MAIN
     private var detectedActionableUrl: String? = null
     private var detectedActionableHost: String? = null
+    private var deleting = false
     private var ocrSummaryText: String = "Copied"
     private var activeTimeoutMs: Long = 5_000L
     private var liveCrossWindowBlurEnabled: Boolean = false
@@ -132,7 +134,8 @@ class OverlayManager(
         bgScope.cancel()
     }
 
-    fun showOverlay(screenshot: ScreenshotEntity): Boolean {
+    fun showOverlay(screenshot: ScreenshotEntity, verifiedOwner: String? = null): Boolean {
+        deleting = false
         val settings = userPreferences.settings.value
 
         // Rapid-fire consecutive screenshot retargeting in-place — re-reads live scale/style/position!
@@ -167,7 +170,7 @@ class OverlayManager(
         val canDrawOverlays = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
         val a11yService = ScreenshotPopupSuppressorService.activeService()
         val isKeyguardLocked = runCatching { keyguardManager?.isKeyguardLocked == true }.getOrDefault(false)
-        val fgPkg = ScreenshotPopupSuppressorService.lastVisibleWindowPackage
+        val fgPkg = verifiedOwner ?: ScreenshotPopupSuppressorService.lastVisibleWindowPackage
             ?: ScreenshotPopupSuppressorService.lastForegroundPackage
 
         val primaryType = HudWindowRouteResolver.resolveOverlayType(
@@ -521,12 +524,13 @@ class OverlayManager(
     private fun buildLayoutParams(
         settings: AppSettings,
         metrics: SafeScreenMetrics,
-        view: NativeHudView
+        view: NativeHudView,
+        slot: FloatingBarSlot = activeSlot
     ): HudLayoutParams {
         val scale = settings.hudScale.coerceIn(UserPreferences.MIN_HUD_SCALE, UserPreferences.MAX_HUD_SCALE)
         val auxWidth = when {
-            activeSlot == FloatingBarSlot.OCR_RESULT -> view.measureLabelWidthPx(ocrSummaryText, scale)
-            activeSlot == FloatingBarSlot.MAIN && !detectedActionableHost.isNullOrBlank() ->
+            slot == FloatingBarSlot.OCR_RESULT -> view.measureLabelWidthPx(ocrSummaryText, scale)
+            slot == FloatingBarSlot.MAIN && !detectedActionableHost.isNullOrBlank() ->
                 view.measureLabelWidthPx(detectedActionableHost!!, scale) + (18f * scale * metrics.density)
             else -> 0f
         }
@@ -534,7 +538,7 @@ class OverlayManager(
             isVertical = settings.hudPosition.isVertical,
             scale = scale,
             density = metrics.density,
-            slot = activeSlot,
+            slot = slot,
             hasActionableUrl = !detectedActionableUrl.isNullOrBlank(),
             screenW = metrics.screenWidth,
             screenH = metrics.screenHeight,
@@ -551,7 +555,7 @@ class OverlayManager(
     }
 
     private fun handleHudTapAction(actionId: Int) {
-        if (isClosing) return
+        if (isClosing || deleting) return
         val shot = activeScreenshot ?: return
         val curSettings = userPreferences.settings.value
 
@@ -569,19 +573,33 @@ class OverlayManager(
                 hudView?.setPaused(true)
                 reconfigureLiveOverlay(resetCountdown = false)
             }
+            NativeHudLayout.ACTION_CAPTURE_MORE -> {
+                val view = hudView ?: return
+                val metrics = resolveSafeScreenMetrics(view.context, activeHostWm ?: windowManager)
+                val params = buildLayoutParams(curSettings, metrics, view, FloatingBarSlot.MAIN)
+                exitWith(OverlayAction.CaptureMore(NativeHudLayout.computeLayout(params)))
+            }
             NativeHudLayout.ACTION_EDIT -> exitWith(OverlayAction.OpenEditor)
             NativeHudLayout.ACTION_COPY_IMAGE -> exitWith(OverlayAction.CopyImage)
             NativeHudLayout.ACTION_SHARE -> exitWith(OverlayAction.Share)
             NativeHudLayout.ACTION_DELETE -> {
-                if (activeSlot == FloatingBarSlot.OCR_RESULT) {
-                    activeSlot = FloatingBarSlot.UNDO_TRASH
-                } else {
-                    activeSlot = FloatingBarSlot.UNDO_TRASH
+                deleting = true
+                hudView?.setPaused(true)
+                val finishDelete: (Boolean) -> Unit = { canUndo ->
+                    if (activeScreenshot?.id == shot.id && !isClosing) {
+                        deleting = false
+                        hudView?.setPaused(false)
+                        if (canUndo) {
+                            activeSlot = FloatingBarSlot.UNDO_TRASH
+                            activeTimeoutMs = 1_400L
+                            reconfigureLiveOverlay(resetCountdown = true)
+                        } else {
+                            exitWith(OverlayAction.Dismiss)
+                        }
+                    }
                 }
-                onActionSelected(shot, OverlayAction.MoveToTrash)
-                activeTimeoutMs = 1_400L
-                hudView?.setPaused(false)
-                reconfigureLiveOverlay(resetCountdown = true)
+                if (shot.id < 0) finishDelete(true)
+                else onActionSelected(shot, OverlayAction.MoveToTrash(finishDelete))
             }
             NativeHudLayout.ACTION_MORE -> {
                 activeSlot = FloatingBarSlot.MORE

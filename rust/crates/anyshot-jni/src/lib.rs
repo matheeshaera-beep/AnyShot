@@ -1,6 +1,7 @@
 //! Zero-copy JNI bridge (`libanyshot_jni.so`) for Android OS services
 //! (`JobService`, `SYSTEM_ALERT_WINDOW` HUD, `AccessibilityService`, `MediaStore`).
 
+mod stitch;
 use anyshot_core::hud_engine::{
     compute_hud_layout, HudLayoutInput, HudSession, METRICS_COUNT, PARAM_COUNT, RECT_STRIDE,
     STATE_COUNT, MAX_ELEMENTS,

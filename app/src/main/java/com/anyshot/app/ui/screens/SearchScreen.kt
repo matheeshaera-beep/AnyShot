@@ -1,6 +1,7 @@
 package com.anyshot.app.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -16,25 +17,25 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -71,6 +74,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,19 +95,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.anyshot.app.R
 import com.anyshot.app.data.CollectionEntity
 import com.anyshot.app.data.ScreenshotEntity
@@ -122,6 +123,16 @@ enum class SearchFocusRequest {
     NONE,
     FOCUS,
     TOGGLE
+}
+
+data class SearchFocusEvent(
+    val token: Int = 0,
+    val request: SearchFocusRequest = SearchFocusRequest.NONE
+)
+
+private class SearchLayoutRefs {
+    var searchBarBoundsInRoot: Rect? = null
+    var rootCoordinates: LayoutCoordinates? = null
 }
 
 private enum class SearchQuickFilter(val label: String) {
@@ -163,6 +174,11 @@ class SelectionManager {
     fun clear() {
         _selectedIds.clear()
     }
+
+    fun retainAll(validIds: Set<Long>) {
+        if (_selectedIds.isEmpty()) return
+        _selectedIds.removeAll { it !in validIds }
+    }
 }
 
 @Composable
@@ -182,7 +198,7 @@ fun SearchScreen(
     uiState: DashboardUiState,
     searchQuery: String,
     searchResults: List<ScreenshotEntity>?,
-    searchFocusRequest: SearchFocusRequest,
+    searchFocusEvent: SearchFocusEvent,
     onConsumeSearchFocusRequest: () -> Unit,
     onSearchQueryChange: (String, Boolean) -> Unit,
     onOpenDetail: (ScreenshotEntity) -> Unit,
@@ -190,18 +206,21 @@ fun SearchScreen(
     onSetTimerMultiple: (List<ScreenshotEntity>, Long) -> Unit,
     onShareMultiple: (List<ScreenshotEntity>) -> Unit,
     onTrashMultiple: (List<ScreenshotEntity>) -> Unit,
+    navDockTopInRootProvider: () -> Float = { Float.MAX_VALUE },
     modifier: Modifier = Modifier
 ) {
     val semantic = AppTheme.semantic
+    val density = LocalDensity.current
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val selection = rememberSelectionManager()
     val gridState = rememberLazyGridState()
+    val layoutRefs = remember { SearchLayoutRefs() }
 
     var isSearchBarFocused by remember { mutableStateOf(false) }
-    var searchBarBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
-    var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isImeVisible by rememberUpdatedState(imeBottomPx > 0)
 
     var activeQuickFilter by remember { mutableStateOf<SearchQuickFilter?>(null) }
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
@@ -212,43 +231,44 @@ fun SearchScreen(
     var showMoveCollectionDialog by remember { mutableStateOf(false) }
     var showBatchTimerDialog by remember { mutableStateOf(false) }
 
-    var lastImeToggleMs by remember { mutableStateOf(0L) }
     fun dismissSearchKeyboard() {
-        val now = System.currentTimeMillis()
-        if (now - lastImeToggleMs < 260L) return
-        lastImeToggleMs = now
-        keyboardController?.hide()
         focusManager.clearFocus(force = true)
+        keyboardController?.hide()
     }
 
-    LaunchedEffect(searchFocusRequest) {
-        when (searchFocusRequest) {
+    fun openSearchKeyboard() {
+        runCatching {
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
+
+    fun toggleSearchKeyboard() {
+        if (isImeVisible || isSearchBarFocused) {
+            dismissSearchKeyboard()
+        } else {
+            openSearchKeyboard()
+        }
+    }
+
+    LaunchedEffect(searchFocusEvent.token) {
+        when (searchFocusEvent.request) {
             SearchFocusRequest.NONE -> Unit
             SearchFocusRequest.FOCUS -> {
                 onConsumeSearchFocusRequest()
                 kotlinx.coroutines.delay(50L)
-                runCatching {
-                    focusRequester.requestFocus()
-                    keyboardController?.show()
-                }
+                openSearchKeyboard()
             }
             SearchFocusRequest.TOGGLE -> {
                 onConsumeSearchFocusRequest()
-                if (isSearchBarFocused) {
-                    dismissSearchKeyboard()
-                } else {
-                    runCatching {
-                        focusRequester.requestFocus()
-                        keyboardController?.show()
-                    }
-                }
+                toggleSearchKeyboard()
             }
         }
     }
 
     // Dismiss keyboard smoothly as soon as the user starts scrolling the results grid
     LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress && isSearchBarFocused) {
+        if (gridState.isScrollInProgress && (isSearchBarFocused || isImeVisible)) {
             dismissSearchKeyboard()
         }
     }
@@ -273,6 +293,20 @@ fun SearchScreen(
 
     val hasActiveBrowseFilter = activeQuickFilter != null || selectedCollectionId != null || selectedSourceApp != null
     val isBrowsingEmptyState = searchQuery.isBlank() && !hasActiveBrowseFilter
+
+    // Handle Back press cleanly inside Search: clear multi-select first, then active query/filters
+    BackHandler(enabled = selection.isSelecting || searchQuery.isNotBlank() || hasActiveBrowseFilter) {
+        when {
+            selection.isSelecting -> selection.clear()
+            else -> {
+                dismissSearchKeyboard()
+                onSearchQueryChange("", false)
+                activeQuickFilter = null
+                selectedCollectionId = null
+                selectedSourceApp = null
+            }
+        }
+    }
 
     val displayedItems = remember(
         searchQuery,
@@ -300,28 +334,39 @@ fun SearchScreen(
         }
     }
 
+    // Prune any stale selection IDs if screenshots were deleted/trashed or filtered out
+    LaunchedEffect(displayedItems) {
+        if (selection.isSelecting) {
+            selection.retainAll(displayedItems.map { it.id }.toSet())
+        }
+    }
+
     val selectedEntities = remember(selection.count, displayedItems) {
         val ids = selection.selectedIds.toSet()
         displayedItems.filter { it.id in ids }
     }
 
+    val latestNavDockTopProvider by rememberUpdatedState(navDockTopInRootProvider)
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .onGloballyPositioned { rootCoordinates = it }
+            .onGloballyPositioned { layoutRefs.rootCoordinates = it }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-                    if (isSearchBarFocused) {
-                        val coords = rootCoordinates
-                        val barBounds = searchBarBoundsInRoot
-                        if (coords != null && coords.isAttached && barBounds != null) {
-                            val rootPos = coords.localToRoot(down.position)
-                            val inBottomNav = down.position.y > (coords.size.height - 220)
-                            if (!barBounds.contains(rootPos) && !inBottomNav) {
-                                dismissSearchKeyboard()
-                            }
-                        }
+                    if (!isSearchBarFocused && !isImeVisible) return@awaitEachGesture
+                    val coords = layoutRefs.rootCoordinates ?: return@awaitEachGesture
+                    if (!coords.isAttached) return@awaitEachGesture
+                    val rootPos = coords.localToRoot(down.position)
+                    val barBounds = layoutRefs.searchBarBoundsInRoot
+                    val navDockTop = latestNavDockTopProvider()
+                    // Never interfere with taps on the search bar itself or on the floating bottom nav dock
+                    if (barBounds != null && barBounds.contains(rootPos)) return@awaitEachGesture
+                    if (rootPos.y >= navDockTop) return@awaitEachGesture
+                    val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
+                    if (up != null && !up.isConsumed) {
+                        dismissSearchKeyboard()
                     }
                 }
             }
@@ -441,7 +486,9 @@ fun SearchScreen(
                     },
                     focusRequester = focusRequester,
                     onFocusChanged = { isSearchBarFocused = it },
-                    modifier = Modifier.onGloballyPositioned { searchBarBoundsInRoot = it.boundsInRoot() }
+                    onToggleKeyboard = { toggleSearchKeyboard() },
+                    onSubmitSearch = { dismissSearchKeyboard() },
+                    modifier = Modifier.onGloballyPositioned { layoutRefs.searchBarBoundsInRoot = it.boundsInRoot() }
                 )
             }
         }
@@ -523,7 +570,10 @@ fun SearchScreen(
                 selectedCollectionId = null
                 selectedSourceApp = null
             },
-            onOpenDetail = onOpenDetail,
+            onOpenDetail = { shot ->
+                dismissSearchKeyboard()
+                onOpenDetail(shot)
+            },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -609,6 +659,8 @@ private fun ScreenshotSearchBar(
     onQueryChange: (String) -> Unit,
     focusRequester: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
+    onToggleKeyboard: () -> Unit,
+    onSubmitSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -631,7 +683,9 @@ private fun ScreenshotSearchBar(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable(onClick = onToggleKeyboard)
+                    .testTag("search_bar_toggle_icon"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -658,6 +712,8 @@ private fun ScreenshotSearchBar(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier
@@ -762,6 +818,8 @@ private fun ZoomableScreenshotGrid(
     val density = LocalDensity.current
     val padStartPx = remember(density) { with(density) { 16.dp.toPx() } }
     val padTopPx = remember(density) { with(density) { 2.dp.toPx() } }
+    val currentItems by rememberUpdatedState(items)
+    val currentOnStepColumns by rememberUpdatedState(onStepColumns)
     var dragStartIndex by remember { mutableStateOf<Int?>(null) }
     var dragLastIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -778,13 +836,13 @@ private fun ZoomableScreenshotGrid(
                 ly <= info.offset.y + info.size.height
         } ?: return null
         val shotId = hit.key as? Long ?: return null
-        return items.indexOfFirst { it.id == shotId }.takeIf { it >= 0 }
+        return currentItems.indexOfFirst { it.id == shotId }.takeIf { it >= 0 }
     }
 
     Box(
         modifier = modifier
-            // Pinch-to-zoom smoothly stepping between 2, 3, and 4 columns
-            .pointerInput(columnCount) {
+            // Pinch-to-zoom smoothly stepping between 2, 3, and 4 columns without restarting mid-gesture
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     var cumulativeZoom = 1f
                     var didPinch = false
@@ -802,10 +860,10 @@ private fun ZoomableScreenshotGrid(
                                         pinchScale.snapTo(cumulativeZoom.coerceIn(0.86f, 1.16f))
                                     }
                                     if (cumulativeZoom >= 1.24f) {
-                                        onStepColumns(-1) // zoom in -> fewer, larger columns
+                                        currentOnStepColumns(-1) // zoom in -> fewer, larger columns
                                         cumulativeZoom = 1f
                                     } else if (cumulativeZoom <= 0.78f) {
-                                        onStepColumns(1) // zoom out -> more, denser columns
+                                        currentOnStepColumns(1) // zoom out -> more, denser columns
                                         cumulativeZoom = 1f
                                     }
                                     event.changes.forEach { it.consume() }
@@ -822,26 +880,28 @@ private fun ZoomableScreenshotGrid(
                 }
             }
             // Native Photos/Files-style hold + slide multi-selection across grid items
-            .pointerInput(items) {
+            .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { startOffset ->
+                        val itemsNow = currentItems
                         val hitIdx = findShotIndexAt(startOffset)
-                        if (hitIdx != null) {
+                        if (hitIdx != null && hitIdx in itemsNow.indices) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            selection.select(items[hitIdx].id)
+                            selection.select(itemsNow[hitIdx].id)
                             dragStartIndex = hitIdx
                             dragLastIndex = hitIdx
                         }
                     },
                     onDrag = { change, _ ->
                         change.consume()
+                        val itemsNow = currentItems
                         val startIdx = dragStartIndex ?: return@detectDragGesturesAfterLongPress
                         val hitIdx = findShotIndexAt(change.position)
                         if (hitIdx != null && hitIdx != dragLastIndex) {
-                            val lo = minOf(startIdx, hitIdx)
-                            val hi = maxOf(startIdx, hitIdx)
+                            val lo = minOf(startIdx, hitIdx).coerceAtLeast(0)
+                            val hi = maxOf(startIdx, hitIdx).coerceAtMost(itemsNow.lastIndex)
                             for (i in lo..hi) {
-                                selection.select(items[i].id)
+                                selection.select(itemsNow[i].id)
                             }
                             dragLastIndex = hitIdx
                         }
@@ -983,7 +1043,6 @@ private fun ZoomableScreenshotGrid(
  * PixelFlow-inspired grid card using Coil AsyncImage with crossfade, fixed aspect ratio,
  * spring selection scale animation, animated border width, and top-corner circular checkmark badge.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ScreenshotGridItem(
     screenshot: ScreenshotEntity,
@@ -992,7 +1051,6 @@ private fun ScreenshotGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val context = LocalContext.current
     val scale by animateFloatAsState(
         targetValue = if (isSelected) 0.91f else 1f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),

@@ -226,25 +226,36 @@ fun ExpressiveScallopBadge(
         null
     }
     val path = remember { Path() }
+    val cachedGeom = remember { FloatArray(4) } // width, height, lobes, amplitudeFraction
 
     Box(
         modifier = modifier.drawBehind {
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val maxR = minOf(cx, cy)
-            val baseR = maxR * (1f - amplitudeFraction)
-            val amp = maxR * amplitudeFraction
-            val steps = lobes * 12
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            if (cachedGeom[0] != w || cachedGeom[1] != h ||
+                cachedGeom[2] != lobes.toFloat() || cachedGeom[3] != amplitudeFraction
+            ) {
+                cachedGeom[0] = w
+                cachedGeom[1] = h
+                cachedGeom[2] = lobes.toFloat()
+                cachedGeom[3] = amplitudeFraction
+                val maxR = minOf(cx, cy)
+                val baseR = maxR * (1f - amplitudeFraction)
+                val amp = maxR * amplitudeFraction
+                val steps = lobes * 12
 
-            path.reset()
-            for (i in 0..steps) {
-                val theta = (2.0 * PI * i) / steps
-                val r = baseR + amp * cos(lobes * theta).toFloat()
-                val x = cx + r * cos(theta).toFloat()
-                val y = cy + r * sin(theta).toFloat()
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                path.reset()
+                for (i in 0..steps) {
+                    val theta = (2.0 * PI * i) / steps
+                    val r = baseR + amp * cos(lobes * theta).toFloat()
+                    val x = cx + r * cos(theta).toFloat()
+                    val y = cy + r * sin(theta).toFloat()
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
             }
-            path.close()
 
             val deg = spinState?.value ?: 0f
             if (deg != 0f) {

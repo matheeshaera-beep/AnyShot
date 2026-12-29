@@ -37,7 +37,6 @@ import com.anyshot.app.R
 import com.anyshot.app.ui.components.ExpressiveGroupedCard
 import com.anyshot.app.ui.components.ExpressiveIconBadge
 import com.anyshot.app.ui.components.GroupedCardPosition
-import com.anyshot.app.ui.components.StatusPill
 
 /**
  * Calm guided setup sheet for first-launch onboarding and Settings -> Setup & Permissions.
@@ -53,12 +52,13 @@ fun OnboardingSheet(
     onOpenAccessibilitySettings: () -> Unit,
     onRequestUnrestrictedBattery: () -> Unit = {},
     onPreviewBar: () -> Unit,
+    onDismiss: () -> Unit,
     onFinish: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
-        onDismissRequest = onFinish,
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
@@ -108,25 +108,25 @@ fun OnboardingSheet(
 
                 SetupStepCard(
                     position = GroupedCardPosition.MIDDLE,
+                    iconRes = R.drawable.ic_ui_visibility_off,
+                    title = stringResource(R.string.setup_step_accessibility_title),
+                    body = stringResource(R.string.setup_step_accessibility_body),
+                    granted = permissions.hasAccessibilityAccess,
+                    actionLabel = "Enable",
+                    testTag = "setup_accessibility_btn",
+                    onAction = onOpenAccessibilitySettings
+                )
+
+                SetupStepCard(
+                    position = GroupedCardPosition.MIDDLE,
                     iconRes = R.drawable.ic_hud_reminder,
                     title = stringResource(R.string.setup_step_notifications_title),
                     body = stringResource(R.string.setup_step_notifications_body),
                     granted = permissions.hasNotificationsAccess,
                     actionLabel = "Allow",
+                    optional = true,
                     testTag = "setup_notif_btn",
                     onAction = onRequestNotificationsPermission
-                )
-
-                SetupStepCard(
-                    position = GroupedCardPosition.MIDDLE,
-                    iconRes = R.drawable.ic_ui_visibility_off,
-                    title = stringResource(R.string.setup_step_accessibility_title),
-                    body = stringResource(R.string.setup_step_accessibility_body),
-                    granted = permissions.hasAccessibilityAccess,
-                    actionLabel = "Set up",
-                    optional = true,
-                    testTag = "setup_accessibility_btn",
-                    onAction = onOpenAccessibilitySettings
                 )
 
                 SetupStepCard(
@@ -163,6 +163,7 @@ fun OnboardingSheet(
 
                 Button(
                     onClick = onFinish,
+                    enabled = permissions.allCoreReady,
                     shape = CircleShape,
                     contentPadding = PaddingValues(vertical = 12.dp),
                     modifier = Modifier
@@ -173,6 +174,14 @@ fun OnboardingSheet(
                 }
             }
 
+            if (!permissions.allCoreReady) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().testTag("setup_later_btn")
+                ) {
+                    Text(stringResource(R.string.setup_continue_limited))
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
@@ -210,23 +219,18 @@ private fun SetupStepCard(
                 }
             )
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                if (!granted) {
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = stringResource(if (optional) R.string.setup_optional else R.string.setup_required),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (optional) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
                     )
-                    if (optional && !granted) {
-                        StatusPill(
-                            label = "Optional",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            bgColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    }
                 }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = body,

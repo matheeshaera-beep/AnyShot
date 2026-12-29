@@ -155,4 +155,18 @@ internal class EditorViewModel(
         savedStateHandle["crop_bottom"] = cropBottom
         savedStateHandle["rotation_deg"] = rotationDegrees
     }
+
+    override fun onCleared() {
+        val preview = liveRedactPreviewBitmap
+        val base = baseBitmap
+        liveRedactPreviewBitmap = null
+        baseBitmap = null
+        if (preview != null && preview !== base && !preview.isRecycled) {
+            preview.recycle()
+        }
+        if (base != null && !base.isRecycled) {
+            base.recycle()
+        }
+        super.onCleared()
+    }
 }

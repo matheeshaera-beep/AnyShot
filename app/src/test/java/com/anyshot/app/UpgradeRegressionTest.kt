@@ -3,6 +3,8 @@ package com.anyshot.app
 import com.anyshot.app.service.ScreenshotPopupSuppressorService
 import com.anyshot.app.service.ZeroBatteryEngine
 import com.anyshot.app.ui.DashboardViewModel
+import com.anyshot.app.ui.components.formatCountdown
+import com.anyshot.app.ui.screens.SelectionManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,5 +100,31 @@ class UpgradeRegressionTest {
         assertEquals("extra_hook_hint_uri", ZeroBatteryEngine.EXTRA_HOOK_HINT_URI)
         assertEquals(4108, ZeroBatteryEngine.alternateTriggerJobId(4107))
         assertEquals(4107, ZeroBatteryEngine.alternateTriggerJobId(4108))
+    }
+
+    @Test
+    fun formatCountdownNeverShowsZeroSecondsForExpiredOrSubSecondTimers() {
+        val now = 1_700_000_000_000L
+        assertEquals("Expired", formatCountdown(now - 5_000L, now))
+        assertEquals("Expired", formatCountdown(now, now))
+        assertEquals("1s", formatCountdown(now + 1L, now))
+        assertEquals("1s", formatCountdown(now + 999L, now))
+        assertEquals("2s", formatCountdown(now + 1_001L, now))
+        assertEquals("1m 05s", formatCountdown(now + 65_000L, now))
+    }
+
+    @Test
+    fun selectionManagerRetainAllPrunesDeletedOrFilteredIds() {
+        val sel = SelectionManager()
+        sel.selectAll(listOf(1L, 2L, 3L))
+        assertEquals(3, sel.count)
+
+        sel.retainAll(setOf(2L, 99L))
+        assertEquals(listOf(2L), sel.selectedIds)
+        assertTrue(sel.isSelecting)
+
+        sel.retainAll(emptySet())
+        assertFalse(sel.isSelecting)
+        assertEquals(0, sel.count)
     }
 }

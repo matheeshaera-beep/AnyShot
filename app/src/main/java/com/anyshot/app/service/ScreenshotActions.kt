@@ -263,17 +263,34 @@ object ScreenshotActions {
         return startChooserFromAnywhere(context, chooser)
     }
 
+    fun launchIntentFromAnywhere(context: Context, intent: Intent): Boolean {
+        return startChooserFromAnywhere(context, intent)
+    }
+
     fun openEditor(
         context: Context,
         screenshotId: Long,
         startMode: String = EditorActivity.MODE_CROP_MARKUP
     ) {
+        val standalone = context !is android.app.Activity
         val intent = Intent(context, EditorActivity::class.java).apply {
             putExtra(EditorActivity.EXTRA_SCREENSHOT_ID, screenshotId)
             putExtra(EditorActivity.EXTRA_START_MODE, startMode)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(EditorActivity.EXTRA_STANDALONE_TASK, standalone)
+            if (standalone) {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
+            }
         }
-        startChooserFromAnywhere(context, intent)
+        if (standalone) {
+            startChooserFromAnywhere(context, intent)
+        } else {
+            runCatching { context.startActivity(intent) }
+        }
     }
 
     fun copyTextToClipboard(

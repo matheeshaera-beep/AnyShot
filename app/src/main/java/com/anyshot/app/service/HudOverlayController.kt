@@ -114,6 +114,20 @@ object HudOverlayController {
         }
     }
 
+    // Restore only the original actions, without starting a new popup sweep or alert.
+    fun restoreAfterCapture(context: Context, id: Long, owner: String) {
+        val app = context.applicationContext as ScreenshotApplication
+        ioScope.launch {
+            val shot = app.repository.getScreenshotById(id) ?: return@launch
+            if (shot.isPrivateVault || shot.status !in setOf("PENDING", "KEPT")) return@launch
+            withContext(Dispatchers.Main) {
+                if (app.userPreferences.settings.value.overlayEnabled && overlayManager?.isShowing() != true) {
+                    if (!ensureOverlayManager(app).showOverlay(shot, owner)) cleanupIfIdle()
+                }
+            }
+        }
+    }
+
     fun showHud(context: Context, screenshotId: Long) {
         if (screenshotId <= 0L) return
         ioScope.launch {
@@ -202,7 +216,7 @@ object HudOverlayController {
 
         withContext(Dispatchers.Main) {
             if (settings.suppressSystemPopup && !hookActive) {
-                ScreenshotPopupSuppressorService.requestImmediateSweep(forceFallback = true)
+                ScreenshotPopupSuppressorService.requestImmediateSweep()
             }
 
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
@@ -267,7 +281,6 @@ object HudOverlayController {
                             )
                         }
                         if (settings.burnAfterUseEnabled) {
-                            ZeroBatteryEngine.cancelDeletionAlarm(appContext, screenshot.id)
                             val outcome = repository.moveToTrash(appContext, screenshot, settings.trashRetentionDays)
                             val toastMsg = if (outcome is DeletionOutcome.Completed) {
                                 if (settings.trashRetentionDays > 0) {
@@ -275,9 +288,23 @@ object HudOverlayController {
                                     ZeroBatteryEngine.scheduleDeletionAlarm(appContext, screenshot.id, purgeAt)
                                 }
                                 "${scan.bestClipboardLabel} copied & trashed"
+                            } else if (outcome is DeletionOutcome.RequiresUserConfirmation) {
+                                val launched = ScreenshotActions.launchIntentFromAnywhere(
+                                    appContext,
+                                    com.anyshot.app.ui.MediaConfirmationActivity.createIntent(
+                                        appContext,
+                                        outcome,
+                                        settings.trashRetentionDays
+                                    )
+                                )
+                                if (launched) {
+                                    "${scan.bestClipboardLabel} copied · confirm delete"
+                                } else {
+                                    "${scan.bestClipboardLabel} copied · delete from Vault"
+                                }
                             } else {
                                 repository.updateStatus(screenshot.id, "PENDING", System.currentTimeMillis())
-                                "${scan.bestClipboardLabel} copied · queued for cleanup in Vault"
+                                "${scan.bestClipboardLabel} copied · delete from Vault"
                             }
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(appContext, toastMsg, Toast.LENGTH_SHORT).show()
@@ -397,6 +424,19 @@ object HudOverlayController {
                 return
             }
 
+            is OverlayManager.OverlayAction.CaptureMore -> {
+                val service = ScreenshotPopupSuppressorService.activeService()
+                val hint = when {
+                    screenshot.id < 0 -> "Capture More · Try it after a screenshot"
+                    Build.VERSION.SDK_INT < 30 -> "Capture More needs Android 11 or later"
+                    service == null -> "Enable AnyShot Accessibility for Capture More"
+                    else -> null
+                }
+                if (hint != null) Toast.makeText(appContext, hint, Toast.LENGTH_SHORT).show()
+                else service?.startLongCapture(screenshot, action.layout)
+                return
+            }
+
             is OverlayManager.OverlayAction.OpenEditor -> {
                 if (screenshot.id < 0L) {
                     Toast.makeText(appContext, "Preview: Opens Crop & Markup editor", Toast.LENGTH_SHORT).show()
@@ -456,14 +496,37 @@ object HudOverlayController {
 
                 is OverlayManager.OverlayAction.MoveToTrash -> {
                     val retentionDays = settings.trashRetentionDays
-                    val outcome = repository.moveToTrash(appContext, screenshot, retentionDays)
+                    val outcome = runCatching { repository.moveToTrash(appContext, screenshot, retentionDays) }
+                        .getOrElse { DeletionOutcome.Failed("Could not delete screenshot") }
+                    withContext(Dispatchers.Main) {
+                        action.onResult(outcome is DeletionOutcome.Completed && retentionDays > 0)
+                        if (outcome is DeletionOutcome.Failed) {
+                            Toast.makeText(appContext, outcome.message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     if (outcome is DeletionOutcome.Completed) {
                         if (retentionDays > 0) {
                             val purgeAt = System.currentTimeMillis() + retentionDays.toLong() * 86_400_000L
                             ZeroBatteryEngine.scheduleDeletionAlarm(appContext, screenshot.id, purgeAt)
                         }
                     } else if (outcome is DeletionOutcome.RequiresUserConfirmation) {
-                        repository.updateStatus(screenshot.id, "PENDING", System.currentTimeMillis())
+                        val launched = ScreenshotActions.launchIntentFromAnywhere(
+                            appContext,
+                            com.anyshot.app.ui.MediaConfirmationActivity.createIntent(
+                                appContext,
+                                outcome,
+                                retentionDays
+                            )
+                        )
+                        if (!launched) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    appContext,
+                                    "Could not open confirmation. Delete from Vault.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
                     }
                 }
 

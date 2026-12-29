@@ -1,13 +1,9 @@
 package com.anyshot.app.service
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
-import android.graphics.Bitmap
-import android.graphics.Path
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -15,7 +11,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.view.Display
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -31,31 +26,32 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.anyshot.app.data.DeletionStrategy
-import com.anyshot.app.data.ScreenshotEntity
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 import java.lang.ref.WeakReference
-import kotlin.coroutines.resume
 
 /**
  * Multi-OEM AccessibilityService watchdog that:
- * 1) Automatically suppresses stock Android/OEM screenshot popups cleanly.
+ * 1) Dismisses recognized screenshot previews without injecting touch events.
  * 2) Tracks the active foreground app package name (with zero polling) so AnyShot can
  *    tag each screenshot with its source app and apply Per-App Rules.
  */
 class ScreenshotPopupSuppressorService : AccessibilityService() {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var longCapture: Job? = null
+
+    fun startLongCapture(shot: com.anyshot.app.data.ScreenshotEntity, layout: HudLayout) {
+        if (Build.VERSION.SDK_INT < 30 || longCapture?.isActive == true) return
+        longCapture = scope.launch {
+            LongCaptureSession(this@ScreenshotPopupSuppressorService, shot, layout).run()
+        }
+    }
+
+    private val previewBack = PreviewBackGuard()
     private var activeSweepJob: Job? = null
     private var fastHandoffJob: Job? = null
     private var mediaObserverJob: Job? = null
     private var mediaContentObserver: ContentObserver? = null
-    private var lastVerifiedClearTime = 0L
-    private var lastGestureDispatchTime = 0L
     private var lastWatcherAuditElapsedMs = 0L
 
     companion object {
@@ -80,25 +76,6 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         @Volatile
         var lastVisibleWindowPackage: String? = null
             private set
-
-        private val DEDICATED_SCREENSHOT_PKG_KEYWORDS = listOf(
-            "smartcapture",
-            "screenshot",
-            "screencap",
-            "scrollcapture"
-        )
-
-        private val SYSTEM_UI_PACKAGES = setOf(
-            "com.android.systemui",
-            "com.huawei.systemui",
-            "com.miui.systemui",
-            "com.oplus.screenshot",
-            "com.coloros.screenshot",
-            "com.samsung.android.app.smartcapture",
-            "com.miui.screenshot",
-            "com.vivo.screenshot",
-            "com.motorola.screenshot"
-        )
 
         private val IGNORED_FOREGROUND_PACKAGES = setOf(
             "com.android.systemui",
@@ -143,19 +120,6 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             "permissioncontroller"
         )
 
-        private val DISMISS_ID_KEYWORDS = listOf(
-            "screenshot_dismiss",
-            "global_screenshot_dismiss",
-            "dismiss_button",
-            "dismiss_image",
-            "screenshot_close",
-            "close_button",
-            "btn_close",
-            "iv_close",
-            "dismiss",
-            "cancel"
-        )
-
         private val _isServiceConnected = MutableStateFlow(false)
         val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
 
@@ -172,7 +136,7 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
             if (lower == ownPackageName.lowercase()) return true
             if (!defaultLauncherPackage.isNullOrBlank() && lower == defaultLauncherPackage.lowercase()) return true
             if (lower in IGNORED_FOREGROUND_PACKAGES) return true
-            if (lower in SYSTEM_UI_PACKAGES) return true
+            if (ScreenshotPopupPolicy.accepts(lower)) return true
             return IGNORED_FOREGROUND_KEYWORDS.any { lower.contains(it) }
         }
 
@@ -203,11 +167,8 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
                 enabled.contains(expectedFull, ignoreCase = true)
         }
 
-        fun requestImmediateSweep(forceFallback: Boolean = false): Boolean {
-            if (XposedHookStatus.isHookActive()) return false
-            val service = instanceRef?.get() ?: return false
-            service.startVerifiedSweep(aggressive = true, forceRestart = forceFallback)
-            return true
+        fun requestImmediateSweep() {
+            instanceRef?.get()?.scheduleRetries()
         }
 
         fun getLastForegroundApp(context: Context): Pair<String, String>? {
@@ -317,7 +278,9 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         val eventPkg = rawPkg.lowercase()
 
         // Track unfiltered top visible window for smart overlay-type routing
-        val eventWinType = runCatching { event.source?.window?.type }.getOrNull()
+        val eventWinType = if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            runCatching { event.source?.window?.type }.getOrNull()
+        } else null
         val isTransientHelperWin = eventWinType == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
             eventWinType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
@@ -349,295 +312,199 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         if (!settings.monitorArmed) return
         auditWatcherIfNeeded(force = false)
 
-        val shouldSuppress = settings.suppressSystemPopup
-        if (!shouldSuppress && !settings.overlayEnabled) return
+        if (!settings.suppressSystemPopup && !settings.overlayEnabled) return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            !ScreenshotPopupPolicy.accepts(eventPkg)
+        ) return
 
-        val isWindowListEvent = event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        if (!isWindowListEvent && eventPkg.isNotEmpty() && !isCandidatePackage(eventPkg)) {
-            return
-        }
-
-        if (System.currentTimeMillis() - lastVerifiedClearTime < 280L) return
-        if (activeSweepJob?.isActive == true) return
-
-        val foundWindow = findScreenshotOverlayWindow(aggressive = false)
-        if (foundWindow != null) {
-            if (shouldSuppress) {
-                startVerifiedSweep(aggressive = true, forceRestart = false)
+        // Act on the first event, without waiting for MediaStore or a second window scan.
+        val suppress = settings.suppressSystemPopup && !XposedHookStatus.isHookActive()
+        if (Build.VERSION.SDK_INT >= 28 &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            if (event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) {
+                previewBack.removed(event.windowId)
+                return
+            } else if (event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_ADDED != 0) {
+                previewBack.added(event.windowId, event.eventTime)
+            } else {
+                // Ignore window property/bounds/title churn (e.g. IME keyboard animations)
+                // unless we are already tracking a fresh window opening or post-capture sweep.
+                if (!previewBack.hasFresh(SystemClock.uptimeMillis()) && activeSweepJob?.isActive != true) {
+                    return
+                }
             }
-            triggerFastCaptureHandoff(app)
+        }
+
+        // SystemUI emits high-frequency TYPE_WINDOW_CONTENT_CHANGED events (status bar clock,
+        // battery, notifications, IME nav bar). Avoid blocking the main UI thread with Binder
+        // window walks on routine SystemUI updates when no new window or screenshot sweep is active.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            ScreenshotPopupPolicy.isSystemUi(eventPkg) &&
+            !previewBack.hasFresh(SystemClock.uptimeMillis()) &&
+            activeSweepJob?.isActive != true
+        ) {
+            val source = runCatching { event.source }.getOrNull() ?: return
+            val sourceTarget = ScreenshotPopupPolicy.classify(
+                eventPkg,
+                source.viewIdResourceName,
+                source.contentDescription
+            )
+            if (sourceTarget == ScreenshotPopupPolicy.Target.IGNORE) return
+        }
+
+        val result = inspectWindows(event.windowId, suppress)
+        if (result == Result.NONE) return
+        if (result == Result.DISMISSED) activeSweepJob?.cancel()
+        else if (suppress) scheduleRetries()
+        triggerFastCaptureHandoff(app)
+    }
+
+    private enum class Result { NONE, PREVIEW, DISMISSED }
+
+    // Some devices expose the preview before its close control becomes actionable.
+    private fun scheduleRetries() {
+        if (activeSweepJob?.isActive == true || XposedHookStatus.isHookActive()) return
+        val app = application as? ScreenshotApplication ?: return
+        activeSweepJob = scope.launch {
+            for (wait in longArrayOf(0, 16, 32, 64, 128)) {
+                if (wait > 0) delay(wait)
+                val settings = app.userPreferences.settings.value
+                if (!settings.monitorArmed || !settings.suppressSystemPopup) break
+                if (inspectWindows(-1, true) == Result.DISMISSED) break
+            }
         }
     }
 
-    private fun isCandidatePackage(pkg: String): Boolean {
-        if (pkg == packageName.lowercase()) return false
-        if (pkg in SYSTEM_UI_PACKAGES) return true
-        return DEDICATED_SCREENSHOT_PKG_KEYWORDS.any { pkg.contains(it) } &&
-            !pkg.contains("camera") &&
-            !pkg.contains("gallery")
-    }
+    private fun inspectWindows(windowId: Int, suppress: Boolean): Result {
+        val nowUptime = SystemClock.uptimeMillis()
+        for (window in runCatching { windows }.getOrNull() ?: return Result.NONE) {
+            if (windowId >= 0 && window.id != windowId) continue
+            if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM &&
+                window.type != AccessibilityWindowInfo.TYPE_APPLICATION
+            ) continue
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            val pkg = root.packageName?.toString() ?: continue
+            if (!ScreenshotPopupPolicy.accepts(pkg)) continue
 
-    private fun startVerifiedSweep(
-        aggressive: Boolean,
-        forceRestart: Boolean = false
-    ) {
-        val app = application as? ScreenshotApplication ?: return
-        val settings = app.userPreferences.settings.value
-        if (!settings.suppressSystemPopup) return
-        if (XposedHookStatus.isHookActive()) return
-        if (!forceRestart && activeSweepJob?.isActive == true) return
-
-        activeSweepJob?.cancel()
-        activeSweepJob = scope.launch {
-            val scheduleMs = longArrayOf(0L, 25L, 55L, 95L, 140L)
-            var dismissedAtLeastOnce = false
-
-            for (attempt in scheduleMs.indices) {
-                if (scheduleMs[attempt] > 0L) delay(scheduleMs[attempt])
-
-                val target = findScreenshotOverlayWindow(aggressive = aggressive)
-                if (target == null) {
-                    if (dismissedAtLeastOnce) {
-                        lastVerifiedClearTime = System.currentTimeMillis()
-                        return@launch
+            // Fast cross-process view-ID lookup first: executes inside SystemUI/OEM process in
+            // O(1) Binder calls instead of recursively walking 100+ nodes on AnyShot's main thread.
+            if (ScreenshotPopupPolicy.isSystemUi(pkg)) {
+                if (suppress) {
+                    for (closeId in ScreenshotPopupPolicy.closeIds) {
+                        val button = runCatching {
+                            root.findAccessibilityNodeInfosByViewId("$pkg:id/$closeId").firstOrNull()
+                        }.getOrNull() ?: continue
+                        if (runCatching { tryDismissNode(button, ScreenshotPopupPolicy.Target.CLOSE) }.getOrDefault(false)) {
+                            previewBack.removed(window.id)
+                            return Result.DISMISSED
+                        }
                     }
+                }
+                var foundPreview = false
+                for (previewId in ScreenshotPopupPolicy.previewIds) {
+                    val previewNode = runCatching {
+                        root.findAccessibilityNodeInfosByViewId("$pkg:id/$previewId").firstOrNull()
+                    }.getOrNull() ?: continue
+                    if (previewNode.isVisibleToUser) {
+                        if (!suppress) return Result.PREVIEW
+                        foundPreview = true
+                        if (runCatching { tryDismissNode(previewNode, ScreenshotPopupPolicy.Target.PREVIEW) }.getOrDefault(false)) {
+                            previewBack.removed(window.id)
+                            return Result.DISMISSED
+                        }
+                        break
+                    }
+                }
+                if (foundPreview) {
+                    if (suppress && pkg == "com.android.systemui" &&
+                        runCatching { dismissFocusedPreview(window, root) }.getOrDefault(false)
+                    ) return Result.DISMISSED
+                    return Result.PREVIEW
+                }
+                // Only fall back to a deep tree walk on SystemUI if this window just opened
+                // or a post-screenshot sweep is actively looking for a non-standard OEM close label.
+                if (!previewBack.isFresh(window.id, nowUptime) && activeSweepJob?.isActive != true) {
                     continue
                 }
-
-                dismissScreenshotWindow(target, attempt = attempt)
-                dismissedAtLeastOnce = true
-            }
-        }
-    }
-
-    private data class ScreenshotWindowMatch(
-        val root: AccessibilityNodeInfo,
-        val bounds: Rect,
-        val pkg: String
-    )
-
-    private fun findScreenshotOverlayWindow(aggressive: Boolean): ScreenshotWindowMatch? {
-        val windowList = runCatching { windows }.getOrNull() ?: return null
-        val screenW = resources.displayMetrics.widthPixels
-        val screenH = resources.displayMetrics.heightPixels
-
-        for (window in windowList) {
-            if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
-            if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
-
-            val root = runCatching { window.root }.getOrNull() ?: continue
-            val pkg = root.packageName?.toString()?.lowercase().orEmpty()
-            if (pkg.isBlank() || pkg == packageName.lowercase()) continue
-
-            val winBounds = Rect()
-            window.getBoundsInScreen(winBounds)
-
-            if (winBounds.bottom <= (screenH * 0.08f) || winBounds.height() < 56) continue
-            if (winBounds.top >= (screenH * 0.93f) && winBounds.height() < 180) continue
-
-            val isDedicatedPkg = DEDICATED_SCREENSHOT_PKG_KEYWORDS.any { pkg.contains(it) } &&
-                !pkg.contains("camera") &&
-                !pkg.contains("gallery")
-
-            val isSystemUi = pkg in SYSTEM_UI_PACKAGES
-            if (!isDedicatedPkg && !isSystemUi) continue
-
-            val isCompactOverlay = winBounds.height() < (screenH * 0.65f)
-            val isSystemOverlayWindow = window.type == AccessibilityWindowInfo.TYPE_SYSTEM
-            val hasScreenshotEvidence = containsScreenshotEvidence(root)
-            val hasPreviewCard = findPreviewCardBounds(root, screenW, screenH) != null
-
-            val confirmed = when {
-                isDedicatedPkg && (isCompactOverlay || (isSystemOverlayWindow && (hasScreenshotEvidence || hasPreviewCard))) -> true
-                hasScreenshotEvidence && (isCompactOverlay || isSystemOverlayWindow || hasPreviewCard) -> true
-                aggressive && isSystemUi && hasScreenshotEvidence && (isCompactOverlay || hasPreviewCard) -> true
-                else -> false
             }
 
-            if (confirmed) {
-                return ScreenshotWindowMatch(root = root, bounds = winBounds, pkg = pkg)
+            val result = runCatching { inspectNode(root, pkg, suppress, 0) }.getOrDefault(Result.NONE)
+            if (result == Result.DISMISSED) {
+                previewBack.removed(window.id)
+                return result
             }
+            if (result == Result.PREVIEW && suppress && pkg == "com.android.systemui" &&
+                runCatching { dismissFocusedPreview(window, root) }.getOrDefault(false)
+            ) return Result.DISMISSED
+            if (result != Result.NONE) return result
         }
-        return null
+        return Result.NONE
     }
 
-    private fun dismissScreenshotWindow(match: ScreenshotWindowMatch, attempt: Int) {
-        val screenW = resources.displayMetrics.widthPixels
-        val screenH = resources.displayMetrics.heightPixels
-
-        if (tryPerformActionDismiss(match.root) || tryClickDismissButton(match.root)) {
-            return
-        }
-
-        val now = System.currentTimeMillis()
-        if (now - lastGestureDispatchTime < 45L) return
-        lastGestureDispatchTime = now
-
-        tryDirectionalSwipeDismiss(
-            root = match.root,
-            windowBounds = match.bounds,
-            screenW = screenW,
-            screenH = screenH,
-            useAlternateDirection = attempt >= 2
-        )
-    }
-
-    private fun containsScreenshotEvidence(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {
-        if (node == null || depth > 9) return false
-        val id = node.viewIdResourceName?.lowercase().orEmpty()
-        if (id.contains("screenshot") || id.contains("smartcapture") || id.contains("screen_shot") || id.contains("shelf")) {
+    private fun tryDismissNode(node: AccessibilityNodeInfo, target: ScreenshotPopupPolicy.Target): Boolean {
+        if (!node.isVisibleToUser || !node.isEnabled) return false
+        val dismissable = node.isDismissable ||
+            node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_DISMISS }
+        if (dismissable && node.performAction(AccessibilityNodeInfo.ACTION_DISMISS)) {
             return true
         }
-        val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
-        if (desc.contains("screenshot") || desc.contains("capture more") || desc.contains("scroll capture") || desc.contains("scrollshot")) {
-            return true
-        }
-        val text = node.text?.toString()?.lowercase().orEmpty()
-        if (text.contains("capture more") || text.contains("scrollshot") || text.contains("long screenshot")) {
-            return true
-        }
-        for (i in 0 until node.childCount) {
-            if (containsScreenshotEvidence(node.getChild(i), depth + 1)) return true
-        }
-        return false
+        return target == ScreenshotPopupPolicy.Target.CLOSE &&
+            node.isClickable &&
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
-    private fun tryPerformActionDismiss(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {
-        if (node == null || depth > 7) return false
-        if (node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_DISMISS }) {
-            if (node.performAction(AccessibilityNodeInfo.ACTION_DISMISS)) return true
-        }
-        for (i in 0 until node.childCount) {
-            if (tryPerformActionDismiss(node.getChild(i), depth + 1)) return true
-        }
-        return false
+    // Back is global. Only use it once, during the opening of a verified Pixel shelf.
+    // Never infer a target from the saved image, a timer, or the window title alone.
+    private fun dismissFocusedPreview(window: AccessibilityWindowInfo, root: AccessibilityNodeInfo): Boolean {
+        if (Build.VERSION.SDK_INT < 30 || window.type != AccessibilityWindowInfo.TYPE_SYSTEM ||
+            window.displayId != 0 || !window.isFocused || !window.isActive ||
+            !previewBack.isFresh(window.id, SystemClock.uptimeMillis())
+        ) return false
+        val preview = root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/screenshot_preview")
+            .singleOrNull() ?: return false
+        if (!preview.isVisibleToUser || preview.windowId != window.id ||
+            preview.packageName != "com.android.systemui" ||
+            root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/screenshot_static").size != 1
+        ) return false
+
+        // Recheck focus after the cross-process node lookups, immediately before Back.
+        val active = rootInActiveWindow ?: return false
+        if (active.packageName != "com.android.systemui" || active.windowId != window.id) return false
+        val current = active.window ?: return false
+        if (current.type != AccessibilityWindowInfo.TYPE_SYSTEM || current.displayId != 0 ||
+            !previewBack.claim(current.id, SystemClock.uptimeMillis(), current.isFocused, current.isActive)
+        ) return false
+        return performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
-    private fun tryClickDismissButton(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {
-        if (node == null || depth > 10) return false
-        val id = node.viewIdResourceName?.lowercase().orEmpty()
-        val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
-        val text = node.text?.toString()?.lowercase().orEmpty()
-
-        val matchesId = DISMISS_ID_KEYWORDS.any { id.contains(it) }
-        val matchesLabel = desc == "dismiss" ||
-            desc == "close" ||
-            desc.contains("dismiss screenshot") ||
-            desc.contains("close screenshot") ||
-            text == "dismiss" ||
-            text == "close"
-
-        if ((matchesId || matchesLabel) && clickSelfOrParent(node)) {
-            return true
-        }
-        for (i in 0 until node.childCount) {
-            if (tryClickDismissButton(node.getChild(i), depth + 1)) return true
-        }
-        return false
-    }
-
-    private fun clickSelfOrParent(node: AccessibilityNodeInfo): Boolean {
-        var curr: AccessibilityNodeInfo? = node
-        var hops = 0
-        while (curr != null && hops < 4) {
-            if (curr.isClickable && curr.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                return true
-            }
-            curr = curr.parent
-            hops++
-        }
-        return false
-    }
-
-    private fun tryDirectionalSwipeDismiss(
-        root: AccessibilityNodeInfo,
-        windowBounds: Rect,
-        screenW: Int,
-        screenH: Int,
-        useAlternateDirection: Boolean
-    ): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-
-        val previewRect = findPreviewCardBounds(root, screenW, screenH)
-            ?: (if (windowBounds.height() <= screenH * 0.65f) windowBounds else findCompactChildCardBounds(root, screenW, screenH))
-            ?: return false
-        if (previewRect.isEmpty || previewRect.width() < 40 || previewRect.height() < 40) return false
-        if (previewRect.height() > screenH * 0.65f) return false
-
-        val cx = previewRect.centerX().toFloat().coerceIn(24f, screenW - 24f)
-        val cy = previewRect.centerY().toFloat().coerceIn(24f, screenH - 24f)
-
-        val path = Path().apply {
-            moveTo(cx, cy)
-            if (!useAlternateDirection) {
-                when {
-                    cx > screenW * 0.58f -> lineTo((screenW - 4f).coerceAtLeast(cx + 150f), cy)
-                    cx < screenW * 0.45f -> lineTo(4f, cy)
-                    cy > screenH * 0.58f -> lineTo(cx, (screenH - 4f).coerceAtLeast(cy + 160f))
-                    else -> lineTo(4f, cy)
+    private fun inspectNode(
+        node: AccessibilityNodeInfo, pkg: String, suppress: Boolean, depth: Int
+    ): Result {
+        if (depth > 12 || node.packageName?.toString() != pkg) return Result.NONE
+        val target = ScreenshotPopupPolicy.classify(pkg, node.viewIdResourceName, node.contentDescription)
+        var found = Result.NONE
+        if (target != ScreenshotPopupPolicy.Target.IGNORE && node.isVisibleToUser) {
+            if (!suppress) return Result.PREVIEW
+            found = Result.PREVIEW
+            if (node.isEnabled) {
+                val dismissable = node.isDismissable ||
+                    node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_DISMISS }
+                if (dismissable && node.performAction(AccessibilityNodeInfo.ACTION_DISMISS)) {
+                    return Result.DISMISSED
                 }
-            } else {
-                when {
-                    cx > screenW * 0.58f -> lineTo(cx, (cy - 240f).coerceAtLeast(screenH * 0.12f))
-                    cy > screenH * 0.58f -> lineTo(4f, cy)
-                    else -> lineTo(cx, (screenH - 4f).coerceAtLeast(cy + 180f))
-                }
-            }
-        }
-
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 55L))
-            .build()
-
-        return dispatchGesture(gesture, null, null)
-    }
-
-    private fun findCompactChildCardBounds(
-        node: AccessibilityNodeInfo?,
-        screenW: Int,
-        screenH: Int,
-        depth: Int = 0
-    ): Rect? {
-        if (node == null || depth > 6) return null
-        val r = Rect()
-        node.getBoundsInScreen(r)
-        if (!r.isEmpty &&
-            r.width() in 80..screenW &&
-            r.height() in 80..(screenH * 0.55f).toInt() &&
-            r.top > (screenH * 0.08f)
-        ) {
-            return r
-        }
-        for (i in 0 until node.childCount) {
-            findCompactChildCardBounds(node.getChild(i), screenW, screenH, depth + 1)?.let { return it }
-        }
-        return null
-    }
-
-    private fun findPreviewCardBounds(
-        node: AccessibilityNodeInfo?,
-        screenW: Int,
-        screenH: Int,
-        depth: Int = 0
-    ): Rect? {
-        if (node == null || depth > 8) return null
-        val id = node.viewIdResourceName?.lowercase().orEmpty()
-        if (id.contains("screenshot_preview") ||
-            id.contains("screenshot_shelf") ||
-            id.contains("screenshot_static") ||
-            id.contains("screenshot_actions") ||
-            id.contains("preview")
-        ) {
-            val r = Rect()
-            node.getBoundsInScreen(r)
-            if (!r.isEmpty && r.width() > 60 && r.height() > 60 && r.height() < screenH * 0.62f && r.width() <= screenW) {
-                return r
+                if (target == ScreenshotPopupPolicy.Target.CLOSE && node.isClickable &&
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                ) return Result.DISMISSED
             }
         }
         for (i in 0 until node.childCount) {
-            findPreviewCardBounds(node.getChild(i), screenW, screenH, depth + 1)?.let { return it }
+            val child = node.getChild(i) ?: continue
+            val result = inspectNode(child, pkg, suppress, depth + 1)
+            if (result == Result.DISMISSED || (!suppress)) return result
+            if (result == Result.PREVIEW) found = result
         }
-        return null
+        return found
     }
 
     private fun triggerFastCaptureHandoff(app: ScreenshotApplication) {
@@ -663,10 +530,12 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() { longCapture?.cancel() }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        longCapture?.cancel()
         _isServiceConnected.value = false
+        activeSweepJob?.cancel()
         instanceRef?.clear()
         unregisterMediaObserver()
         return super.onUnbind(intent)
@@ -674,6 +543,7 @@ class ScreenshotPopupSuppressorService : AccessibilityService() {
 
     override fun onDestroy() {
         _isServiceConnected.value = false
+        activeSweepJob?.cancel()
         instanceRef?.clear()
         unregisterMediaObserver()
         scope.cancel()

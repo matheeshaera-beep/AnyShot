@@ -1,0 +1,12 @@
+<resources>
+    <string name="support_section">About &amp; support</string>
+    <string name="support_project">AnyShot on GitHub</string>
+    <string name="support_details">Offline and open source · Mathiya · GPLv3</string>
+    <string name="support_report">Report an issue on GitHub</string>
+    <string name="support_coffee">Buy me a coffee</string>
+    <string name="support_title">Enjoying AnyShot?</string>
+    <string name="support_message">Buy me a coffee to support future updates.</string>
+    <string name="support_later">Not now</string>
+    <string name="support_never">Don’t ask again</string>
+    <string name="support_link_error">No app could open this link.</string>
+</resources>

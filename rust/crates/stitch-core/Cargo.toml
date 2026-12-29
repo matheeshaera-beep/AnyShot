@@ -1,0 +1,12 @@
+[package]
+name = "stitch_core"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "stitch_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+png = "0.18"

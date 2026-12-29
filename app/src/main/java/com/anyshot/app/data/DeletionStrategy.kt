@@ -102,7 +102,10 @@ object DeletionStrategy {
             val dest = File(getTrashStagingDir(context), "${screenshot.id}_${screenshot.fileName.ifBlank { "shot.png" }}")
             val copied = copyScreenshotToFile(context, screenshot, dest)
             if (copied) {
-                deleteExternalMediaDirectly(context, screenshot)
+                if (!deleteExternalMediaDirectly(context, screenshot)) {
+                    dest.delete()
+                    return@withContext DeletionOutcome.Failed("Could not remove the original screenshot") to null
+                }
                 return@withContext DeletionOutcome.Completed(listOf(screenshot.id)) to dest.absolutePath
             }
             return@withContext DeletionOutcome.Failed("Could not move screenshot to trash") to null

@@ -81,10 +81,12 @@ class DashboardViewModel(
     private val userPreferences = app.userPreferences
 
     private val _suppressorEnabled = MutableStateFlow(false)
+    private val _expiryClockTick = MutableStateFlow(System.currentTimeMillis())
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private var searchIncludePrivate = false
     private val _searchResults = MutableStateFlow<List<ScreenshotEntity>?>(null)
     val searchResults: StateFlow<List<ScreenshotEntity>?> = _searchResults.asStateFlow()
 
@@ -96,6 +98,7 @@ class DashboardViewModel(
     val statusBanner: StateFlow<SnackbarMessage?> = _statusBanner.asStateFlow()
 
     private var searchJob: Job? = null
+    private var expirySweepJob: Job? = null
     private var backupRestoreJob: Job? = null
 
     private val statsFlow = combine(
@@ -135,25 +138,41 @@ class DashboardViewModel(
     private val engineFlow = combine(
         ZeroBatteryEngine.isZeroBatteryArmed,
         _suppressorEnabled,
-        userPreferences.settings
-    ) { zbArmed, suppressor, settings ->
-        EngineBundle(zbArmed, suppressor, settings)
+        userPreferences.settings,
+        _expiryClockTick
+    ) { zbArmed, suppressor, settings, tick ->
+        EngineBundle(zbArmed, suppressor, settings, tick)
     }
 
     private data class EngineBundle(
         val zbArmed: Boolean,
         val suppressor: Boolean,
-        val settings: AppSettings
+        val settings: AppSettings,
+        val expiryTick: Long
     )
 
     val settings: StateFlow<AppSettings> = userPreferences.settings
+
+    // The first composition decides whether to show onboarding before the flows emit.
+    init {
+        refreshSystemState()
+        // Keep active Search results synchronized whenever screenshots/collections change
+        viewModelScope.launch {
+            listsFlow.collect {
+                val activeQuery = _searchQuery.value
+                if (activeQuery.isNotBlank()) {
+                    _searchResults.value = repository.searchScreenshots(activeQuery, searchIncludePrivate)
+                }
+            }
+        }
+    }
 
     val uiState: StateFlow<DashboardUiState> = combine(
         engineFlow,
         listsFlow,
         statsFlow
     ) { engine, lists, stats ->
-        val now = System.currentTimeMillis()
+        val now = maxOf(System.currentTimeMillis(), engine.expiryTick)
         val expiredPending = lists.publicShots.filter { shot ->
             shot.status == "PENDING" && shot.deletionTime in 1L..now
         }
@@ -172,12 +191,11 @@ class DashboardViewModel(
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = DashboardUiState(settings = userPreferences.settings.value)
+        initialValue = DashboardUiState(
+            settings = userPreferences.settings.value,
+            isSuppressorEnabled = _suppressorEnabled.value
+        )
     )
-
-    init {
-        refreshSystemState()
-    }
 
     fun clearStatusBanner() {
         _statusBanner.value = null
@@ -195,10 +213,20 @@ class DashboardViewModel(
         val ctx = getApplication<Application>()
         ZeroBatteryEngine.refreshArmedState(ctx)
         _suppressorEnabled.value = ScreenshotPopupSuppressorService.isEnabledInSettings(ctx)
+        _expiryClockTick.value = System.currentTimeMillis()
+    }
+
+    fun onTimerExpired() {
+        if (expirySweepJob?.isActive == true) return
+        expirySweepJob = viewModelScope.launch(Dispatchers.IO) {
+            ZeroBatteryEngine.rescheduleAllPendingAlarms(getApplication(), repository)
+            _expiryClockTick.value = System.currentTimeMillis()
+        }
     }
 
     fun updateSearchQuery(query: String, includePrivate: Boolean = false) {
         _searchQuery.value = query
+        searchIncludePrivate = includePrivate
         searchJob?.cancel()
         if (query.isBlank()) {
             _searchResults.value = null

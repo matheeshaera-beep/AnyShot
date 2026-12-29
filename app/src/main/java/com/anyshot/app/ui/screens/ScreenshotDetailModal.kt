@@ -39,6 +39,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -345,7 +348,6 @@ fun ScreenshotDetailModal(
     val stableStatusTopDp = with(density) { stableStatusTopPx.toDp() }
     val stableNavBottomDp = with(density) { stableNavBottomPx.toDp() }
 
-    var stageHeightPx by remember { mutableFloatStateOf(0f) }
     var topChromePx by remember { mutableFloatStateOf(0f) }
     var bottomChromePx by remember { mutableFloatStateOf(0f) }
 
@@ -353,9 +355,8 @@ fun ScreenshotDetailModal(
         modifier = Modifier
             .fillMaxSize()
             .background(stageBaseColor.copy(alpha = stageAlpha))
-            .onSizeChanged { stageHeightPx = it.height.toFloat() }
             .pointerInput(activeZoomScale) {
-                if (activeZoomScale <= 1.02f) {
+                if (activeZoomScale <= 1f) {
                     detectVerticalDragGestures(
                         onDragEnd = {
                             if (dismissDragY.value > dismissThresholdPx) {
@@ -382,34 +383,22 @@ fun ScreenshotDetailModal(
         // Permanently full-bleed stage: scales & centers smoothly on GPU between unobstructed chrome and fullscreen
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = activeZoomScale <= 1.02f,
+            userScrollEnabled = activeZoomScale <= 1f,
             pageSpacing = 16.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val h = stageHeightPx
-                    val chromeScale = if (h > 0f && (topChromePx > 0f || bottomChromePx > 0f)) {
-                        val safeH = (h - topChromePx - bottomChromePx).coerceAtLeast(h * 0.45f)
-                        val targetScale = (safeH / h).coerceIn(0.60f, 1f)
-                        1f + (targetScale - 1f) * chromeProgress
-                    } else {
-                        1f
-                    }
-                    val chromeOffsetY = if (h > 0f && (topChromePx > 0f || bottomChromePx > 0f)) {
-                        ((topChromePx - bottomChromePx) / 2f) * chromeProgress
-                    } else {
-                        0f
-                    }
                     val dismissScale = (1f - (dismissDragY.value / (dismissThresholdPx * 6f))).coerceIn(0.88f, 1f)
-                    val combinedScale = chromeScale * dismissScale
-                    scaleX = combinedScale
-                    scaleY = combinedScale
-                    translationY = chromeOffsetY + dismissDragY.value
+                    scaleX = dismissScale
+                    scaleY = dismissScale
+                    translationY = dismissDragY.value
                 }
         ) { pageIdx ->
             val pageShot = pagerItems[pageIdx]
             ZoomableScreenshotPage(
                 screenshot = pageShot,
+                topInset = topChromePx * chromeProgress,
+                bottomInset = bottomChromePx * chromeProgress,
                 onTapStage = { showChrome = !showChrome },
                 onScaleChanged = { newScale ->
                     if (pageIdx == pagerState.currentPage) {
@@ -680,7 +669,7 @@ fun ScreenshotDetailModal(
         AlertDialog(
             onDismissRequest = { showPermanentDeleteConfirm = false },
             title = { Text("Delete permanently?") },
-            text = { Text("This trashed screenshot will be permanently erased and cannot be recovered.") },
+            text = { Text("This permanently deletes the screenshot.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -908,7 +897,7 @@ fun ScreenshotDetailModal(
                                 )
                             } else {
                                 Text(
-                                    text = "No text extracted yet. Tap Scan now to detect links, OTP codes, and text offline.",
+                                    text = "Scan for text, links and codes.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1175,6 +1164,8 @@ private fun ViewerActionButton(
 @Composable
 private fun ZoomableScreenshotPage(
     screenshot: ScreenshotEntity,
+    topInset: Float,
+    bottomInset: Float,
     onTapStage: () -> Unit,
     onScaleChanged: (Float) -> Unit
 ) {
@@ -1190,7 +1181,7 @@ private fun ZoomableScreenshotPage(
             context = context,
             uriString = screenshot.uriString,
             filePath = screenshot.filePath,
-            maxEdgePx = 2048
+            maxEdgePx = 4096
         )
         isLoading = false
     }
@@ -1201,48 +1192,51 @@ private fun ZoomableScreenshotPage(
         }
     }
 
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var frame by remember(screenshot.id) { mutableStateOf(IntSize.Zero) }
+    val geometry = ViewerGeometry(viewport, frame, topInset, bottomInset)
+    val updateZoom by rememberUpdatedState { focus: Offset, pan: Offset, target: Float ->
+        val next = target.coerceIn(1f, 8f).let { if (it < 1.01f) 1f else it }
+        offset = geometry.transform(offset, scale, next, focus, pan)
+        scale = next
+        onScaleChanged(next)
+    }
+    val tapStage by rememberUpdatedState(onTapStage)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .onSizeChanged { viewport = it }
             .pointerInput(screenshot.id) {
                 detectTapGestures(
-                    onTap = { onTapStage() },
-                    onDoubleTap = {
-                        if (scale > 1.05f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.4f
-                        }
-                        onScaleChanged(scale)
+                    onTap = { tapStage() },
+                    onDoubleTap = { tap ->
+                        updateZoom(tap, Offset.Zero, if (scale > 1f) 1f else 2.4f)
                     }
                 )
             }
             .pointerInput(screenshot.id) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    var transforming = false
+                    var travel = Offset.Zero
                     do {
                         val event = awaitPointerEvent()
-                        val pointerCount = event.changes.count { it.pressed }
-                        if (pointerCount >= 2 || scale > 1.02f) {
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
-                            scale = nextScale
-                            onScaleChanged(nextScale)
-                            offset = if (nextScale <= 1.02f) {
-                                Offset.Zero
-                            } else {
-                                Offset(offset.x + panChange.x, offset.y + panChange.y)
-                            }
-                            if (pointerCount >= 2 || scale > 1.02f) {
-                                event.changes.forEach { it.consume() }
-                            }
+                        val fingers = event.changes.count { it.pressed }
+                        val pan = event.calculatePan()
+                        travel += pan
+                        if (fingers >= 2 || (scale > 1f && travel.getDistance() > viewConfiguration.touchSlop)) {
+                            transforming = true
+                        }
+                        if (transforming && fingers > 0) {
+                            val focus = event.calculateCentroid(useCurrent = false)
+                            if (focus != Offset.Unspecified) updateZoom(focus, pan, scale * event.calculateZoom())
+                            event.changes.forEach { it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
                 }
-            },
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         val bmp = fullBitmap
@@ -1257,7 +1251,7 @@ private fun ZoomableScreenshotPage(
                     val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
                     val fitW = if (imgAspect > boxAspect) maxWidth else maxHeight * imgAspect
                     val fitH = if (imgAspect > boxAspect) maxWidth / imgAspect else maxHeight
-                    val frameShape = RoundedCornerShape(10.dp)
+                    val frameShape = RoundedCornerShape(if (scale > 1f) 0.dp else 10.dp)
                     val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                     Image(
                         bitmap = imageBitmap,
@@ -1265,14 +1259,18 @@ private fun ZoomableScreenshotPage(
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier
                             .size(fitW, fitH)
+                            .onSizeChanged { frame = it }
                             .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offset.x
-                                translationY = offset.y
+                                val shift = geometry.clamp(offset, scale)
+                                scaleX = geometry.fit * scale
+                                scaleY = scaleX
+                                translationX = shift.x
+                                translationY = geometry.centerY + shift.y
                             }
                             .clip(frameShape)
-                            .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), frameShape)
+                            .then(if (scale == 1f) Modifier.border(
+                                0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), frameShape
+                            ) else Modifier)
                     )
                 }
             }

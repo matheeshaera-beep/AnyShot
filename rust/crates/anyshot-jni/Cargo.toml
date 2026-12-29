@@ -12,3 +12,4 @@ crate-type = ["cdylib"]
 anyshot-core.workspace = true
 jni.workspace = true
 serde_json.workspace = true
+stitch_core = { path = "../stitch-core" }

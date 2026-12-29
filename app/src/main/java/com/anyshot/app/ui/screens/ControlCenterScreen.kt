@@ -101,7 +101,7 @@ data class PermissionHealthStatus(
     val hasUnrestrictedBattery: Boolean = true
 ) {
     val allCoreReady: Boolean
-        get() = hasMediaAccess && hasOverlayAccess
+        get() = hasMediaAccess && hasOverlayAccess && hasAccessibilityAccess
 }
 
 /**
@@ -338,7 +338,7 @@ fun ControlCenterScreen(
                 SettingToggleRow(
                     iconRes = R.drawable.ic_ui_layers,
                     title = "Floating triage bar",
-                    subtitle = "Compact 5-action bar after each screenshot",
+                    subtitle = "Show shortcuts after each screenshot.",
                     checked = settings.overlayEnabled,
                     testTag = "settings_hud_toggle",
                     onCheckedChange = onSetOverlayEnabled
@@ -401,7 +401,7 @@ fun ControlCenterScreen(
                 ) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "System window blurs are currently off — check Battery Saver or Developer Options → Allow window-level blurs.",
+                        text = "Android has turned off window blur.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -417,7 +417,7 @@ fun ControlCenterScreen(
                     ExpressiveIconBadge(iconRes = R.drawable.ic_ui_sparkle, containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, size = 36.dp, iconSize = 18.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text("App-wide Liquid Glass", style = MaterialTheme.typography.titleSmall)
-                        Text("Translucent refractive glass surfaces across the app", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Use translucent backgrounds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     ZenithExpressiveSwitch(checked = settings.liquidGlassEnabled, onCheckedChange = onSetLiquidGlassEnabled)
                 }
@@ -437,7 +437,7 @@ fun ControlCenterScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Lock bar position", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Prevent accidentally moving the floating bar while tapping",
+                            text = "Keep the bar in place.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -484,9 +484,9 @@ fun ControlCenterScreen(
                     iconRes = R.drawable.ic_ui_shield,
                     title = "Root access",
                     subtitle = if (!hasPowerTools) {
-                        "Not included in the Standard release"
+                        "Power edition only"
                     } else if (rootActive) {
-                        "Active · silent delete & setup (Accessibility still needed over Settings & non-LSPosed popup hide)"
+                        "Active · App rules still need Accessibility."
                     } else {
                         "Not active · tap to grant via su"
                     },
@@ -524,9 +524,9 @@ fun ControlCenterScreen(
                     iconRes = R.drawable.ic_ui_sparkle,
                     title = "Shizuku access",
                     subtitle = if (!hasPowerTools) {
-                        "Not included in the Standard release"
+                        "Power edition only"
                     } else if (shizukuActive) {
-                        "Active · silent delete & setup (Accessibility still needed over Settings & non-LSPosed popup hide)"
+                        "Active · App rules still need Accessibility."
                     } else {
                         "Not active · tap to allow in Shizuku"
                     },
@@ -587,7 +587,7 @@ fun ControlCenterScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Root, Shizuku & LSPosed tools are only included in the Power build.",
+                            text = "Power includes root, Shizuku and LSPosed.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -634,10 +634,10 @@ fun ControlCenterScreen(
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Instant delete (All files access)", style = MaterialTheme.typography.titleSmall)
+                            Text("Instant delete", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = if (hasAllFiles) "Active · deletes silently with zero system popups"
-                                    else "Tap to allow deleting screenshots without Android popups",
+                                text = if (hasAllFiles) "All files access is on. No delete prompts."
+                                    else "Allow All files access to skip delete prompts.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -665,7 +665,7 @@ fun ControlCenterScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Private vault lock", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Require biometrics or device PIN to view hidden screenshots",
+                            text = "Unlock with biometrics or PIN.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -697,7 +697,7 @@ fun ControlCenterScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Backup & restore", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Export or import a local ZIP archive of kept screenshots",
+                            text = "Back up or restore a ZIP file.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -733,7 +733,7 @@ fun ControlCenterScreen(
                             color = semantic.crimson
                         )
                         Text(
-                            text = "Clears app history and active timers without deleting kept files",
+                            text = "Clear history and timers. Keep saved files.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -801,7 +801,11 @@ fun ControlCenterScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Setup & permissions", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = if (permissions.allCoreReady) "All essential permissions ready" else "Finish quick setup",
+                            text = when {
+                                permissions.allCoreReady -> "All required permissions granted"
+                                !permissions.hasAccessibilityAccess -> stringResource(R.string.setup_accessibility_missing)
+                                else -> stringResource(R.string.vault_setup_prompt_title)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -842,9 +846,9 @@ fun ControlCenterScreen(
                         Text(stringResource(R.string.setup_step_battery_title), style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = if (permissions.hasUnrestrictedBattery) {
-                                "Active · prevents Android from pausing detection"
+                                "Background detection allowed"
                             } else {
-                                "Tap to allow unrestricted background usage"
+                                "Allow background detection."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -858,6 +862,8 @@ fun ControlCenterScreen(
                 }
             }
         }
+
+        ProjectSupportSection()
     }
 
     // Local Backup & Restore Sheet
@@ -877,7 +883,7 @@ fun ControlCenterScreen(
             ) {
                 Text("Backup & restore", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "Save a local ZIP archive of your kept screenshots, notes, collections, and per-app rules.",
+                    text = "Back up kept screenshots, notes, collections and app rules.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -943,7 +949,7 @@ fun ControlCenterScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear vault history?") },
-            text = { Text("This removes AnyShot's index and active timers without deleting kept gallery screenshots.") },
+            text = { Text("Clear history and timers? Saved screenshots stay in your gallery.") },
             confirmButton = {
                 Button(
                     onClick = {

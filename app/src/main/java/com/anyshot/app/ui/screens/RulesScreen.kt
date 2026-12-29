@@ -217,7 +217,7 @@ fun RulesScreen(
                     RuleToggleRow(
                         iconRes = R.drawable.ic_ui_flame,
                         title = "Burn after use",
-                        subtitle = "Clean up automatically after copying text or sharing from the floating bar.",
+                        subtitle = "Delete after copying text or sharing from the bar.",
                         checked = settings.burnAfterUseEnabled,
                         testTag = "toggle_burn_after_use",
                         onCheckedChange = onSetBurnAfterUse
@@ -234,8 +234,8 @@ fun RulesScreen(
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ExpressiveIconBadge(iconRes = R.drawable.ic_ui_visibility_off, containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Hide default system popup", style = MaterialTheme.typography.titleSmall)
-                            Text("Automatically suppress system screenshot preview", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Hide screenshot preview", style = MaterialTheme.typography.titleSmall)
+                            Text("Close Android’s preview with Dismiss or Back.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         ZenithExpressiveSwitch(checked = settings.suppressSystemPopup, onCheckedChange = onSetSuppressPopup)
                     }
@@ -245,7 +245,7 @@ fun RulesScreen(
                         ExpressiveIconBadge(iconRes = R.drawable.ic_ui_photo_meta, containerColor = semantic.cyanBg, contentColor = semantic.cyan)
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Strip EXIF on share", style = MaterialTheme.typography.titleSmall)
-                            Text("Remove device and location metadata before sharing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Remove device and location details.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         ZenithExpressiveSwitch(checked = settings.stripExifOnShare, onCheckedChange = onSetStripExif)
                     }
@@ -255,7 +255,7 @@ fun RulesScreen(
                         ExpressiveIconBadge(iconRes = R.drawable.ic_ui_shield, containerColor = semantic.amberBg, contentColor = semantic.amber)
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Auto-detect PII before share", style = MaterialTheme.typography.titleSmall)
-                            Text("Flag cards, OTPs, emails, and phones before sharing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Check for sensitive details before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         ZenithExpressiveSwitch(checked = settings.autoDetectPiiBeforeShare, onCheckedChange = onSetAutoDetectPii)
                     }
@@ -295,7 +295,7 @@ fun RulesScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Enable the optional helper in Accessibility to detect which app you captured from.",
+                                text = stringResource(R.string.rules_accessibility_required),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.weight(1f)
@@ -315,7 +315,7 @@ fun RulesScreen(
                         position = if (isSuppressorEnabled) GroupedCardPosition.SINGLE else GroupedCardPosition.BOTTOM
                     ) {
                         Text(
-                            text = "Set automatic behavior for specific apps, like always keeping receipts or pausing the floating bar in games.",
+                            text = "Choose what happens in each app.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

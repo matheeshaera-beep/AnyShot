@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,6 +134,7 @@ fun VaultScreen(
     onRestoreFromTrash: (ScreenshotEntity) -> Unit,
     onEmptyTrash: () -> Unit,
     onCleanExpiredScreenshots: () -> Unit,
+    onTimerExpired: () -> Unit = {},
     onOpenSetup: () -> Unit,
     hasRequiredPermissions: Boolean,
     modifier: Modifier = Modifier
@@ -330,7 +332,7 @@ fun VaultScreen(
                     ) {
                         ExpressiveScallopBadge(
                             containerColor = if (isArmed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            animateSpin = isArmed,
+                            animateSpin = false,
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
@@ -492,6 +494,8 @@ fun VaultScreen(
         var vaultDragStartIdx by remember { mutableStateOf<Int?>(null) }
         var vaultDragLastIdx by remember { mutableStateOf<Int?>(null) }
 
+        val currentDisplayedItems by rememberUpdatedState(displayedItems)
+
         fun findVaultShotIndexAt(pos: Offset): Int? {
             val lx = pos.x - vaultPadStartPx
             val ly = pos.y
@@ -506,7 +510,7 @@ fun VaultScreen(
                 is String -> k.removePrefix("spotlight_").toLongOrNull()
                 else -> null
             } ?: return null
-            return displayedItems.indexOfFirst { it.id == shotId }.takeIf { it >= 0 }
+            return currentDisplayedItems.indexOfFirst { it.id == shotId }.takeIf { it >= 0 }
         }
 
         LazyVerticalGrid(
@@ -514,13 +518,14 @@ fun VaultScreen(
             columns = GridCells.Adaptive(minSize = 158.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(displayedItems) {
+                .pointerInput(Unit) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { startOffset ->
+                            val itemsNow = currentDisplayedItems
                             val idx = findVaultShotIndexAt(startOffset)
-                            if (idx != null) {
+                            if (idx != null && idx in itemsNow.indices) {
                                 vaultHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val id = displayedItems[idx].id
+                                val id = itemsNow[idx].id
                                 if (id !in selectedIds) selectedIds.add(id)
                                 vaultDragStartIdx = idx
                                 vaultDragLastIdx = idx
@@ -528,13 +533,14 @@ fun VaultScreen(
                         },
                         onDrag = { change, _ ->
                             change.consume()
+                            val itemsNow = currentDisplayedItems
                             val startIdx = vaultDragStartIdx ?: return@detectDragGesturesAfterLongPress
                             val hitIdx = findVaultShotIndexAt(change.position)
                             if (hitIdx != null && hitIdx != vaultDragLastIdx) {
-                                val lo = minOf(startIdx, hitIdx)
-                                val hi = maxOf(startIdx, hitIdx)
+                                val lo = minOf(startIdx, hitIdx).coerceAtLeast(0)
+                                val hi = maxOf(startIdx, hitIdx).coerceAtMost(itemsNow.lastIndex)
                                 for (i in lo..hi) {
-                                    val id = displayedItems[i].id
+                                    val id = itemsNow[i].id
                                     if (id !in selectedIds) selectedIds.add(id)
                                 }
                                 vaultDragLastIdx = hitIdx
@@ -723,7 +729,8 @@ fun VaultScreen(
                             onLongClick = { if (spotlightItem.id !in selectedIds) selectedIds.add(spotlightItem.id) },
                             onKeep = { onKeepSingle(spotlightItem) },
                             onShare = { onShareSingle(spotlightItem) },
-                            onTrash = { onTrashSingle(spotlightItem) }
+                            onTrash = { onTrashSingle(spotlightItem) },
+                            onTimerExpired = onTimerExpired
                         )
                     }
                 }
@@ -747,7 +754,8 @@ fun VaultScreen(
                         onLongClick = {
                             if (isSelected) selectedIds.removeAll { it == shot.id } else selectedIds.add(shot.id)
                         },
-                        onRestore = { onRestoreFromTrash(shot) }
+                        onRestore = { onRestoreFromTrash(shot) },
+                        onTimerExpired = onTimerExpired
                     )
                 }
             }
@@ -1063,7 +1071,8 @@ private fun LatestCaptureSpotlightCard(
     onLongClick: () -> Unit,
     onKeep: () -> Unit,
     onShare: () -> Unit,
-    onTrash: () -> Unit
+    onTrash: () -> Unit,
+    onTimerExpired: () -> Unit
 ) {
     val semantic = AppTheme.semantic
 
@@ -1099,6 +1108,7 @@ private fun LatestCaptureSpotlightCard(
                     targetTimeMillis = screenshot.deletionTime,
                     color = semantic.amber,
                     bgColor = semantic.amberBg.copy(alpha = 0.94f),
+                    onExpired = onTimerExpired,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
@@ -1228,7 +1238,7 @@ private fun ExpressiveEmptyVaultState(
         ExpressiveScallopBadge(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             lobes = 8,
-            animateSpin = true,
+            animateSpin = false,
             modifier = Modifier.size(84.dp)
         ) {
             Icon(
@@ -1303,22 +1313,29 @@ private fun LiveCountdownPill(
     targetTimeMillis: Long,
     color: Color,
     bgColor: Color,
+    onExpired: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val latestOnExpired by rememberUpdatedState(onExpired)
     var nowMillis by remember(targetTimeMillis) { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(targetTimeMillis) {
+        val startedUnexpired = System.currentTimeMillis() < targetTimeMillis
         while (true) {
             val now = System.currentTimeMillis()
             nowMillis = now
-            if (now >= targetTimeMillis) break
+            if (now >= targetTimeMillis) {
+                if (startedUnexpired) latestOnExpired()
+                break
+            }
             delay(1000L)
         }
     }
+    val isExpired = nowMillis >= targetTimeMillis
     StatusPill(
         label = formatCountdown(targetTimeMillis, nowMillis),
-        color = color,
-        bgColor = bgColor,
-        mono = true,
+        color = if (isExpired) MaterialTheme.colorScheme.onErrorContainer else color,
+        bgColor = if (isExpired) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f) else bgColor,
+        mono = !isExpired,
         modifier = modifier
     )
 }
@@ -1332,7 +1349,8 @@ private fun VaultScreenshotCard(
     isTrashMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onRestore: () -> Unit
+    onRestore: () -> Unit,
+    onTimerExpired: () -> Unit
 ) {
     val semantic = AppTheme.semantic
     val hasOcr = !screenshot.ocrText.isNullOrBlank()
@@ -1380,6 +1398,7 @@ private fun VaultScreenshotCard(
                     targetTimeMillis = screenshot.deletionTime,
                     color = semantic.amber,
                     bgColor = semantic.amberBg.copy(alpha = 0.94f),
+                    onExpired = onTimerExpired,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)

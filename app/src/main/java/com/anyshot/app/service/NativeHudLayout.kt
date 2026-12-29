@@ -166,6 +166,7 @@ object NativeHudLayout {
     const val ACTION_OPEN_SITE = 21
     const val ACTION_OCR_LABEL = 22
     const val ACTION_DELETED_LABEL = 23
+    const val ACTION_CAPTURE_MORE = 24
 
     const val POINTER_DOWN = 0
     const val POINTER_UP = 1
@@ -293,7 +294,7 @@ object NativeHudLayout {
             ACTION_TIMER_1M, ACTION_TIMER_5M, ACTION_TIMER_15M, ACTION_TIMER_1H, ACTION_TIMER_24H, ACTION_BACK
         )
         FloatingBarSlot.MORE -> intArrayOf(
-            ACTION_OCR, ACTION_PIN, ACTION_REDACT, ACTION_SHARE_BURN, ACTION_REMINDER, ACTION_BACK
+            ACTION_CAPTURE_MORE, ACTION_OCR, ACTION_PIN, ACTION_REDACT, ACTION_SHARE_BURN, ACTION_REMINDER, ACTION_BACK
         )
         FloatingBarSlot.OCR_RESULT -> if (isVertical) intArrayOf(ACTION_BACK, ACTION_DELETE)
             else intArrayOf(ACTION_OCR_LABEL, ACTION_DELETE)

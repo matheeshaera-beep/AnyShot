@@ -679,6 +679,7 @@ internal class NativeHudView(
         val (bg, ink) = when (el.actionId) {
             NativeHudLayout.ACTION_KEEP,
             NativeHudLayout.ACTION_UNDO_TRASH,
+            NativeHudLayout.ACTION_CAPTURE_MORE,
             NativeHudLayout.ACTION_OPEN_SITE -> keepPodBg to keepInk
             NativeHudLayout.ACTION_TIMER -> timerPodBg to timerInk
             NativeHudLayout.ACTION_DELETE,
@@ -793,6 +794,7 @@ internal class NativeHudView(
         NativeHudLayout.ACTION_DELETE -> R.drawable.ic_hud_delete
         NativeHudLayout.ACTION_MORE -> R.drawable.ic_hud_more
         NativeHudLayout.ACTION_BACK -> R.drawable.ic_hud_back
+        NativeHudLayout.ACTION_CAPTURE_MORE -> R.drawable.ic_hud_capture_more
         NativeHudLayout.ACTION_OCR -> R.drawable.ic_hud_ocr
         NativeHudLayout.ACTION_PIN -> R.drawable.ic_hud_pin
         NativeHudLayout.ACTION_REDACT -> R.drawable.ic_hud_blur

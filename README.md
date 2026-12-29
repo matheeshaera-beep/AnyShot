@@ -56,6 +56,14 @@
 * **4 backdrop styles:** Pick between **Liquid Glass** (`12dp` clear optical blur with glass bezel refraction), **Frosted** (`28dp` matte blur), **Color** (`24dp` accent-tinted glass), and **Solid** (opaque Material 3 pill). On Android 12 to 16, live blur stays strictly inside the pill while 100%-opaque action icons stay crisp over any background.
 * **Countdown ring and gestures:** A countdown ring wraps around the thumbnail and pauses whenever you touch the bar or open a menu. Swipe **down, left, or right** to dismiss (swiping **up** bounces back so you never dismiss by mistake). Press and hold for `260 ms` to drag the bar anywhere, or lock its position in Settings.
 
+### Capture More
+
+On Android 11 or later, take a screenshot, then tap **More → Capture More** (the first icon, with arrows above and below a rectangle). Keep the original app open. AnyShot uses Accessibility to capture the screen as you scroll up or down. It does not need the system screenshot preview. Android 14 and later support capture of just the app window. On older versions, the entire display is captured.
+
+Scroll normally in either direction. Keep some content in view between captures. Tap **✓** to review. If there’s a gap, scroll back to fill it or tap **✓** again to use the matched portion. Pinch anywhere to zoom, drag to move, or double-tap to switch between the overview and screen width. Drag the top and bottom handles to crop, then copy, share, save a new image or save and edit. The original screenshot stays separate. Use **×** to cancel and return to the original floating bar.
+
+There is no preset duration, step count or image size. Available storage, memory and image viewer support determine practical limits. Protected windows and some nested or animated views may not work.
+
 ## The Vault App
 
 * **Vault:** Automatically imports existing screenshots (while excluding `anyshot_edited_*` and `anyshot_restored_*` outputs). Filter by `All`, `Timers`, `Kept`, `Collections`, `By App`, `Trash`, or hardened `Private` vault. Includes a duplicate cleaner, multi-select PDF export, and a zoomable viewer.
@@ -80,7 +88,7 @@
 > **Upgrading from v3.9.0?** Do not uninstall until you have verified copies of your important Private Vault images outside AnyShot. Android deletes app-local data on uninstall, and AnyShot's built-in ZIP backup excludes Private Vault images. See the [v3.9.1 upgrade note](https://github.com/matheeshaera-beep/AnyShot/releases/tag/v3.9.1).
 
 1. Download the signed APK from the [latest release notes](https://github.com/matheeshaera-beep/AnyShot/releases/latest) and install it on Android 7.0+ (API 24+).
-2. Grant **Photos / Media** and **Display Over Other Apps** during setup.
+2. For full setup in Standard and Power, grant **Photos / Media** and **Display Over Other Apps**, then enable **AnyShot** in Android’s **Accessibility** settings. You can continue with limited features and finish later under **Settings → Setup & permissions**.
 3. Take a screenshot. The floating bar appears right away so you can act on it in one tap.
 4. *(Optional)* Tune backdrop styles, auto-hide timing, and Root/Shizuku in **Settings**, or set default timers and Per-App Rules in **Rules**.
 
@@ -93,11 +101,11 @@ AnyShot removes `INTERNET` and `ACCESS_NETWORK_STATE` from its manifest and neve
 | Permission | What It Does | Required? |
 | :--- | :--- | :---: |
 | **Photos / Media (`READ_MEDIA_IMAGES`)** | Detects new screenshots and imports existing ones into the Vault. | Required |
-| **Display Over Other Apps (`SYSTEM_ALERT_WINDOW`)** | Draws the floating action bar and Pin to Screen overlays. | Recommended |
+| **Display Over Other Apps (`SYSTEM_ALERT_WINDOW`)** | Draws the floating action bar and Pin to Screen overlays. | Required for full setup |
 | **Notifications (`POST_NOTIFICATIONS`)** | Shows screenshot reminders and fallback actions on Android 13+. | Recommended |
 | **Exact Alarms (`SCHEDULE_EXACT_ALARM`)** | Deletes expired screenshots right on schedule. | Optional |
 | **All Files Access (`MANAGE_EXTERNAL_STORAGE`)** | Allows silent background deletion without system confirmation prompts. | Optional |
-| **Accessibility Service** | Draws the floating bar over Android Settings, tags source apps for Per-App Rules, and dismisses the system popup when LSPosed isn't active. | Optional |
+| **Accessibility Service** | Shows the floating bar over Settings, the lock screen, Quick Settings and the notification panel where supported, identifies the active app for per-app rules, and asks supported screenshot previews to dismiss without injecting swipes. On Android 11+, if a new SystemUI screenshot preview has no usable dismiss control, the service can send Back once after verifying that the preview is active and focused. Back is global, so a simultaneous focus change could affect another window. Previews can still appear briefly or remain visible on unsupported devices. Capture More captures the screen as you scroll. LSPosed only replaces popup dismissal. | Required for full setup in both editions |
 | **LSPosed / Vector Module** | Enables true zero-flash SystemUI popup suppression on Android 14–17 (scope: `com.android.systemui` + `com.anyshot.app`). | Optional |
 | **Root / Shizuku** | One-tap permission auto-grant and fallback silent deletion without All Files Access. | Optional |
 
@@ -165,3 +173,5 @@ local keystore cannot sign an update for existing users. Never commit the privat
 ## License
 
 Licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE).
+
+The [LongScreenshot engine](./rust/crates/stitch-core/README.md) is distributed under the [Apache License 2.0](./app/src/main/assets/licenses/LongScreenshot.txt).

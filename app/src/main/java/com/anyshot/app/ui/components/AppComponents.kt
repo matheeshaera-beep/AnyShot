@@ -442,7 +442,9 @@ fun formatBytes(bytes: Long): String {
 }
 
 fun formatCountdown(targetTimeMillis: Long, nowMillis: Long): String {
-    val remainingSec = max(0L, (targetTimeMillis - nowMillis) / 1000L)
+    val remainingMs = targetTimeMillis - nowMillis
+    if (remainingMs <= 0L) return "Expired"
+    val remainingSec = (remainingMs + 999L) / 1000L
     val hours = remainingSec / 3600L
     val mins = (remainingSec % 3600L) / 60L
     val secs = remainingSec % 60L

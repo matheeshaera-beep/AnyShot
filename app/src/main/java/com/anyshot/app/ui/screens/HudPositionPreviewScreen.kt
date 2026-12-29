@@ -210,7 +210,7 @@ fun HudPositionPreviewScreen(
                                 style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
                             )
                             Text(
-                                text = "Drag to move · Pinch with two fingers anywhere to resize",
+                                text = "Drag to move · Pinch to resize",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -13,7 +13,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Optionally suppresses the stock Android SystemUI screenshot preview shelf so AnyShot's Liquid Glass bar appears cleanly." />
+            android:value="Hides Android’s screenshot preview." />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />

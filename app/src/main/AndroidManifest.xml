@@ -56,10 +56,23 @@
 
         <!-- Unified Crop, Markup & Smart Privacy Redaction Editor -->
         <activity
+            android:name=".ui.LongCaptureActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.AnyShot" />
+
+        <activity
             android:name=".ui.editor.EditorActivity"
             android:exported="false"
             android:label="@string/editor_title"
             android:theme="@style/Theme.AnyShot" />
+
+        <!-- Translucent host for Android 11+ MediaStore trash/delete confirmations from Floating HUD -->
+        <activity
+            android:name=".ui.MediaConfirmationActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- FileProvider for metadata-stripped shares and private vault files -->
         <provider

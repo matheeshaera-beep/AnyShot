@@ -37,6 +37,7 @@ pub const ACTION_UNDO_TRASH: i32 = 20;
 pub const ACTION_OPEN_SITE: i32 = 21;
 pub const ACTION_OCR_LABEL: i32 = 22;
 pub const ACTION_DELETED_LABEL: i32 = 23;
+pub const ACTION_CAPTURE_MORE: i32 = 24;
 
 pub const POINTER_DOWN: i32 = 0;
 pub const POINTER_UP: i32 = 1;
@@ -285,6 +286,7 @@ fn slot_pods(slot: HudSlot, is_vertical: bool) -> &'static [i32] {
             ACTION_BACK,
         ],
         HudSlot::More => &[
+            ACTION_CAPTURE_MORE,
             ACTION_OCR,
             ACTION_PIN,
             ACTION_REDACT,
@@ -1123,6 +1125,19 @@ mod tests {
             norm_x: 0.5,
             norm_y: 0.88,
             aux_label_w_px: 0.0,
+        }
+    }
+
+    #[test]
+    fn more_starts_with_capture_and_keeps_the_back_button() {
+        let mut input = pixel7a_portrait(1.34);
+        input.slot = HudSlot::More;
+        for vertical in [false, true] {
+            input.is_vertical = vertical;
+            let layout = compute_hud_layout(&input);
+            assert_eq!(layout.element_count, 8);
+            assert_eq!(layout.elements[1].action_id, ACTION_CAPTURE_MORE);
+            assert_eq!(layout.elements[7].action_id, ACTION_BACK);
         }
     }
 

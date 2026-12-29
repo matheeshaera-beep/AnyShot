@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/anyshot-core",
     "crates/anyshot-jni",
+    "crates/stitch-core",
 ]
 
 [workspace.package]

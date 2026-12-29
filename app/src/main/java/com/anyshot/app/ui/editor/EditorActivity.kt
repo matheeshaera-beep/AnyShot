@@ -1,5 +1,6 @@
 package com.anyshot.app.ui.editor
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,9 +15,13 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -67,6 +72,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -128,6 +134,7 @@ import com.anyshot.app.R
 import com.anyshot.app.ScreenshotApplication
 import com.anyshot.app.data.DeletionOutcome
 import com.anyshot.app.data.DeletionStrategy
+import com.anyshot.app.data.PendingMediaOperation
 import com.anyshot.app.data.ScreenshotEntity
 import com.anyshot.app.data.ThumbnailCache
 import com.anyshot.app.service.OcrAndBarcodeEngine
@@ -135,6 +142,7 @@ import com.anyshot.app.service.PiiRedactionEngine
 import com.anyshot.app.service.RedactionStyle
 import com.anyshot.app.service.ScreenshotActions
 import com.anyshot.app.service.SensitiveRegion
+import com.anyshot.app.service.ZeroBatteryEngine
 import com.anyshot.app.ui.theme.AnyShotTheme
 import com.anyshot.app.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
@@ -172,8 +180,31 @@ class EditorActivity : ComponentActivity() {
     companion object {
         const val EXTRA_SCREENSHOT_ID = "extra_screenshot_id"
         const val EXTRA_START_MODE = "extra_start_mode"
+        const val EXTRA_STANDALONE_TASK = "extra_standalone_task"
         const val MODE_CROP_MARKUP = "crop_markup"
         const val MODE_SMART_REDACT = "smart_redact"
+    }
+
+    private var isStandaloneTask: Boolean = false
+    private var awaitingSystemDialog: Boolean = false
+
+    private fun finishEditorCleanly() {
+        if (isFinishing || isDestroyed) return
+        if (isTaskRoot || isStandaloneTask) {
+            finishAndRemoveTask()
+        } else {
+            finish()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isStandaloneTask && !awaitingSystemDialog && !isChangingConfigurations && !isFinishing) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm == null || pm.isInteractive) {
+                finishAndRemoveTask()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -182,6 +213,7 @@ class EditorActivity : ComponentActivity() {
 
         val screenshotId = intent.getLongExtra(EXTRA_SCREENSHOT_ID, -1L)
         val startMode = intent.getStringExtra(EXTRA_START_MODE) ?: MODE_CROP_MARKUP
+        isStandaloneTask = intent.getBooleanExtra(EXTRA_STANDALONE_TASK, isTaskRoot)
         val app = application as ScreenshotApplication
 
         setContent {
@@ -193,7 +225,7 @@ class EditorActivity : ComponentActivity() {
                 StudioEditorScreen(
                     screenshotId = screenshotId,
                     initialTab = if (startMode == MODE_SMART_REDACT) StudioDockTab.REDACT else StudioDockTab.CROP,
-                    onClose = { finish() }
+                    onClose = { finishEditorCleanly() }
                 )
             }
         }
@@ -585,6 +617,96 @@ class EditorActivity : ComponentActivity() {
             return cropped
         }
 
+        var pendingDeleteConfirmation by remember {
+            mutableStateOf<DeletionOutcome.RequiresUserConfirmation?>(null)
+        }
+        val deleteConfirmLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartIntentSenderForResult()
+        ) { result ->
+            awaitingSystemDialog = false
+            val pending = pendingDeleteConfirmation
+            pendingDeleteConfirmation = null
+            if (result.resultCode == Activity.RESULT_OK && pending != null) {
+                scope.launch {
+                    val retention = app.userPreferences.settings.value.trashRetentionDays
+                    when (pending.operation) {
+                        PendingMediaOperation.TRASH -> {
+                            app.repository.markTrashedAfterConfirmation(pending.screenshotIds, retention)
+                            val purgeAt = System.currentTimeMillis() + retention.coerceAtLeast(1).toLong() * 86_400_000L
+                            pending.screenshotIds.forEach { id ->
+                                ZeroBatteryEngine.scheduleDeletionAlarm(this@EditorActivity, id, purgeAt)
+                            }
+                            Toast.makeText(this@EditorActivity, "Moved to Trash", Toast.LENGTH_SHORT).show()
+                        }
+                        PendingMediaOperation.DELETE_PERMANENT -> {
+                            pending.screenshotIds.forEach { id ->
+                                ZeroBatteryEngine.cancelDeletionAlarm(this@EditorActivity, id)
+                                ZeroBatteryEngine.cancelReminderAlarm(this@EditorActivity, id)
+                                app.repository.markDeleted(id)
+                            }
+                            Toast.makeText(this@EditorActivity, "Deleted permanently", Toast.LENGTH_SHORT).show()
+                        }
+                        else -> Unit
+                    }
+                    onClose()
+                }
+            } else {
+                saveState = EditorSaveState.IDLE
+            }
+        }
+
+        fun deleteScreenshotAndClose() {
+            if (saveState != EditorSaveState.IDLE) return
+            val src = screenshot ?: run {
+                Toast.makeText(this@EditorActivity, "Screenshot unavailable", Toast.LENGTH_SHORT).show()
+                return
+            }
+            saveState = EditorSaveState.SAVING
+            scope.launch {
+                val retention = app.userPreferences.settings.value.trashRetentionDays
+                ZeroBatteryEngine.cancelDeletionAlarm(this@EditorActivity, src.id)
+                ZeroBatteryEngine.cancelReminderAlarm(this@EditorActivity, src.id)
+                val outcome = if (src.status == "TRASHED" || retention <= 0) {
+                    app.repository.deleteScreenshotsPermanently(this@EditorActivity, listOf(src))
+                } else {
+                    app.repository.moveToTrash(this@EditorActivity, src, retention)
+                }
+                when (outcome) {
+                    is DeletionOutcome.Completed -> {
+                        if (src.status != "TRASHED" && retention > 0) {
+                            val purgeAt = System.currentTimeMillis() + retention.toLong() * 86_400_000L
+                            outcome.affectedIds.forEach { id ->
+                                ZeroBatteryEngine.scheduleDeletionAlarm(this@EditorActivity, id, purgeAt)
+                            }
+                            Toast.makeText(this@EditorActivity, "Moved to Trash", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this@EditorActivity, "Deleted", Toast.LENGTH_SHORT).show()
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onClose()
+                    }
+                    is DeletionOutcome.RequiresUserConfirmation -> {
+                        pendingDeleteConfirmation = outcome
+                        awaitingSystemDialog = true
+                        runCatching {
+                            deleteConfirmLauncher.launch(
+                                IntentSenderRequest.Builder(outcome.intentSender).build()
+                            )
+                        }.onFailure {
+                            awaitingSystemDialog = false
+                            pendingDeleteConfirmation = null
+                            saveState = EditorSaveState.IDLE
+                            Toast.makeText(this@EditorActivity, "Could not open delete confirmation", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    is DeletionOutcome.Failed -> {
+                        saveState = EditorSaveState.IDLE
+                        Toast.makeText(this@EditorActivity, outcome.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
         fun copyEditedToClipboard() {
             if (saveState != EditorSaveState.IDLE) return
             val snap = captureRenderSnapshot() ?: run {
@@ -593,6 +715,7 @@ class EditorActivity : ComponentActivity() {
             }
             saveState = EditorSaveState.SAVING
             scope.launch {
+                var copiedOk = false
                 try {
                     val rendered = withContext(Dispatchers.IO) { renderFinalBitmap(snap) }
                     val uri = withContext(Dispatchers.IO) {
@@ -605,17 +728,23 @@ class EditorActivity : ComponentActivity() {
                     }
                     rendered.recycle()
                     if (uri != null) {
-                        runCatching {
+                        copiedOk = runCatching {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newUri(contentResolver, "AnyShot Edited", uri))
-                        }
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (copiedOk) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         Toast.makeText(this@EditorActivity, "Copied edited image to clipboard", Toast.LENGTH_SHORT).show()
+                        onClose()
                     } else {
                         Toast.makeText(this@EditorActivity, "Unable to copy edited image", Toast.LENGTH_SHORT).show()
                     }
                 } finally {
-                    saveState = EditorSaveState.IDLE
+                    if (!copiedOk) {
+                        saveState = EditorSaveState.IDLE
+                    }
                 }
             }
         }
@@ -631,50 +760,56 @@ class EditorActivity : ComponentActivity() {
                 val rendered = withContext(Dispatchers.IO) { renderFinalBitmap(snap) }
 
                 if (shareAfter) {
+                    var sharedOk = false
                     try {
-                        ScreenshotActions.shareBitmap(this@EditorActivity, rendered, "AnyShot_Edited")
+                        sharedOk = ScreenshotActions.shareBitmap(this@EditorActivity, rendered, "AnyShot_Edited")
                     } finally {
                         rendered.recycle()
+                    }
+                    if (sharedOk) {
+                        onClose()
+                    } else {
                         saveState = EditorSaveState.IDLE
+                        Toast.makeText(this@EditorActivity, "Unable to share screenshot", Toast.LENGTH_SHORT).show()
                     }
                 } else {
                     val src = screenshot
                     var fallbackToast: String? = null
+                    var replacementEntity: ScreenshotEntity? = null
                     val savedOk = withContext(Dispatchers.IO) {
                         val tmp = File(cacheDir, "edited_${System.currentTimeMillis()}.png")
                         try {
                             FileOutputStream(tmp).use { fos -> rendered.compress(Bitmap.CompressFormat.PNG, 100, fos) }
                             val fileSize = tmp.length()
 
-                            suspend fun saveCopyInPrivateVault(): Boolean {
+                            suspend fun saveCopyInPrivateVault(): ScreenshotEntity? {
                                 val now = System.currentTimeMillis()
                                 val name = "AnyShot_Edited_$now.png"
                                 val vaultDir = DeletionStrategy.getPrivateVaultDir(this@EditorActivity)
                                 val dest = File(vaultDir, name)
                                 val copied = runCatching { tmp.copyTo(dest, overwrite = true); true }.getOrDefault(false)
-                                if (!copied || !dest.exists()) return false
+                                if (!copied || !dest.exists()) return null
                                 val providerUri = FileProvider.getUriForFile(
                                     this@EditorActivity,
                                     "${packageName}.fileprovider",
                                     dest
                                 ).toString()
-                                app.repository.insertScreenshot(
-                                    ScreenshotEntity(
-                                        uriString = providerUri,
-                                        filePath = dest.absolutePath,
-                                        fileName = name,
-                                        capturedTime = now,
-                                        deletionTime = -1L,
-                                        status = "KEPT",
-                                        fileSizeBytes = fileSize,
-                                        sourcePackage = src?.sourcePackage,
-                                        sourceAppLabel = src?.sourceAppLabel,
-                                        collectionId = src?.collectionId,
-                                        note = src?.note,
-                                        isPrivateVault = true
-                                    )
+                                val entity = ScreenshotEntity(
+                                    uriString = providerUri,
+                                    filePath = dest.absolutePath,
+                                    fileName = name,
+                                    capturedTime = now,
+                                    deletionTime = -1L,
+                                    status = "KEPT",
+                                    fileSizeBytes = fileSize,
+                                    sourcePackage = src?.sourcePackage,
+                                    sourceAppLabel = src?.sourceAppLabel,
+                                    collectionId = src?.collectionId,
+                                    note = src?.note,
+                                    isPrivateVault = true
                                 )
-                                return true
+                                val newId = app.repository.insertScreenshot(entity)
+                                return if (newId > 0L) entity.copy(id = newId) else entity
                             }
 
                             if (replaceTarget && src != null) {
@@ -704,32 +839,34 @@ class EditorActivity : ComponentActivity() {
 
                                 if (src.isPrivateVault) {
                                     fallbackToast = "Saved as Private Vault copy"
-                                    return@withContext saveCopyInPrivateVault()
+                                    val savedCopy = saveCopyInPrivateVault()
+                                    if (savedCopy != null) replacementEntity = savedCopy
+                                    return@withContext savedCopy != null
                                 }
 
                                 val now = System.currentTimeMillis()
                                 val name = "AnyShot_Edited_$now.png"
                                 val written = DeletionStrategy.writeFileBackToScreenshotsGallery(this@EditorActivity, tmp, name)
                                 if (written != null) {
-                                    app.repository.insertScreenshot(
-                                        ScreenshotEntity(
-                                            uriString = written.first,
-                                            filePath = written.second,
-                                            fileName = name,
-                                            capturedTime = now,
-                                            deletionTime = -1L,
-                                            status = "KEPT",
-                                            fileSizeBytes = fileSize,
-                                            sourcePackage = src.sourcePackage,
-                                            sourceAppLabel = src.sourceAppLabel,
-                                            collectionId = src.collectionId,
-                                            note = src.note
-                                        )
+                                    val inserted = ScreenshotEntity(
+                                        uriString = written.first,
+                                        filePath = written.second,
+                                        fileName = name,
+                                        capturedTime = now,
+                                        deletionTime = -1L,
+                                        status = "KEPT",
+                                        fileSizeBytes = fileSize,
+                                        sourcePackage = src.sourcePackage,
+                                        sourceAppLabel = src.sourceAppLabel,
+                                        collectionId = src.collectionId,
+                                        note = src.note
                                     )
+                                    val newId = app.repository.insertScreenshot(inserted)
                                     val delOutcome = DeletionStrategy.deletePermanently(this@EditorActivity, listOf(src))
                                     if (delOutcome is DeletionOutcome.Completed) {
                                         app.repository.markDeleted(src.id)
                                         ThumbnailCache.evictWithCoil(this@EditorActivity, src.uriString, src.filePath)
+                                        if (newId > 0L) replacementEntity = inserted.copy(id = newId)
                                     } else {
                                         fallbackToast = "Saved as copy — system blocked overwriting original"
                                     }
@@ -739,7 +876,7 @@ class EditorActivity : ComponentActivity() {
                             }
 
                             if (src?.isPrivateVault == true) {
-                                return@withContext saveCopyInPrivateVault()
+                                return@withContext saveCopyInPrivateVault() != null
                             }
 
                             val now = System.currentTimeMillis()
@@ -769,11 +906,17 @@ class EditorActivity : ComponentActivity() {
                     }
                     rendered.recycle()
                     if (savedOk) {
-                        fallbackToast?.let { Toast.makeText(this@EditorActivity, it, Toast.LENGTH_LONG).show() }
+                        replacementEntity?.let { screenshot = it }
+                        val toastMsg = fallbackToast ?: if (replaceTarget) "Saved" else "Saved as copy"
+                        Toast.makeText(
+                            this@EditorActivity,
+                            toastMsg,
+                            if (fallbackToast != null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                        ).show()
                         saveState = EditorSaveState.SAVED
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        delay(500L)
-                        onClose()
+                        delay(850L)
+                        saveState = EditorSaveState.IDLE
                     } else {
                         saveState = EditorSaveState.IDLE
                         Toast.makeText(this@EditorActivity, "Could not save screenshot", Toast.LENGTH_SHORT).show()
@@ -1417,6 +1560,17 @@ class EditorActivity : ComponentActivity() {
                                 ) {
                                     Icon(Icons.Rounded.Share, contentDescription = "Share")
                                 }
+                                IconButton(
+                                    onClick = { deleteScreenshotAndClose() },
+                                    enabled = screenshot != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier.testTag("editor_delete_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Delete screenshot",
+                                        tint = semantic.crimson
+                                    )
+                                }
                             }
                         }
                     }
@@ -1620,13 +1774,15 @@ class EditorActivity : ComponentActivity() {
                     contentWindowInsets = WindowInsets.safeDrawing,
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     topBar = {
-                        // Minimal 3-zone Top Bar: Close | Undo / Redo | Copy / Save / Save Copy / Share
+                        // Compact 3-zone Top Bar: Close | Undo / Redo | Copy / Save / Save Copy / Share / Delete
                         TopAppBar(
                             navigationIcon = {
                                 IconButton(
                                     onClick = onClose,
                                     enabled = saveState != EditorSaveState.SAVING,
-                                    modifier = Modifier.testTag("editor_close_btn")
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("editor_close_btn")
                                 ) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Close")
                                 }
@@ -1634,19 +1790,23 @@ class EditorActivity : ComponentActivity() {
                             title = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp)
                                 ) {
                                     IconButton(
                                         onClick = { performUndo() },
                                         enabled = undoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
-                                        modifier = Modifier.testTag("editor_undo_btn")
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("editor_undo_btn")
                                     ) {
                                         Icon(painterResource(R.drawable.ic_hud_undo), contentDescription = "Undo")
                                     }
                                     IconButton(
                                         onClick = { performRedo() },
                                         enabled = redoStack.isNotEmpty() && saveState == EditorSaveState.IDLE,
-                                        modifier = Modifier.testTag("editor_redo_btn")
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("editor_redo_btn")
                                     ) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_hud_undo),
@@ -1660,14 +1820,18 @@ class EditorActivity : ComponentActivity() {
                                 IconButton(
                                     onClick = { copyEditedToClipboard() },
                                     enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                                    modifier = Modifier.testTag("editor_copy_btn")
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("editor_copy_btn")
                                 ) {
                                     Icon(painterResource(R.drawable.ic_hud_copy), contentDescription = "Copy edited image")
                                 }
                                 IconButton(
                                     onClick = { saveAndFinish(shareAfter = false, replaceTarget = true) },
                                     enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                                    modifier = Modifier.testTag("editor_save_btn")
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("editor_save_btn")
                                 ) {
                                     AnimatedContent(
                                         targetState = saveState,
@@ -1687,16 +1851,33 @@ class EditorActivity : ComponentActivity() {
                                 IconButton(
                                     onClick = { saveAndFinish(shareAfter = false, replaceTarget = false) },
                                     enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                                    modifier = Modifier.testTag("editor_save_copy_btn")
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("editor_save_copy_btn")
                                 ) {
                                     Icon(painterResource(R.drawable.ic_ui_layers), contentDescription = "Save as copy")
                                 }
                                 IconButton(
                                     onClick = { saveAndFinish(shareAfter = true, replaceTarget = false) },
                                     enabled = baseBitmap != null && saveState == EditorSaveState.IDLE,
-                                    modifier = Modifier.testTag("editor_share_btn")
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("editor_share_btn")
                                 ) {
                                     Icon(Icons.Rounded.Share, contentDescription = "Share")
+                                }
+                                IconButton(
+                                    onClick = { deleteScreenshotAndClose() },
+                                    enabled = screenshot != null && saveState == EditorSaveState.IDLE,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("editor_delete_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Delete screenshot",
+                                        tint = semantic.crimson
+                                    )
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)

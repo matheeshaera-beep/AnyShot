@@ -17,18 +17,18 @@
     <string name="vault_expired_banner_title">Expired screenshots ready to clean</string>
     <string name="vault_expired_banner_action">Clean now</string>
     <string name="vault_empty_all_title">Your vault is clear</string>
-    <string name="vault_empty_all_body">Take a screenshot anywhere on your phone to triage it in one tap, or preview the floating bar below.</string>
+    <string name="vault_empty_all_body">Take a screenshot or try the floating bar.</string>
     <string name="vault_empty_pending_title">No active timers</string>
-    <string name="vault_empty_pending_body">Screenshots with an auto-delete timer appear here so you can keep or clear them early.</string>
+    <string name="vault_empty_pending_body">Screenshots with timers appear here.</string>
     <string name="vault_empty_trash_title">Trash is empty</string>
-    <string name="vault_empty_trash_body">Deleted screenshots rest here until they expire automatically.</string>
-    <string name="vault_empty_search_body">Try searching words inside a screenshot, personal notes, collections, or app names.</string>
+    <string name="vault_empty_trash_body">Deleted screenshots stay here until they expire.</string>
+    <string name="vault_empty_search_body">Try a word, note, collection or app name.</string>
     <string name="vault_private_locked_title">Private vault locked</string>
-    <string name="vault_private_locked_body">Hidden on your device and excluded from your system gallery.</string>
+    <string name="vault_private_locked_body">Hidden from your gallery.</string>
     <string name="vault_unlock_action">Unlock</string>
     <string name="vault_preview_bar_action">Try floating bar</string>
     <string name="vault_setup_prompt_title">Finish quick setup</string>
-    <string name="vault_setup_prompt_body">Grant screenshot access so AnyShot can triage captures automatically.</string>
+    <string name="vault_setup_prompt_body">Review the required permissions.</string>
     <string name="vault_setup_prompt_action">Set up</string>
 
     <!-- Actions -->
@@ -54,7 +54,7 @@
     <string name="detail_more_options">More actions</string>
     <string name="detail_details_handle">Details · Collection, Note &amp; Text</string>
     <string name="detail_note_placeholder">Add a searchable note…</string>
-    <string name="detail_ocr_empty">Scan this screenshot to extract and copy text or QR codes.</string>
+    <string name="detail_ocr_empty">Scan for text and QR codes.</string>
 
     <!-- Rules -->
     <string name="rules_title">Rules</string>
@@ -65,29 +65,34 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
-    <string name="settings_subtitle">On-device processing · No accounts or cloud sync</string>
+    <string name="settings_subtitle">Works offline. No account needed.</string>
     <string name="settings_section_capture">Capture</string>
     <string name="settings_section_storage">Privacy &amp; Storage</string>
     <string name="settings_section_appearance">Appearance</string>
-    <string name="settings_section_about">Setup &amp; About</string>
+    <string name="settings_section_about">Setup &amp; permissions</string>
 
     <!-- Guided Setup / Onboarding -->
     <string name="setup_title">Set up AnyShot</string>
-    <string name="setup_subtitle">Grant only what you want. Everything stays on your phone.</string>
-    <string name="setup_step_media_title">Screenshots access</string>
-    <string name="setup_step_media_body">Detects new screenshots and lets you organize or clean them up.</string>
-    <string name="setup_step_overlay_title">Floating triage bar</string>
-    <string name="setup_step_overlay_body">Shows a compact action bar right after you take a screenshot.</string>
+    <string name="setup_subtitle">Allow three permissions to finish setup.</string>
+    <string name="setup_required">Required</string>
+    <string name="setup_optional">Optional</string>
+    <string name="setup_continue_limited">Continue with limited features</string>
+    <string name="setup_accessibility_missing">Enable Accessibility to finish setup</string>
+    <string name="rules_accessibility_required">Turn on Accessibility for app rules.</string>
+    <string name="setup_step_media_title">Screenshot access</string>
+    <string name="setup_step_media_body">Find and organize screenshots.</string>
+    <string name="setup_step_overlay_title">Display over other apps</string>
+    <string name="setup_step_overlay_body">Show the floating bar after each screenshot.</string>
     <string name="setup_step_notifications_title">Reminders &amp; alerts</string>
-    <string name="setup_step_notifications_body">Delivers screenshot reminders you schedule.</string>
-    <string name="setup_step_accessibility_title">Hide system popup</string>
-    <string name="setup_step_accessibility_body">Optional. Dismisses the default system preview and enables per-app rules.</string>
+    <string name="setup_step_notifications_body">Get screenshot reminders.</string>
+    <string name="setup_step_accessibility_title">Accessibility</string>
+    <string name="setup_step_accessibility_body">Apply app rules, show the bar on system screens and manage screenshot previews.</string>
     <string name="setup_step_battery_title">Unrestricted battery</string>
-    <string name="setup_step_battery_body">Recommended. Prevents Android from pausing screenshot detection after several hours.</string>
+    <string name="setup_step_battery_body">Keep screenshot detection running.</string>
 
     <!-- System Integration -->
-    <string name="accessibility_suppressor_desc">Optional helper that dismisses Android\'s default screenshot preview and identifies the active app for per-app rules.</string>
+    <string name="accessibility_suppressor_desc">AnyShot checks the active app and screen controls for app rules and the floating bar. It can dismiss previews with Back. Capture More captures as you scroll.</string>
     <string name="qs_tile_label">AnyShot</string>
-    <string name="widget_search_description">Search your AnyShot screenshot text, notes, and collections.</string>
+    <string name="widget_search_description">Search screenshots, notes and collections.</string>
     <string name="widget_search_hint">Search screenshots &amp; notes…</string>
 </resources>

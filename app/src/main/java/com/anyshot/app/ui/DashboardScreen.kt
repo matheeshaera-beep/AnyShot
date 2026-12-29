@@ -55,7 +55,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.anyshot.app.ui.theme.LocalIsDarkTheme
 import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -68,11 +72,13 @@ import com.anyshot.app.ui.components.AppTab
 import com.anyshot.app.ui.components.FloatingNavDock
 import com.anyshot.app.ui.components.LiquidGlassBackdropHost
 import com.anyshot.app.ui.screens.ControlCenterScreen
+import com.anyshot.app.ui.screens.DonationReminder
 import com.anyshot.app.ui.screens.HudPositionPreviewScreen
 import com.anyshot.app.ui.screens.OnboardingSheet
 import com.anyshot.app.ui.screens.PermissionHealthStatus
 import com.anyshot.app.ui.screens.RulesScreen
 import com.anyshot.app.ui.screens.ScreenshotDetailModal
+import com.anyshot.app.ui.screens.SearchFocusEvent
 import com.anyshot.app.ui.screens.SearchFocusRequest
 import com.anyshot.app.ui.screens.SearchScreen
 import com.anyshot.app.ui.screens.VaultScreen
@@ -100,22 +106,30 @@ fun DashboardScreen(
     var openDetailReminder by rememberSaveable { mutableStateOf(false) }
     var isPrivateUnlocked by remember { mutableStateOf(false) }
     var isViewingPrivateVaultTab by remember { mutableStateOf(false) }
-    var pendingSearchFocusRequest by remember { mutableStateOf(SearchFocusRequest.NONE) }
+    var searchFocusToken by remember { mutableIntStateOf(0) }
+    var pendingSearchFocusEvent by remember { mutableStateOf(SearchFocusEvent()) }
     var openNewCollectionTrigger by remember { mutableIntStateOf(0) }
     var permissionRefreshTick by remember { mutableIntStateOf(0) }
     var showSetupSheet by rememberSaveable { mutableStateOf(false) }
     var showHudPositionPreview by rememberSaveable { mutableStateOf(false) }
 
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val navDockTopInRootRef = remember { FloatArray(1) { Float.MAX_VALUE } }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     BackHandler(enabled = selectedTab != AppTab.VAULT) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         selectedTab = AppTab.VAULT
     }
 
     LaunchedEffect(initialFocusSearch, initialOpenScreenshotId, initialOpenReminder, initialOpenNewCollection) {
         if (initialFocusSearch) {
             selectedTab = AppTab.SEARCH
-            pendingSearchFocusRequest = SearchFocusRequest.FOCUS
+            searchFocusToken++
+            pendingSearchFocusEvent = SearchFocusEvent(searchFocusToken, SearchFocusRequest.FOCUS)
             onConsumeLaunchExtras()
         }
         if (initialOpenScreenshotId > 0L) {
@@ -426,9 +440,14 @@ fun DashboardScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 val handleSelectTab: (AppTab) -> Unit = { tab ->
                     if (tab == AppTab.SEARCH && selectedTab == AppTab.SEARCH) {
-                        pendingSearchFocusRequest = SearchFocusRequest.TOGGLE
+                        searchFocusToken++
+                        pendingSearchFocusEvent = SearchFocusEvent(searchFocusToken, SearchFocusRequest.TOGGLE)
                     } else {
-                        pendingSearchFocusRequest = SearchFocusRequest.NONE
+                        if (selectedTab == AppTab.SEARCH && tab != AppTab.SEARCH) {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        }
+                        pendingSearchFocusEvent = SearchFocusEvent()
                         selectedTab = tab
                     }
                 }
@@ -474,6 +493,7 @@ fun DashboardScreen(
                                 onRestoreFromTrash = viewModel::restoreFromTrash,
                                 onEmptyTrash = viewModel::emptyTrash,
                                 onCleanExpiredScreenshots = viewModel::cleanExpiredScreenshots,
+                                onTimerExpired = viewModel::onTimerExpired,
                                 onOpenSetup = { showSetupSheet = true },
                                 hasRequiredPermissions = permissions.allCoreReady
                             )
@@ -482,9 +502,9 @@ fun DashboardScreen(
                                 uiState = uiState,
                                 searchQuery = searchQuery,
                                 searchResults = searchResults,
-                                searchFocusRequest = pendingSearchFocusRequest,
+                                searchFocusEvent = pendingSearchFocusEvent,
                                 onConsumeSearchFocusRequest = {
-                                    pendingSearchFocusRequest = SearchFocusRequest.NONE
+                                    pendingSearchFocusEvent = pendingSearchFocusEvent.copy(request = SearchFocusRequest.NONE)
                                 },
                                 onSearchQueryChange = viewModel::updateSearchQuery,
                                 onOpenDetail = {
@@ -494,7 +514,8 @@ fun DashboardScreen(
                                 onAssignCollectionMultiple = viewModel::assignCollection,
                                 onSetTimerMultiple = viewModel::scheduleDeleteMultiple,
                                 onShareMultiple = { viewModel.shareScreenshots(it, burnAfterShare = false) },
-                                onTrashMultiple = viewModel::trashMultiple
+                                onTrashMultiple = viewModel::trashMultiple,
+                                navDockTopInRootProvider = { navDockTopInRootRef[0] }
                             )
 
                             AppTab.RULES -> RulesScreen(
@@ -558,8 +579,14 @@ fun DashboardScreen(
                             FloatingNavDock(
                                 selectedTab = selectedTab,
                                 onSelectTab = handleSelectTab,
-                                modifier = Modifier.align(Alignment.BottomCenter)
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .onGloballyPositioned { coords ->
+                                        navDockTopInRootRef[0] = coords.positionInRoot().y
+                                    }
                             )
+                        } else {
+                            navDockTopInRootRef[0] = Float.MAX_VALUE
                         }
                     }
                 )
@@ -606,6 +633,14 @@ fun DashboardScreen(
         )
     }
 
+    DonationReminder(
+        regularLaunch = !initialFocusSearch && initialOpenScreenshotId <= 0L &&
+            !initialOpenReminder && !initialOpenNewCollection,
+        available = selectedTab == AppTab.VAULT && activeDetailId == null &&
+            !showSetupSheet && !isViewingPrivateVaultTab && pendingConfirmation == null &&
+            (uiState.settings.onboardingCompleted || permissions.allCoreReady)
+    )
+
     if (showSetupSheet) {
         OnboardingSheet(
             permissions = permissions,
@@ -615,6 +650,7 @@ fun DashboardScreen(
             onOpenAccessibilitySettings = ::openAccessibilitySettings,
             onRequestUnrestrictedBattery = ::openBatteryOptimizationSettings,
             onPreviewBar = viewModel::previewFloatingHud,
+            onDismiss = { showSetupSheet = false },
             onFinish = {
                 showSetupSheet = false
                 viewModel.setOnboardingCompleted(true)

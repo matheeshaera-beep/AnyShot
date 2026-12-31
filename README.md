@@ -16,6 +16,19 @@
 
 **AnyShot** is a lightweight, offline screenshot manager for Android built with **Rust** and **Kotlin (Jetpack Compose)**. Whenever you take a screenshot, a floating action bar slides in directly via an `ApplicationContext`-scoped overlay controller so you can keep, organize, copy the image, jump straight to a QR link, extract text, blur, share with metadata stripped, or schedule auto-deletion in one tap — using on-device processing and an event-driven design rather than background polling.
 
+## 🎬 AnyShot in Action
+
+See the floating toolbar, custom positioning, auto-delete timers, pinning, privacy blur, markup, search and collections in this 44-second showcase.
+
+<p align="center">
+  <a href="https://github.com/matheeshaera-beep/AnyShot/blob/main/public/assets/AnyShot-Showcase.mp4">
+    <img src="public/assets/AnyShot-Showcase-Preview.jpg" alt="Watch the AnyShot showcase" width="240" />
+  </a>
+  <br />
+  <a href="https://github.com/matheeshaera-beep/AnyShot/blob/main/public/assets/AnyShot-Showcase.mp4"><b>▶ Watch the showcase (44 seconds)</b></a>
+  · <a href="https://raw.githubusercontent.com/matheeshaera-beep/AnyShot/main/public/assets/AnyShot-Showcase.mp4">MP4</a>
+</p>
+
 ## Screenshots
 
 <p align="center">

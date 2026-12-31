@@ -155,13 +155,20 @@ impl StitchSession {
             return self.report(PushStatus::InvalidFrame);
         }
 
-        let mut registration = register(
-            reference,
-            &frame,
-            previous_signature,
-            &signature,
-            self.velocity,
-        );
+        let exact = self
+            .spool
+            .as_ref()
+            .and_then(|_| crate::translation::vertical_rows(reference, &frame));
+        let mut registration = match exact {
+            Some(delta) => Registration::Moved(delta),
+            None => register(
+                reference,
+                &frame,
+                previous_signature,
+                &signature,
+                self.velocity,
+            ),
+        };
         if self.spool.is_some() && matches!(registration, Registration::Unmatched) {
             if let Some(delta) = crate::translation::vertical_tail(reference, &frame) {
                 registration = Registration::Moved(delta);
@@ -204,7 +211,7 @@ impl StitchSession {
         let last = self.frames.last().unwrap();
         let large_jump = delta.x.unsigned_abs() as usize > frame.width / 3
             || delta.y.unsigned_abs() as usize > frame.height / 3;
-        if large_jump && !self.has_parallax && last.origin != previous.origin {
+        if exact.is_none() && large_jump && !self.has_parallax && last.origin != previous.origin {
             // Overscroll can stretch the previous frame so a repeated list
             // row looks like a match farther away. Confirm large jumps from
             // a retained viewport before committing any new image area.
@@ -237,7 +244,12 @@ impl StitchSession {
         let reversed = self.velocity.x * delta.x < 0 || self.velocity.y * delta.y < 0;
         let turned =
             (self.velocity.x == 0) != (delta.x == 0) || (self.velocity.y == 0) != (delta.y == 0);
-        if delta.y != 0 && (origin.y - last.origin.y).abs() >= 64 {
+        // Even a short first scroll can be the entire capture. Establish its
+        // fixed edges before the first keyframe goes to disk.
+        if delta.y != 0
+            && ((origin.y - last.origin.y).abs() >= 64
+                || (self.spool.is_some() && self.vertical_edges.0.is_none()))
+        {
             self.vertical_edges
                 .observe(detect_vertical_sticky(&last.image, &frame));
         }

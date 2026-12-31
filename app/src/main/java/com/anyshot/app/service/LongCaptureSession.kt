@@ -103,7 +103,8 @@ internal class LongCaptureSession(
                 }
             }
             val hadGap = report.gap
-            report = sample(engine) ?: break
+            // Recheck Done and any outstanding gap even if the final request was rate limited.
+            report = sample(engine) ?: continue
             if (report.gap && !hadGap) controls.gap()
             if (!report.gap) controls.matched()
         }
@@ -116,9 +117,10 @@ internal class LongCaptureSession(
         // Android's interval error without discarding the last matched frame.
         val display = Build.VERSION.SDK_INT < 34
         val spacing = if (display) 340L else 330L
-        val previous = lastCapture
+        val started = SystemClock.elapsedRealtime()
+        delay((lastCapture + spacing - started).coerceAtLeast(0))
+        var retryDelay = 80L
         while (true) {
-            delay((previous + spacing - SystemClock.elapsedRealtime()).coerceAtLeast(0))
             if (controls.cancelled) throw CancellationException()
             verifyWindow()
             if (display) {
@@ -132,10 +134,9 @@ internal class LongCaptureSession(
                 if (display) controls.visible(true)
             }
             if (frame != null) return frame
-            if (controls.done && SystemClock.elapsedRealtime() - previous > 600) return null
-            // Probe slowly until close to the observed Android rate limit.
-            val remaining = 330L - (lastCapture - previous)
-            delay(if (display) 45 else remaining.coerceIn(6L, 40L))
+            if (controls.done && SystemClock.elapsedRealtime() - started >= 600L) return null
+            delay(retryDelay)
+            retryDelay = (retryDelay * 2).coerceAtMost(spacing)
         }
     }
 

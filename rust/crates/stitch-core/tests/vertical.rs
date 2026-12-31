@@ -134,3 +134,92 @@ fn disk_capture_preserves_short_turns_and_fixed_bars() {
         None
     );
 }
+
+// Repeating feed cards with a different narrow label on each card.
+fn cards(start: usize) -> RgbImage {
+    let mut data = vec![245u8; 320 * 640 * 3];
+    for y in 0..640 {
+        let row = y + start;
+        for x in 0..320 {
+            let ink = if y < 48 || y >= 592 {
+                40
+            } else if x > 18 && x < 65 && row % 80 < 48 {
+                100
+            } else if (80..290).contains(&x) && matches!(row % 80, 8..=16 | 26..=34) {
+                20
+            } else if (80..180).contains(&x) && (42..52).contains(&(row % 80)) {
+                ((row / 80 * 53 + x * 19) % 220) as u8
+            } else {
+                245
+            };
+            let i = (y * 320 + x) * 3;
+            data[i..i + 3].fill(ink);
+        }
+    }
+    RgbImage::new(320, 640, data)
+}
+
+#[test]
+fn repeated_cards_keep_distinct_labels_across_scroll_speeds() {
+    let base = std::env::temp_dir().join(format!("anyshot-cards-{}", std::process::id()));
+    let file = std::fs::File::create_new(&base).unwrap();
+    std::fs::remove_file(&base).unwrap();
+    let mut session = StitchSession::vertical_on_disk(file);
+    for start in [0, 13, 186, 349, 580, 660, 900] {
+        let report = session.push_rgb(cards(start));
+        assert_eq!(report.total_height, 640 + start, "at {start}: {report:?}");
+    }
+    let path = base.with_extension("png");
+    let result = session.finish(&path, None).unwrap();
+    let mut reader =
+        png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()))
+            .read_info()
+            .unwrap();
+    std::fs::remove_file(path).unwrap();
+    let stride = 320 * 3;
+    let mut expected = cards(0).data;
+    for (start, count) in [(0, 400), (400, 400), (800, 100)] {
+        let frame = cards(start + count);
+        expected.truncate(expected.len() - 48 * stride);
+        expected.extend_from_slice(&frame.data[(592 - count) * stride..]);
+    }
+    assert_eq!(result.height, 1540);
+    for (y, row) in expected.chunks_exact(stride).enumerate() {
+        assert!(
+            reader.next_row().unwrap().unwrap().data() == row,
+            "incorrect row {y}"
+        );
+    }
+}
+
+#[test]
+fn short_scroll_keeps_footer_only_once() {
+    let base = std::env::temp_dir().join(format!("anyshot-short-{}", std::process::id()));
+    let file = std::fs::File::create_new(&base).unwrap();
+    std::fs::remove_file(&base).unwrap();
+    let mut session = StitchSession::vertical_on_disk(file);
+    let frame = |y| {
+        let mut image = viewport(y);
+        image.data[580 * 960..].fill(30);
+        image
+    };
+    session.push_rgb(frame(0));
+    session.push_rgb(frame(37));
+    let path = base.with_extension("png");
+    let result = session.finish(&path, None).unwrap();
+    let mut reader =
+        png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()))
+            .read_info()
+            .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(result.height, 677);
+    let mut expected = frame(0).data;
+    expected.truncate(580 * 960);
+    expected.extend_from_slice(&frame(37).data[543 * 960..]);
+    for (y, row) in expected.chunks_exact(960).enumerate() {
+        assert!(
+            reader.next_row().unwrap().unwrap().data() == row,
+            "incorrect row {y}"
+        );
+    }
+}

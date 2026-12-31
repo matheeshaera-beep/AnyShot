@@ -1,5 +1,13 @@
 package com.anyshot.app.ui.editor
 
+import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
+import com.anyshot.app.ui.components.glassFinish
+import com.anyshot.app.ui.components.glassLens
+import com.anyshot.app.ui.components.LiquidGlassBackdropState
+import com.anyshot.app.ui.components.LocalLiquidGlassBackdrop
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.zIndex
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -27,6 +35,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -108,6 +119,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -222,11 +236,15 @@ class EditorActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 liquidGlassEnabled = settings.liquidGlassEnabled
             ) {
-                StudioEditorScreen(
-                    screenshotId = screenshotId,
-                    initialTab = if (startMode == MODE_SMART_REDACT) StudioDockTab.REDACT else StudioDockTab.CROP,
-                    onClose = { finishEditorCleanly() }
-                )
+                val layer = rememberGraphicsLayer()
+                val backdrop = remember(layer) { LiquidGlassBackdropState(layer) }
+                CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop.takeIf { settings.liquidGlassEnabled }) {
+                    StudioEditorScreen(
+                        screenshotId = screenshotId,
+                        initialTab = if (startMode == MODE_SMART_REDACT) StudioDockTab.REDACT else StudioDockTab.CROP,
+                        onClose = { finishEditorCleanly() }
+                    )
+                }
             }
         }
     }
@@ -245,6 +263,7 @@ class EditorActivity : ComponentActivity() {
         val semantic = AppTheme.semantic
 
         var screenshot by vm::screenshot
+        val glass = LocalLiquidGlassEnabled.current
         var baseBitmap by vm::baseBitmap
         var liveRedactPreviewBitmap by vm::liveRedactPreviewBitmap
 
@@ -950,24 +969,25 @@ class EditorActivity : ComponentActivity() {
                                 val density = LocalDensity.current
                                 val cwPx = with(density) { canvasW.toPx() }
                                 val chPx = with(density) { canvasH.toPx() }
-                                val padPx = with(density) { handlePad.toPx() }
+                                val cropping = activeTab == StudioDockTab.CROP
+                                val viewport = EditorViewport(
+                                    Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()),
+                                    Size(cwPx, chPx), cropping
+                                )
                                 val frameShape = RoundedCornerShape(12.dp)
-
+                                // Only the crop tool's transform is part of the exported image.
+                                var markupZoom by remember { mutableFloatStateOf(1f) }
+                                var markupPan by remember { mutableStateOf(Offset.Zero) }
+                                fun zoom() = if (cropping) canvasZoom else markupZoom
+                                fun pan() = if (cropping) canvasPan else markupPan
+                                fun vpToImg(raw: Offset) = viewport.imagePoint(raw, zoom(), pan())
                                 SideEffect {
-                                    viewportWidthPx = cwPx
-                                    viewportHeightPx = chPx
-                                }
-                                LaunchedEffect(cwPx, chPx, canvasZoom) {
-                                    if (canvasZoom <= 1.02f) {
-                                        if (canvasPan != Offset.Zero) canvasPan = Offset.Zero
+                                    if (cropping) {
+                                        viewportWidthPx = cwPx
+                                        viewportHeightPx = chPx
+                                        canvasPan = viewport.clamp(canvasPan, canvasZoom)
                                     } else {
-                                        val maxPanX = ((canvasZoom - 1f) * cwPx * 0.5f).coerceAtLeast(0f)
-                                        val maxPanY = ((canvasZoom - 1f) * chPx * 0.5f).coerceAtLeast(0f)
-                                        val clamped = Offset(
-                                            canvasPan.x.coerceIn(-maxPanX, maxPanX),
-                                            canvasPan.y.coerceIn(-maxPanY, maxPanY)
-                                        )
-                                        if (clamped != canvasPan) canvasPan = clamped
+                                        markupPan = viewport.clamp(markupPan, markupZoom)
                                     }
                                 }
                                 var activeCropCorner by remember { mutableStateOf(CropCorner.NONE) }
@@ -976,27 +996,25 @@ class EditorActivity : ComponentActivity() {
 
                                 Box(
                                     modifier = Modifier
-                                        .size(canvasW + handlePad * 2, canvasH + handlePad * 2)
-                                        // 2-finger pinch-to-zoom & pan (re-keyed on canvas resize/rotation)
-                                        .pointerInput(cwPx, chPx) {
+                                        .fillMaxSize()
+                                        .then(if (glass) Modifier else Modifier.clipToBounds())
+                                        .pointerInput(viewport.stage, viewport.image, cropping) {
                                             awaitEachGesture {
                                                 awaitFirstDown(requireUnconsumed = false)
                                                 do {
-                                                    val event = awaitPointerEvent()
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
                                                     if (event.changes.count { it.pressed } >= 2) {
-                                                        val zoom = event.calculateZoom()
-                                                        val pan = event.calculatePan()
-                                                        val nextZoom = (canvasZoom * zoom).coerceIn(1f, 4f)
-                                                        canvasZoom = nextZoom
-                                                        val maxPanX = ((nextZoom - 1f) * cwPx * 0.5f).coerceAtLeast(0f)
-                                                        val maxPanY = ((nextZoom - 1f) * chPx * 0.5f).coerceAtLeast(0f)
-                                                        canvasPan = if (nextZoom <= 1.02f) {
-                                                            Offset.Zero
-                                                        } else {
-                                                            Offset(
-                                                                (canvasPan.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                                                                (canvasPan.y + pan.y).coerceIn(-maxPanY, maxPanY)
-                                                            )
+                                                        val focus = event.calculateCentroid(useCurrent = false)
+                                                        if (focus != Offset.Unspecified) {
+                                                            val next = (zoom() * event.calculateZoom()).coerceIn(1f, 4f)
+                                                            val shift = viewport.transform(pan(), zoom(), next, focus, event.calculatePan())
+                                                            if (cropping) {
+                                                                canvasZoom = next
+                                                                canvasPan = shift
+                                                            } else {
+                                                                markupZoom = next
+                                                                markupPan = shift
+                                                            }
                                                         }
                                                         event.changes.forEach { it.consume() }
                                                     }
@@ -1004,18 +1022,7 @@ class EditorActivity : ComponentActivity() {
                                             }
                                         }
                                         // Tap for Text/PII + Press-and-Hold on image to Compare Original
-                                        .pointerInput(activeTab, piiRegions.size, rotationDegrees, cwPx, chPx) {
-                                            fun vpToImg(raw: Offset): Offset {
-                                                val vx = ((raw.x - padPx) / cwPx).coerceIn(0f, 1f)
-                                                val vy = ((raw.y - padPx) / chPx).coerceIn(0f, 1f)
-                                                val normPanX = canvasPan.x / cwPx.coerceAtLeast(1f)
-                                                val normPanY = canvasPan.y / chPx.coerceAtLeast(1f)
-                                                val z = canvasZoom.coerceAtLeast(1f)
-                                                return Offset(
-                                                    x = ((vx - 0.5f - normPanX) / z + 0.5f).coerceIn(0f, 1f),
-                                                    y = ((vy - 0.5f - normPanY) / z + 0.5f).coerceIn(0f, 1f)
-                                                )
-                                            }
+                                        .pointerInput(activeTab, piiRegions.size, rotationDegrees, viewport.stage, viewport.image) {
                                             detectTapGestures(
                                                 onLongPress = {
                                                     if (activeCropCorner == CropCorner.NONE && activeDraftItem == null) {
@@ -1028,6 +1035,7 @@ class EditorActivity : ComponentActivity() {
                                                 },
                                                 onTap = { tapOffset ->
                                                     val imgPt = vpToImg(tapOffset)
+                                                    if (imgPt.x !in 0f..1f || imgPt.y !in 0f..1f) return@detectTapGestures
                                                     if (activeTab == StudioDockTab.TEXT) {
                                                         pendingTextPosition = Offset(
                                                             imgPt.x.coerceIn(0.05f, 0.95f),
@@ -1060,25 +1068,15 @@ class EditorActivity : ComponentActivity() {
                                             )
                                         }
                                         // Single-finger drag for Crop / Draw / Shapes / Redact
-                                        .pointerInput(activeTab, drawSubTool, shapeSubTool, selectedColor, strokeWidthDp, cwPx, chPx) {
-                                            fun vpToImg(raw: Offset): Offset {
-                                                val vx = ((raw.x - padPx) / cwPx).coerceIn(0f, 1f)
-                                                val vy = ((raw.y - padPx) / chPx).coerceIn(0f, 1f)
-                                                val normPanX = canvasPan.x / cwPx.coerceAtLeast(1f)
-                                                val normPanY = canvasPan.y / chPx.coerceAtLeast(1f)
-                                                val z = canvasZoom.coerceAtLeast(1f)
-                                                return Offset(
-                                                    x = ((vx - 0.5f - normPanX) / z + 0.5f).coerceIn(0f, 1f),
-                                                    y = ((vy - 0.5f - normPanY) / z + 0.5f).coerceIn(0f, 1f)
-                                                )
-                                            }
+                                        .pointerInput(activeTab, drawSubTool, shapeSubTool, selectedColor, strokeWidthDp, viewport.stage, viewport.image) {
                                             detectDragGestures(
                                                 onDragStart = { start ->
-                                                    val localX = start.x - padPx
-                                                    val localY = start.y - padPx
+                                                    val localX = start.x - viewport.origin.x
+                                                    val localY = start.y - viewport.origin.y
                                                     val nx = (localX / cwPx).coerceIn(0f, 1f)
                                                     val ny = (localY / chPx).coerceIn(0f, 1f)
                                                     val imgPt = vpToImg(start)
+                                                    if (!cropping && (imgPt.x !in 0f..1f || imgPt.y !in 0f..1f)) return@detectDragGestures
                                                     when (activeTab) {
                                                         StudioDockTab.CROP -> {
                                                             val clPx = cropLeft * cwPx
@@ -1147,8 +1145,8 @@ class EditorActivity : ComponentActivity() {
                                                 },
                                                 onDrag = { change, _ ->
                                                     change.consume()
-                                                    val nx = ((change.position.x - padPx) / cwPx).coerceIn(0f, 1f)
-                                                    val ny = ((change.position.y - padPx) / chPx).coerceIn(0f, 1f)
+                                                    val nx = ((change.position.x - viewport.origin.x) / cwPx).coerceIn(0f, 1f)
+                                                    val ny = ((change.position.y - viewport.origin.y) / chPx).coerceIn(0f, 1f)
                                                     when (activeTab) {
                                                         StudioDockTab.CROP -> {
                                                             when (activeCropCorner) {
@@ -1188,7 +1186,8 @@ class EditorActivity : ComponentActivity() {
                                                             }
                                                         }
                                                         else -> {
-                                                            val imgPt = vpToImg(change.position)
+                                                            val point = vpToImg(change.position)
+                                                            val imgPt = Offset(point.x.coerceIn(0f, 1f), point.y.coerceIn(0f, 1f))
                                                             val cur = activeDraftItem
                                                             activeDraftItem = when (cur) {
                                                                 is MarkupItem.Freehand -> cur.copy(points = cur.points + imgPt)
@@ -1221,20 +1220,22 @@ class EditorActivity : ComponentActivity() {
                                     val strokePath = remember { Path() }
                                     Box(
                                         modifier = Modifier
-                                            .padding(handlePad)
-                                            .fillMaxSize()
-                                            .clip(frameShape)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, frameShape)
-                                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                            .align(Alignment.Center)
+                                            .size(canvasW, canvasH)
+                                            .then(if (cropping && !glass) Modifier.clip(frameShape)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, frameShape)
+                                                else Modifier)
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
+                                                .editorBackdrop(cropping)
                                                 .graphicsLayer {
-                                                    scaleX = canvasZoom
-                                                    scaleY = canvasZoom
-                                                    translationX = canvasPan.x
-                                                    translationY = canvasPan.y
+                                                    scaleX = zoom()
+                                                    scaleY = scaleX
+                                                    translationX = pan().x
+                                                    translationY = pan().y
+                                                    clip = true
                                                 }
                                         ) {
                                             Image(
@@ -1381,66 +1382,62 @@ class EditorActivity : ComponentActivity() {
                                         }
                                     }
 
-                                    if (!isComparingOriginal) {
-                                        Canvas(modifier = Modifier.padding(handlePad).fillMaxSize()) {
+                                    if (cropping && !isComparingOriginal) {
+                                        Canvas(Modifier.align(Alignment.Center).size(canvasW, canvasH)) {
                                             val w = size.width
                                             val h = size.height
+                                            val cl = cropLeft * w
+                                            val ct = cropTop * h
+                                            val cr = cropRight * w
+                                            val cb = cropBottom * h
+                                            val scrim = Color.Black.copy(alpha = 0.48f)
+                                            drawRect(scrim, Offset.Zero, Size(w, ct))
+                                            drawRect(scrim, Offset(0f, cb), Size(w, h - cb))
+                                            drawRect(scrim, Offset(0f, ct), Size(cl, cb - ct))
+                                            drawRect(scrim, Offset(cr, ct), Size(w - cr, cb - ct))
+                                            drawRect(
+                                                color = Color.White,
+                                                topLeft = Offset(cl, ct),
+                                                size = Size(cr - cl, cb - ct),
+                                                style = Stroke(width = 2.dp.toPx())
+                                            )
+                                            // Rule-of-thirds guide lines
+                                            val thirdW = (cr - cl) / 3f
+                                            val thirdH = (cb - ct) / 3f
+                                            val gridColor = Color.White.copy(alpha = 0.32f)
+                                            val gridStroke = 1.dp.toPx()
+                                            drawLine(gridColor, Offset(cl + thirdW, ct), Offset(cl + thirdW, cb), strokeWidth = gridStroke)
+                                            drawLine(gridColor, Offset(cl + thirdW * 2f, ct), Offset(cl + thirdW * 2f, cb), strokeWidth = gridStroke)
+                                            drawLine(gridColor, Offset(cl, ct + thirdH), Offset(cr, ct + thirdH), strokeWidth = gridStroke)
+                                            drawLine(gridColor, Offset(cl, ct + thirdH * 2f), Offset(cr, ct + thirdH * 2f), strokeWidth = gridStroke)
 
-                                            // Crop overlay handles when on Crop tab or cropped
-                                            if (activeTab == StudioDockTab.CROP || cropLeft > 0f || cropTop > 0f || cropRight < 1f || cropBottom < 1f) {
-                                                val cl = cropLeft * w
-                                                val ct = cropTop * h
-                                                val cr = cropRight * w
-                                                val cb = cropBottom * h
-                                                val scrim = Color.Black.copy(alpha = 0.48f)
-                                                drawRect(scrim, Offset.Zero, Size(w, ct))
-                                                drawRect(scrim, Offset(0f, cb), Size(w, h - cb))
-                                                drawRect(scrim, Offset(0f, ct), Size(cl, cb - ct))
-                                                drawRect(scrim, Offset(cr, ct), Size(w - cr, cb - ct))
-                                                drawRect(
-                                                    color = Color.White,
-                                                    topLeft = Offset(cl, ct),
-                                                    size = Size(cr - cl, cb - ct),
-                                                    style = Stroke(width = 2.dp.toPx())
-                                                )
-                                                // Rule-of-thirds guide lines
-                                                val thirdW = (cr - cl) / 3f
-                                                val thirdH = (cb - ct) / 3f
-                                                val gridColor = Color.White.copy(alpha = 0.32f)
-                                                val gridStroke = 1.dp.toPx()
-                                                drawLine(gridColor, Offset(cl + thirdW, ct), Offset(cl + thirdW, cb), strokeWidth = gridStroke)
-                                                drawLine(gridColor, Offset(cl + thirdW * 2f, ct), Offset(cl + thirdW * 2f, cb), strokeWidth = gridStroke)
-                                                drawLine(gridColor, Offset(cl, ct + thirdH), Offset(cr, ct + thirdH), strokeWidth = gridStroke)
-                                                drawLine(gridColor, Offset(cl, ct + thirdH * 2f), Offset(cr, ct + thirdH * 2f), strokeWidth = gridStroke)
+                                            // Adaptive L-bracket corner handles (never collide on small boxes!)
+                                            val boxW = (cr - cl).coerceAtLeast(1f)
+                                            val boxH = (cb - ct).coerceAtLeast(1f)
+                                            val arm = min(20.dp.toPx(), min(boxW, boxH) * 0.24f)
+                                            val thick = 3.5.dp.toPx()
+                                            drawLine(Color.White, Offset(cl, ct), Offset(cl + arm, ct), strokeWidth = thick, cap = StrokeCap.Round)
+                                            drawLine(Color.White, Offset(cl, ct), Offset(cl, ct + arm), strokeWidth = thick, cap = StrokeCap.Round)
+                                            drawLine(Color.White, Offset(cr, ct), Offset(cr - arm, ct), strokeWidth = thick, cap = StrokeCap.Round)
+                                            drawLine(Color.White, Offset(cr, ct), Offset(cr, ct + arm), strokeWidth = thick, cap = StrokeCap.Round)
+                                            drawLine(Color.White, Offset(cl, cb), Offset(cl + arm, cb), strokeWidth = thick, cap = StrokeCap.Round)
+                                            drawLine(Color.White, Offset(cl, cb), Offset(cl, cb - arm), strokeWidth = thick, cap = StrokeCap.Round)
+                                            drawLine(Color.White, Offset(cr, cb), Offset(cr - arm, cb), strokeWidth = thick, cap = StrokeCap.Round)
+                                            drawLine(Color.White, Offset(cr, cb), Offset(cr, cb - arm), strokeWidth = thick, cap = StrokeCap.Round)
 
-                                                // Adaptive L-bracket corner handles (never collide on small boxes!)
-                                                val boxW = (cr - cl).coerceAtLeast(1f)
-                                                val boxH = (cb - ct).coerceAtLeast(1f)
-                                                val arm = min(20.dp.toPx(), min(boxW, boxH) * 0.24f)
-                                                val thick = 3.5.dp.toPx()
-                                                drawLine(Color.White, Offset(cl, ct), Offset(cl + arm, ct), strokeWidth = thick, cap = StrokeCap.Round)
-                                                drawLine(Color.White, Offset(cl, ct), Offset(cl, ct + arm), strokeWidth = thick, cap = StrokeCap.Round)
-                                                drawLine(Color.White, Offset(cr, ct), Offset(cr - arm, ct), strokeWidth = thick, cap = StrokeCap.Round)
-                                                drawLine(Color.White, Offset(cr, ct), Offset(cr, ct + arm), strokeWidth = thick, cap = StrokeCap.Round)
-                                                drawLine(Color.White, Offset(cl, cb), Offset(cl + arm, cb), strokeWidth = thick, cap = StrokeCap.Round)
-                                                drawLine(Color.White, Offset(cl, cb), Offset(cl, cb - arm), strokeWidth = thick, cap = StrokeCap.Round)
-                                                drawLine(Color.White, Offset(cr, cb), Offset(cr - arm, cb), strokeWidth = thick, cap = StrokeCap.Round)
-                                                drawLine(Color.White, Offset(cr, cb), Offset(cr, cb - arm), strokeWidth = thick, cap = StrokeCap.Round)
-
-                                                // Mid-edge grab bars only when edge has room so they never overlap corners
-                                                val midX = (cl + cr) * 0.5f
-                                                val midY = (ct + cb) * 0.5f
-                                                val minEdgeForBar = 72.dp.toPx()
-                                                if (boxW > minEdgeForBar) {
-                                                    val barHalf = min(12.dp.toPx(), boxW * 0.12f)
-                                                    drawLine(Color.White, Offset(midX - barHalf, ct), Offset(midX + barHalf, ct), strokeWidth = thick, cap = StrokeCap.Round)
-                                                    drawLine(Color.White, Offset(midX - barHalf, cb), Offset(midX + barHalf, cb), strokeWidth = thick, cap = StrokeCap.Round)
-                                                }
-                                                if (boxH > minEdgeForBar) {
-                                                    val barHalf = min(12.dp.toPx(), boxH * 0.12f)
-                                                    drawLine(Color.White, Offset(cl, midY - barHalf), Offset(cl, midY + barHalf), strokeWidth = thick, cap = StrokeCap.Round)
-                                                    drawLine(Color.White, Offset(cr, midY - barHalf), Offset(cr, midY + barHalf), strokeWidth = thick, cap = StrokeCap.Round)
-                                                }
+                                            // Mid-edge grab bars only when edge has room so they never overlap corners
+                                            val midX = (cl + cr) * 0.5f
+                                            val midY = (ct + cb) * 0.5f
+                                            val minEdgeForBar = 72.dp.toPx()
+                                            if (boxW > minEdgeForBar) {
+                                                val barHalf = min(12.dp.toPx(), boxW * 0.12f)
+                                                drawLine(Color.White, Offset(midX - barHalf, ct), Offset(midX + barHalf, ct), strokeWidth = thick, cap = StrokeCap.Round)
+                                                drawLine(Color.White, Offset(midX - barHalf, cb), Offset(midX + barHalf, cb), strokeWidth = thick, cap = StrokeCap.Round)
+                                            }
+                                            if (boxH > minEdgeForBar) {
+                                                val barHalf = min(12.dp.toPx(), boxH * 0.12f)
+                                                drawLine(Color.White, Offset(cl, midY - barHalf), Offset(cl, midY + barHalf), strokeWidth = thick, cap = StrokeCap.Round)
+                                                drawLine(Color.White, Offset(cr, midY - barHalf), Offset(cr, midY + barHalf), strokeWidth = thick, cap = StrokeCap.Round)
                                             }
                                         }
 
@@ -1469,9 +1466,9 @@ class EditorActivity : ComponentActivity() {
                 ) {
                     // 1. Slim Left Action Rail
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                        modifier = Modifier
+                        color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                        tonalElevation = if (glass) 0.dp else 1.dp,
+                        modifier = Modifier.glassLens(22.dp)
                             .width(56.dp)
                             .fillMaxHeight()
                     ) {
@@ -1579,15 +1576,16 @@ class EditorActivity : ComponentActivity() {
                     interactiveCanvasStage(
                         Modifier
                             .weight(1f)
+                            .zIndex(-1f) // Draw the canvas before both glass rails.
                             .fillMaxHeight()
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     )
 
                     // 3. Right 2-Column Studio Dock (Contextual Strip + 5-Tool Vertical Rail)
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
-                        modifier = Modifier.fillMaxHeight()
+                        color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                        tonalElevation = if (glass) 0.dp else 2.dp,
+                        modifier = Modifier.glassLens(22.dp).fillMaxHeight()
                     ) {
                         Row(
                             modifier = Modifier
@@ -1716,8 +1714,8 @@ class EditorActivity : ComponentActivity() {
                             // Outer 5-Tool Vertical Icon Rail
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (glass) .20f else 1f),
+                                border = if (glass) null else BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .width(62.dp)
                                     .fillMaxHeight()
@@ -1776,6 +1774,7 @@ class EditorActivity : ComponentActivity() {
                     topBar = {
                         // Compact 3-zone Top Bar: Close | Undo / Redo | Copy / Save / Save Copy / Share / Delete
                         TopAppBar(
+                            modifier = Modifier.glassLens(22.dp),
                             navigationIcon = {
                                 IconButton(
                                     onClick = onClose,
@@ -1880,7 +1879,7 @@ class EditorActivity : ComponentActivity() {
                                     )
                                 }
                             },
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface)
                         )
                     }
                 ) { innerPadding ->
@@ -1896,201 +1895,188 @@ class EditorActivity : ComponentActivity() {
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         )
 
-                        // 2-Tier Studio Dock: Tier 1 = Contextual Tool Tray, Tier 2 = Calm 5-Tool Icon Rail
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Tier 1: Contextual Tray
-                        when (activeTab) {
-                            StudioDockTab.CROP -> {
-                                LazyRow(
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    items(CropAspect.entries) { aspect ->
-                                        StudioPillButton(
-                                            label = aspect.label,
-                                            selected = cropAspect == aspect,
-                                            onClick = { applyCropAspect(aspect) }
-                                        )
-                                    }
-                                    item {
-                                        StudioPillButton(
-                                            label = "Rotate 90°",
-                                            selected = false,
-                                            onClick = {
-                                                pushUndo()
-                                                rotationDegrees = (rotationDegrees + 90) % 360
-                                            }
-                                        )
-                                    }
-                                    item {
-                                        StudioPillButton(
-                                            label = "Reset",
-                                            selected = false,
-                                            onClick = {
-                                                pushUndo()
-                                                cropLeft = 0f; cropTop = 0f; cropRight = 1f; cropBottom = 1f
-                                                cropAspect = CropAspect.FREE
-                                                rotationDegrees = 0
-                                                canvasZoom = 1f; canvasPan = Offset.Zero
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            StudioDockTab.DRAW -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        PortraitStudioDock(activeTab, controls = { tab ->
+                            when (tab) {
+                                StudioDockTab.CROP -> {
+                                    LazyRow(
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        DrawSubTool.entries.forEach { sub ->
+                                        items(CropAspect.entries) { aspect ->
                                             StudioPillButton(
-                                                label = sub.label,
-                                                selected = drawSubTool == sub,
-                                                onClick = { drawSubTool = sub }
+                                                label = aspect.label,
+                                                selected = cropAspect == aspect,
+                                                onClick = { applyCropAspect(aspect) }
                                             )
                                         }
-                                        Slider(
-                                            value = strokeWidthDp,
-                                            onValueChange = { strokeWidthDp = it },
-                                            valueRange = 2f..18f,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
-                                }
-                            }
-
-                            StudioDockTab.SHAPES -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        ShapeSubTool.entries.forEach { sub ->
+                                        item {
                                             StudioPillButton(
-                                                label = sub.label,
-                                                selected = shapeSubTool == sub,
-                                                onClick = { shapeSubTool = sub }
+                                                label = "Rotate 90°",
+                                                selected = false,
+                                                onClick = {
+                                                    pushUndo()
+                                                    rotationDegrees = (rotationDegrees + 90) % 360
+                                                }
                                             )
                                         }
-                                        Slider(
-                                            value = strokeWidthDp,
-                                            onValueChange = { strokeWidthDp = it },
-                                            valueRange = 2f..14f,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        item {
+                                            StudioPillButton(
+                                                label = "Reset",
+                                                selected = false,
+                                                onClick = {
+                                                    pushUndo()
+                                                    cropLeft = 0f; cropTop = 0f; cropRight = 1f; cropBottom = 1f
+                                                    cropAspect = CropAspect.FREE
+                                                    rotationDegrees = 0
+                                                    canvasZoom = 1f; canvasPan = Offset.Zero
+                                                }
+                                            )
+                                        }
                                     }
-                                    ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
                                 }
-                            }
 
-                            StudioDockTab.TEXT -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StudioDockTab.DRAW -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            DrawSubTool.entries.forEach { sub ->
+                                                StudioPillButton(
+                                                    label = sub.label,
+                                                    selected = drawSubTool == sub,
+                                                    onClick = { drawSubTool = sub }
+                                                )
+                                            }
+                                            Slider(
+                                                value = strokeWidthDp,
+                                                onValueChange = { strokeWidthDp = it },
+                                                valueRange = 2f..18f,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
+                                    }
+                                }
+
+                                StudioDockTab.SHAPES -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ShapeSubTool.entries.forEach { sub ->
+                                                StudioPillButton(
+                                                    label = sub.label,
+                                                    selected = shapeSubTool == sub,
+                                                    onClick = { shapeSubTool = sub }
+                                                )
+                                            }
+                                            Slider(
+                                                value = strokeWidthDp,
+                                                onValueChange = { strokeWidthDp = it },
+                                                valueRange = 2f..14f,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
+                                    }
+                                }
+
+                                StudioDockTab.TEXT -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            StudioPillButton(
+                                                label = "+ Add text",
+                                                selected = true,
+                                                onClick = {
+                                                    pendingTextPosition = Offset(0.5f, 0.5f)
+                                                    pendingTextInput = ""
+                                                    showTextInputDialog = true
+                                                }
+                                            )
+                                            Slider(
+                                                value = textSizeSp,
+                                                onValueChange = { textSizeSp = it },
+                                                valueRange = 12f..32f,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
+                                    }
+                                }
+
+                                StudioDockTab.REDACT -> {
                                     Row(
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         StudioPillButton(
-                                            label = "+ Add text",
-                                            selected = true,
-                                            onClick = {
-                                                pendingTextPosition = Offset(0.5f, 0.5f)
-                                                pendingTextInput = ""
-                                                showTextInputDialog = true
-                                            }
+                                            label = "Pixelate",
+                                            selected = redactionStyle == RedactionStyle.PIXELATE,
+                                            onClick = { redactionStyle = RedactionStyle.PIXELATE }
                                         )
-                                        Slider(
-                                            value = textSizeSp,
-                                            onValueChange = { textSizeSp = it },
-                                            valueRange = 12f..32f,
-                                            modifier = Modifier.weight(1f)
+                                        StudioPillButton(
+                                            label = "Blackout",
+                                            selected = redactionStyle == RedactionStyle.BLACKOUT,
+                                            onClick = { redactionStyle = RedactionStyle.BLACKOUT }
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        StudioPillButton(
+                                            label = if (isScanningPii) "Scanning…" else "Scan PII",
+                                            selected = false,
+                                            onClick = { baseBitmap?.let { runSmartPiiScan(it) } }
                                         )
                                     }
-                                    ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
                                 }
                             }
-
-                            StudioDockTab.REDACT -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    StudioPillButton(
-                                        label = "Pixelate",
-                                        selected = redactionStyle == RedactionStyle.PIXELATE,
-                                        onClick = { redactionStyle = RedactionStyle.PIXELATE }
-                                    )
-                                    StudioPillButton(
-                                        label = "Blackout",
-                                        selected = redactionStyle == RedactionStyle.BLACKOUT,
-                                        onClick = { redactionStyle = RedactionStyle.BLACKOUT }
-                                    )
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    StudioPillButton(
-                                        label = if (isScanningPii) "Scanning…" else "Scan PII",
-                                        selected = false,
-                                        onClick = { baseBitmap?.let { runSmartPiiScan(it) } }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Tier 2: Calm 5-Tool Bottom Icon Rail
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly
+                        }) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (glass) .20f else 1f),
+                                border = if (glass) null else BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                StudioDockTab.entries.forEach { tab ->
-                                    val selected = activeTab == tab
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(
-                                                if (selected) MaterialTheme.colorScheme.primaryContainer
-                                                else Color.Transparent
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    StudioDockTab.entries.forEach { tab ->
+                                        val selected = activeTab == tab
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(
+                                                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                                                    else Color.Transparent
+                                                )
+                                                .clickable { activeTab = tab }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(tab.iconRes),
+                                                contentDescription = tab.label,
+                                                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                            .clickable { activeTab = tab }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(tab.iconRes),
-                                            contentDescription = tab.label,
-                                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                                else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = tab.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2098,8 +2084,6 @@ class EditorActivity : ComponentActivity() {
                     }
                 }
             }
-            }
-        }
         }
 
         if (showTextInputDialog) {
@@ -2146,18 +2130,61 @@ class EditorActivity : ComponentActivity() {
     }
 }
 
+/** Trade space above the panel for space inside it, keeping the canvas and tab rail fixed. */
+@Composable
+private fun PortraitStudioDock(
+    tab: StudioDockTab,
+    controls: @Composable (StudioDockTab) -> Unit,
+    rail: @Composable () -> Unit
+) {
+    val glass = LocalLiquidGlassEnabled.current
+    val density = LocalDensity.current
+    val rowHeight = with(density) { maxOf(48.dp, MaterialTheme.typography.labelLarge.lineHeight.toDp() + 20.dp) }
+    val swatchSpace = with(density) { 8.dp.roundToPx() + 30.dp.roundToPx() }
+    val compact = tab == StudioDockTab.CROP || tab == StudioDockTab.REDACT
+    val inset by animateIntAsState(
+        targetValue = if (compact) swatchSpace else 0,
+        animationSpec = tween(220),
+        label = "studio_tray_inset"
+    )
+    Surface(
+        color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (glass) 0.dp else 2.dp,
+        modifier = Modifier.fillMaxWidth().padding(top = with(density) { inset.toDp() }).glassLens(22.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Split one pixel budget so rounding cannot move the image during the transition.
+            Crossfade(
+                targetState = tab,
+                modifier = Modifier.fillMaxWidth().height(with(density) {
+                    (rowHeight.roundToPx() + swatchSpace - inset).toDp()
+                }).clipToBounds(),
+                animationSpec = tween(150),
+                label = "studio_tools"
+            ) { tool -> controls(tool) }
+            rail()
+        }
+    }
+}
+
 @Composable
 private fun StudioPillButton(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val glass = LocalLiquidGlassEnabled.current
     Surface(
+        modifier = Modifier.glassFinish(24.dp, if (selected) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh, interactive = true),
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        color = if (glass) Color.Transparent else if (selected) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = if (glass || selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Text(
             text = label,

@@ -8,16 +8,20 @@ internal class ViewerGeometry(
     private val screen: IntSize,
     private val frame: IntSize,
     private val top: Float,
-    private val bottom: Float
+    private val bottom: Float,
+    private val progress: Float = 1f
 ) {
-    val fit = (1f - (top + bottom) / screen.height.coerceAtLeast(1)).coerceIn(0.6f, 1f)
-    val centerY = (top - bottom) / 2f
+    // The frame already fits the whole display. Only shrink it if it intersects the controls.
+    private val available = (screen.height - top - bottom).coerceAtLeast(1f)
+    private val withControls = (available / frame.height.coerceAtLeast(1)).coerceAtMost(1f)
+    val fit = 1f + (withControls - 1f) * progress
+    val centerY = (top - bottom) * progress / 2f
 
     fun clamp(offset: Offset, scale: Float): Offset {
         if (scale <= 1f) return Offset.Zero
         val x = ((frame.width * fit * scale - screen.width) / 2f).coerceAtLeast(0f)
         // Allow the last line to be raised above the tools, or drawn behind them.
-        val y = ((frame.height * fit * scale - (screen.height - top - bottom)) / 2f).coerceAtLeast(0f)
+        val y = ((frame.height * fit * scale - (screen.height - (top + bottom) * progress)) / 2f).coerceAtLeast(0f)
         return Offset(offset.x.coerceIn(-x, x), offset.y.coerceIn(-y, y))
     }
 

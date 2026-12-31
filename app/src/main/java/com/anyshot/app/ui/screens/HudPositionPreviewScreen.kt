@@ -421,7 +421,7 @@ fun HudPositionPreviewScreen(
                                             scale = visualPillScale,
                                             isVertical = isVertical,
                                             backdropStyle = settings.hudBackdropStyle,
-                                            blurStrength = 1.0f,
+                                            blurStrength = if (settings.hudBackdropStyle == HudBackdropStyle.LIQUID_GLASS) settings.hudBlurStrength else 1f,
                                             countdownProgressProvider = { 0.72f },
                                             showCountdown = settings.hudTimeoutMillis > 0L,
                                             interactive = false

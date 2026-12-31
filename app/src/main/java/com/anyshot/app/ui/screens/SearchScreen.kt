@@ -1,5 +1,9 @@
 package com.anyshot.app.ui.screens
 
+import com.anyshot.app.ui.components.LiquidGlassBackdropHost
+import com.anyshot.app.ui.components.glassLens
+import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
+import com.anyshot.app.ui.components.glassFinish
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -14,7 +18,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,6 +99,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -341,14 +346,18 @@ fun SearchScreen(
         }
     }
 
-    val selectedEntities = remember(selection.count, displayedItems) {
-        val ids = selection.selectedIds.toSet()
-        displayedItems.filter { it.id in ids }
+    val selectedIds = selection.selectedIds.toSet()
+    val selectedEntities = remember(selectedIds, displayedItems) {
+        displayedItems.filter { it.id in selectedIds }
     }
 
     val latestNavDockTopProvider by rememberUpdatedState(navDockTopInRootProvider)
 
-    Column(
+    val glass = LocalLiquidGlassEnabled.current
+    val headerDensity = LocalDensity.current
+    var headerHeight by remember { mutableStateOf(130.dp) }
+    LiquidGlassBackdropHost(
+        captureEnabled = glass,
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { layoutRefs.rootCoordinates = it }
@@ -369,215 +378,225 @@ fun SearchScreen(
                         dismissSearchKeyboard()
                     }
                 }
-            }
-    ) {
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Top contextual multi-select bar OR elevated pill ScreenshotSearchBar
-        AnimatedContent(
-            targetState = selection.isSelecting,
-            transitionSpec = {
-                (fadeIn() + scaleIn(initialScale = 0.96f, animationSpec = ZenithSprings.ExpressiveFastSpatial)) togetherWith
-                    (fadeOut() + scaleOut(targetScale = 0.96f))
             },
-            label = "search_header_mode",
-            modifier = Modifier.padding(horizontal = 16.dp)
-        ) { selecting ->
-            if (selecting) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("search_multiselect_bar")
-                ) {
-                    Row(
+        backdropContent = {
+            // Pinch-to-Zoom ZoomableGrid with drag multi-selection
+            ZoomableScreenshotGrid(
+                items = displayedItems,
+                collections = uiState.collections,
+                collectionCounts = collectionCounts,
+                showCollectionsHeader = isBrowsingEmptyState && uiState.collections.isNotEmpty(),
+                activeCollectionId = selectedCollectionId,
+                activeFilterLabel = when {
+                    searchQuery.isNotBlank() -> "${displayedItems.size} result(s) for \"$searchQuery\""
+                    selectedCollectionId != null -> uiState.collections.firstOrNull { it.id == selectedCollectionId }?.name
+                    selectedSourceApp != null -> selectedSourceApp
+                    activeQuickFilter != null -> activeQuickFilter?.label
+                    else -> "All screenshots (${displayedItems.size})"
+                },
+                columnCount = columnCount,
+                onCycleColumns = { columnCount = when (columnCount) { 2 -> 3; 3 -> 4; else -> 2 } },
+                pinchScale = pinchScale,
+                onStepColumns = { delta ->
+                    val next = (columnCount + delta).coerceIn(2, 4)
+                    if (next != columnCount) columnCount = next
+                },
+                gridState = gridState,
+                selection = selection,
+                onSelectCollection = { colId ->
+                    selectedCollectionId = if (selectedCollectionId == colId) null else colId
+                    activeQuickFilter = null
+                    selectedSourceApp = null
+                    selection.clear()
+                },
+                onClearFilters = {
+                    onSearchQueryChange("", false)
+                    activeQuickFilter = null
+                    selectedCollectionId = null
+                    selectedSourceApp = null
+                },
+                onOpenDetail = { shot ->
+                    dismissSearchKeyboard()
+                    onOpenDetail(shot)
+                },
+                headerHeight = headerHeight,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .onSizeChanged { headerHeight = with(headerDensity) { it.height.toDp() } }
+                .then(if (glass) Modifier else Modifier.background(MaterialTheme.colorScheme.background))
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Top contextual multi-select bar OR elevated pill ScreenshotSearchBar
+            AnimatedContent(
+                targetState = selection.isSelecting,
+                transitionSpec = {
+                    (fadeIn() + scaleIn(initialScale = 0.96f, animationSpec = ZenithSprings.ExpressiveFastSpatial)) togetherWith
+                        (fadeOut() + scaleOut(targetScale = 0.96f))
+                },
+                label = "search_header_mode",
+                modifier = Modifier.padding(horizontal = 16.dp)
+            ) { selecting ->
+                if (selecting) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (glass) Color.Transparent else MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .glassLens(32.dp).testTag("search_multiselect_bar")
                     ) {
-                        IconButton(onClick = { selection.clear() }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_cancel),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        Text(
-                            text = "${selection.count}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        TextButton(
-                            onClick = {
-                                if (selection.count == displayedItems.size) {
-                                    selection.clear()
-                                } else {
-                                    selection.selectAll(displayedItems.map { it.id })
-                                }
-                            },
-                            modifier = Modifier.testTag("search_select_all_btn")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(onClick = { selection.clear() }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_cancel),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                             Text(
-                                text = if (selection.count == displayedItems.size) "None" else "All",
+                                text = "${selection.count}",
+                                style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(
-                            onClick = { showMoveCollectionDialog = true },
-                            modifier = Modifier.testTag("search_batch_move_btn")
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_ui_folder),
-                                contentDescription = "Move to collection",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        IconButton(
-                            onClick = { showBatchTimerDialog = true },
-                            modifier = Modifier.testTag("search_batch_timer_btn")
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_hud_timer),
-                                contentDescription = "Set timer",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                onShareMultiple(selectedEntities)
-                                selection.clear()
-                            },
-                            modifier = Modifier.testTag("search_batch_share_btn")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Share,
-                                contentDescription = stringResource(R.string.action_share),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                onTrashMultiple(selectedEntities)
-                                selection.clear()
-                            },
-                            modifier = Modifier.testTag("search_batch_delete_btn")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = stringResource(R.string.action_delete),
-                                tint = semantic.crimson
-                            )
+                            TextButton(
+                                onClick = {
+                                    if (selection.count == displayedItems.size) {
+                                        selection.clear()
+                                    } else {
+                                        selection.selectAll(displayedItems.map { it.id })
+                                    }
+                                },
+                                modifier = Modifier.testTag("search_select_all_btn")
+                            ) {
+                                Text(
+                                    text = if (selection.count == displayedItems.size) "None" else "All",
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            IconButton(
+                                onClick = { showMoveCollectionDialog = true },
+                                modifier = Modifier.testTag("search_batch_move_btn")
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_ui_folder),
+                                    contentDescription = "Move to collection",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            IconButton(
+                                onClick = { showBatchTimerDialog = true },
+                                modifier = Modifier.testTag("search_batch_timer_btn")
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_hud_timer),
+                                    contentDescription = "Set timer",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onShareMultiple(selectedEntities)
+                                    selection.clear()
+                                },
+                                modifier = Modifier.testTag("search_batch_share_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Share,
+                                    contentDescription = stringResource(R.string.action_share),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onTrashMultiple(selectedEntities)
+                                    selection.clear()
+                                },
+                                modifier = Modifier.testTag("search_batch_delete_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = stringResource(R.string.action_delete),
+                                    tint = semantic.crimson
+                                )
+                            }
                         }
                     }
+                } else {
+                    ScreenshotSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { q ->
+                            onSearchQueryChange(q, false)
+                            if (q.isNotBlank()) {
+                                activeQuickFilter = null
+                                selectedCollectionId = null
+                                selectedSourceApp = null
+                            }
+                        },
+                        focusRequester = focusRequester,
+                        onFocusChanged = { isSearchBarFocused = it },
+                        onToggleKeyboard = { toggleSearchKeyboard() },
+                        onSubmitSearch = { dismissSearchKeyboard() },
+                        modifier = Modifier.onGloballyPositioned { layoutRefs.searchBarBoundsInRoot = it.boundsInRoot() }
+                    )
                 }
-            } else {
-                ScreenshotSearchBar(
-                    query = searchQuery,
-                    onQueryChange = { q ->
-                        onSearchQueryChange(q, false)
-                        if (q.isNotBlank()) {
-                            activeQuickFilter = null
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Quick filter chips (edge-to-edge horizontal scroll with 16dp contentPadding)
+            LazyRow(
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (glass) Modifier.padding(horizontal = 12.dp) else Modifier)
+                    .glassLens(20.dp),
+                contentPadding = if (glass) PaddingValues(5.dp) else PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(SearchQuickFilter.entries, key = { it.name }) { filter ->
+                    val selected = activeQuickFilter == filter && searchQuery.isBlank()
+                    ExpressiveMorphChip(
+                        label = filter.label,
+                        selected = selected,
+                        onClick = {
+                            onSearchQueryChange("", false)
                             selectedCollectionId = null
                             selectedSourceApp = null
+                            activeQuickFilter = if (selected) null else filter
+                            selection.clear()
+                        },
+                        modifier = Modifier.testTag("search_quick_${filter.name.lowercase()}")
+                    )
+                }
+                items(sourceAppGroups, key = { "app_${it.key}" }) { (appLabel, count) ->
+                    val selected = selectedSourceApp == appLabel && searchQuery.isBlank()
+                    ExpressiveMorphChip(
+                        label = "$appLabel ($count)",
+                        selected = selected,
+                        leadingIconRes = R.drawable.ic_ui_apps,
+                        onClick = {
+                            onSearchQueryChange("", false)
+                            activeQuickFilter = null
+                            selectedCollectionId = null
+                            selectedSourceApp = if (selected) null else appLabel
+                            selection.clear()
                         }
-                    },
-                    focusRequester = focusRequester,
-                    onFocusChanged = { isSearchBarFocused = it },
-                    onToggleKeyboard = { toggleSearchKeyboard() },
-                    onSubmitSearch = { dismissSearchKeyboard() },
-                    modifier = Modifier.onGloballyPositioned { layoutRefs.searchBarBoundsInRoot = it.boundsInRoot() }
-                )
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Quick filter chips (edge-to-edge horizontal scroll with 16dp contentPadding)
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(SearchQuickFilter.entries, key = { it.name }) { filter ->
-                val selected = activeQuickFilter == filter && searchQuery.isBlank()
-                ExpressiveMorphChip(
-                    label = filter.label,
-                    selected = selected,
-                    onClick = {
-                        onSearchQueryChange("", false)
-                        selectedCollectionId = null
-                        selectedSourceApp = null
-                        activeQuickFilter = if (selected) null else filter
-                        selection.clear()
-                    },
-                    modifier = Modifier.testTag("search_quick_${filter.name.lowercase()}")
-                )
-            }
-            items(sourceAppGroups, key = { "app_${it.key}" }) { (appLabel, count) ->
-                val selected = selectedSourceApp == appLabel && searchQuery.isBlank()
-                ExpressiveMorphChip(
-                    label = "$appLabel ($count)",
-                    selected = selected,
-                    leadingIconRes = R.drawable.ic_ui_apps,
-                    onClick = {
-                        onSearchQueryChange("", false)
-                        activeQuickFilter = null
-                        selectedCollectionId = null
-                        selectedSourceApp = if (selected) null else appLabel
-                        selection.clear()
-                    }
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Pinch-to-Zoom ZoomableGrid with drag multi-selection
-        ZoomableScreenshotGrid(
-            items = displayedItems,
-            collections = uiState.collections,
-            collectionCounts = collectionCounts,
-            showCollectionsHeader = isBrowsingEmptyState && uiState.collections.isNotEmpty(),
-            activeCollectionId = selectedCollectionId,
-            activeFilterLabel = when {
-                searchQuery.isNotBlank() -> "${displayedItems.size} result(s) for \"$searchQuery\""
-                selectedCollectionId != null -> uiState.collections.firstOrNull { it.id == selectedCollectionId }?.name
-                selectedSourceApp != null -> selectedSourceApp
-                activeQuickFilter != null -> activeQuickFilter?.label
-                else -> "All screenshots (${displayedItems.size})"
-            },
-            columnCount = columnCount,
-            onCycleColumns = { columnCount = when (columnCount) { 2 -> 3; 3 -> 4; else -> 2 } },
-            pinchScale = pinchScale,
-            onStepColumns = { delta ->
-                val next = (columnCount + delta).coerceIn(2, 4)
-                if (next != columnCount) columnCount = next
-            },
-            gridState = gridState,
-            selection = selection,
-            onSelectCollection = { colId ->
-                selectedCollectionId = if (selectedCollectionId == colId) null else colId
-                activeQuickFilter = null
-                selectedSourceApp = null
-                selection.clear()
-            },
-            onClearFilters = {
-                onSearchQueryChange("", false)
-                activeQuickFilter = null
-                selectedCollectionId = null
-                selectedSourceApp = null
-            },
-            onOpenDetail = { shot ->
-                dismissSearchKeyboard()
-                onOpenDetail(shot)
-            },
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        )
     }
 
     if (showMoveCollectionDialog) {
@@ -629,8 +648,9 @@ fun SearchScreen(
                     BatchTimerOptions.forEach { (mins, label) ->
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
+                            color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth().glassFinish(16.dp, interactive = true),
                             onClick = {
                                 onSetTimerMultiple(selectedEntities, mins)
                                 selection.clear()
@@ -665,12 +685,12 @@ private fun ScreenshotSearchBar(
 ) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 3.dp,
-        tonalElevation = 3.dp,
+        color = if (LocalLiquidGlassEnabled.current) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = if (LocalLiquidGlassEnabled.current) 0.dp else 3.dp,
+        tonalElevation = if (LocalLiquidGlassEnabled.current) 0.dp else 3.dp,
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(54.dp).glassLens(27.dp)
     ) {
         Row(
             modifier = Modifier
@@ -796,6 +816,7 @@ private fun CollectionCard(
 
 @Composable
 private fun ZoomableScreenshotGrid(
+    headerHeight: androidx.compose.ui.unit.Dp,
     items: List<ScreenshotEntity>,
     collections: List<CollectionEntity>,
     collectionCounts: Map<Long, Int>,
@@ -817,7 +838,7 @@ private fun ZoomableScreenshotGrid(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val padStartPx = remember(density) { with(density) { 16.dp.toPx() } }
-    val padTopPx = remember(density) { with(density) { 2.dp.toPx() } }
+    val padTopPx by rememberUpdatedState(with(density) { (headerHeight + 2.dp).toPx() })
     val currentItems by rememberUpdatedState(items)
     val currentOnStepColumns by rememberUpdatedState(onStepColumns)
     var dragStartIndex by remember { mutableStateOf<Int?>(null) }
@@ -922,7 +943,7 @@ private fun ZoomableScreenshotGrid(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("search_zoomable_grid"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 132.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerHeight + 2.dp, bottom = 132.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1030,7 +1051,7 @@ private fun ZoomableScreenshotGrid(
                         },
                         onLongClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            selection.toggle(shot.id)
+                            selection.select(shot.id)
                         }
                     )
                 }
@@ -1044,6 +1065,7 @@ private fun ZoomableScreenshotGrid(
  * spring selection scale animation, animated border width, and top-corner circular checkmark badge.
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun ScreenshotGridItem(
     screenshot: ScreenshotEntity,
     isSelected: Boolean,
@@ -1078,7 +1100,7 @@ private fun ScreenshotGridItem(
                 color = if (borderWidth > 0.dp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
                 shape = cardCorner
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("search_grid_item_${screenshot.id}")
     ) {
         ScreenshotThumbnail(

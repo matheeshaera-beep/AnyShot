@@ -61,8 +61,8 @@ import kotlin.math.roundToInt
 class LiquidGlassBackdropState(
     val layer: GraphicsLayer
 ) {
-    var hostOffsetInRoot: Offset = Offset.Zero
-    var hasRecorded: Boolean = false
+    var hostOffsetInRoot by mutableStateOf(Offset.Zero)
+    var hasRecorded by mutableStateOf(false)
 }
 
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
@@ -185,7 +185,10 @@ object LiquidGlass {
             rgb = clamp(mix(half3(luma), rgb, half(vibrancy)), half3(0.0), half3(1.0));
 
             // Ultra-delicate adaptive optical veil
-            rgb = mix(rgb, half3(tintColor.rgb), half(tintAlpha));
+            // Increase contrast only when the image fights the foreground ink.
+            float conflict = mix(1.0 - float(luma), float(luma), isDark);
+            float veil = mix(tintAlpha, 0.68, smoothstep(0.12, 0.90, conflict));
+            rgb = mix(rgb, half3(tintColor.rgb), half(veil));
 
             // Inner top luminous bloom & delicate bottom depth bevel
             float innerRim = pow(edgeT, 1.55);
@@ -194,7 +197,7 @@ object LiquidGlass {
             float dualArc = (0.80 * topLight + 0.36 * bottomBounce + 0.10);
 
             // Thin hairline specular rim along exact contour
-            float rimMask = smoothstep(2.4, 0.0, -d);
+            float rimMask = 1.0 - smoothstep(0.0, bw * 0.085, -d);
             float rimPeak = mix(0.84, 0.70, isDark);
             float rimSpec = rimMask * dualArc * rimPeak;
             float innerBloom = innerRim * topLight * mix(0.16, 0.11, isDark);
@@ -216,6 +219,8 @@ object LiquidGlass {
      * scrolling or countdown animations; updates uniforms only when quantized inputs change.
      */
     class CachedRenderEffectHolder {
+        var hasLens = false
+            private set
         private var shader: Any? = null
         private var cachedEffect: androidx.compose.ui.graphics.RenderEffect? = null
         private var lastW = -1
@@ -275,6 +280,7 @@ object LiquidGlass {
             lastTouchY = qTouchY
             lastTouchInt = qTouchInt
 
+            hasLens = false
             val safeBlur = blurRadiusPx.coerceIn(0f, 80f)
             val nativeEffect: RenderEffect? = if (spec.useRefractionShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 buildCachedAgslEffect(
@@ -341,7 +347,7 @@ object LiquidGlass {
                 } else {
                     glassEffect
                 }
-            }.getOrElse { blurEffect }
+            }.onSuccess { hasLens = true }.getOrElse { blurEffect }
         }
     }
 
@@ -411,7 +417,7 @@ object LiquidGlass {
     ): Modifier = composed {
         val backdrop = LocalLiquidGlassBackdrop.current
         val spec = remember(style) { FloatingBarStyleSpec.resolve(style) }
-        val myPosRef = remember { FloatArray(2) }
+        var position by remember { mutableStateOf(Offset.Zero) }
         val glassLayer = rememberGraphicsLayer()
         val effectHolder = remember { CachedRenderEffectHolder() }
 
@@ -510,9 +516,7 @@ object LiquidGlass {
 
         this
             .onGloballyPositioned { coords: LayoutCoordinates ->
-                val p = coords.positionInRoot()
-                myPosRef[0] = p.x
-                myPosRef[1] = p.y
+                position = coords.positionInRoot()
             }
             .then(touchModifier)
             .clip(shape)
@@ -520,8 +524,8 @@ object LiquidGlass {
                 val cornerPx = min(cornerRadius.toPx(), min(size.width, size.height) * 0.5f)
                 val blurPx = spec.effectiveBlurDp(blurStrength) * density
                 if (backdrop != null && backdrop.hasRecorded && size.width > 1f && size.height > 1f) {
-                    val dx = -(myPosRef[0] - backdrop.hostOffsetInRoot.x)
-                    val dy = -(myPosRef[1] - backdrop.hostOffsetInRoot.y)
+                    val dx = -(position.x - backdrop.hostOffsetInRoot.x)
+                    val dy = -(position.y - backdrop.hostOffsetInRoot.y)
                     glassLayer.record(
                         size = androidx.compose.ui.unit.IntSize(
                             max(1, size.width.toInt()),
@@ -551,9 +555,9 @@ object LiquidGlass {
                     }
                 }
                 // For Liquid Glass on API 33+ with live backdrop, shader already applies optical veil
-                if (!(style == HudBackdropStyle.LIQUID_GLASS && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)) {
+                if (backdrop?.hasRecorded != true || !effectHolder.hasLens) {
                     drawRoundRect(
-                        color = fillColor,
+                        color = if (spec.useRefractionShader) fillColor.copy(alpha = 0.76f) else fillColor,
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
                         size = size
                     )

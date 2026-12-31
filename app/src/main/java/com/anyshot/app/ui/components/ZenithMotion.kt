@@ -682,6 +682,7 @@ fun ZenithExpressiveSwitch(
     activeColor: Color = MaterialTheme.colorScheme.primary
 ) {
     val haptic = LocalHapticFeedback.current
+    val glassSwitch = LocalLiquidGlassEnabled.current
     val inactiveTrack = MaterialTheme.colorScheme.surfaceContainerHighest
     val inactiveBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val activeThumb = MaterialTheme.colorScheme.onPrimary
@@ -732,6 +733,16 @@ fun ZenithExpressiveSwitch(
                     style = Stroke(width = 1.5.dp.toPx())
                 )
 
+                if (glassSwitch) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(Color(0x54FFFFFF), Color.Transparent, Color(0x25B1D9FF)),
+                            startY = top, endY = top + trackH
+                        ),
+                        topLeft = Offset(left, top), size = Size(trackW, trackH),
+                        cornerRadius = CornerRadius(corner, corner)
+                    )
+                }
                 val minR = 8.5.dp.toPx()
                 val maxR = 12.dp.toPx()
                 val thumbR = minR + (maxR - minR) * t
@@ -746,6 +757,10 @@ fun ZenithExpressiveSwitch(
                     center = Offset(thumbCx, thumbCy)
                 )
 
+                if (glassSwitch) {
+                    drawCircle(Color.White.copy(alpha = 0.52f), thumbR,
+                        Offset(thumbCx, thumbCy), style = Stroke(1.dp.toPx()))
+                }
                 if (t > 0.35f) {
                     val alpha = ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     val s = 4.6.dp.toPx()

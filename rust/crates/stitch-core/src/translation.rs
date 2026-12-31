@@ -338,6 +338,65 @@ pub(crate) fn refine_translation(
     best.map(|(offset, _)| offset)
 }
 
+/// Repeated list items can fool the velocity predictor. Only trust a shift
+/// supported by distinct rows distributed across the scrolling content.
+pub(crate) fn vertical_rows(before: &RgbImage, after: &RgbImage) -> Option<Point> {
+    use std::collections::HashMap;
+    let h = before.height;
+    let rows = |image: &RgbImage| {
+        let mut unique = HashMap::new();
+        let mut previous = None;
+        for y in 0..h {
+            // Sample inside the edges to avoid transient scroll indicators.
+            let row: [_; 32] = std::array::from_fn(|i| image.pixel((i + 1) * image.width / 33, y));
+            if previous != Some(row) {
+                unique
+                    .entry(row)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(y));
+                previous = Some(row);
+            }
+        }
+        unique
+    };
+    let a = rows(before);
+    let b = rows(after);
+    let mut votes = HashMap::new();
+    let mut total = 0;
+    for (row, y) in &a {
+        let (Some(y), Some(Some(other))) = (y, b.get(row)) else {
+            continue;
+        };
+        let dy = *y as i32 - *other as i32;
+        if dy == 0 || dy.unsigned_abs() as usize > h * 5 / 6 {
+            continue;
+        }
+        let (count, low, high) = votes.entry(dy).or_insert((0, *y, *y));
+        *count += 1;
+        *low = (*low).min(*y);
+        *high = (*high).max(*y);
+        total += 1;
+    }
+    let (y, (count, low, high)) = votes.into_iter().max_by_key(|(_, vote)| vote.0)?;
+    if count < 3 || count * 4 < total * 3 || high - low < h / 6 {
+        return None;
+    }
+    // A moving widget alone must not drag the surrounding page with it.
+    let mut matching = 0;
+    let mut checked = 0;
+    for row in (low..=high).step_by((h / 100).max(1)) {
+        for i in 1..33 {
+            let x = i * before.width / 33;
+            let target = (row as i32 - y) as usize;
+            if difference(before.pixel(x, row), after.pixel(x, target)) < 24 {
+                matching += 1;
+            }
+            checked += 1;
+        }
+    }
+    (matching * 10 >= checked * 9).then_some(Point { x: 0, y })
+}
+
 pub(crate) fn register(
     before: &RgbImage,
     after: &RgbImage,

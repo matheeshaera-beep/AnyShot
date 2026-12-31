@@ -1,5 +1,6 @@
 package com.anyshot.app.ui.screens
 
+import com.anyshot.app.ui.components.glassFinish
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.spring
@@ -1181,7 +1182,7 @@ private fun LatestCaptureSpotlightCard(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f))
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)).glassFinish(24.dp, MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f), interactive = true)
                         .zenithBounceClickable(pressedScale = 0.90f, onClick = onTrash),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1209,7 +1210,7 @@ private fun SpotlightQuickPill(
         modifier = Modifier
             .height(36.dp)
             .clip(CircleShape)
-            .background(bgColor)
+            .background(bgColor).glassFinish(24.dp, bgColor, interactive = true)
             .zenithBounceClickable(pressedScale = 0.93f, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

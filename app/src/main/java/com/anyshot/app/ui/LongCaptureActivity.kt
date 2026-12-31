@@ -9,6 +9,7 @@ import com.anyshot.rust.AnyShotNative
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
@@ -86,12 +87,15 @@ class LongCaptureActivity : ComponentActivity() {
                 finish()
             } else progress.animateTo(1f, spring(dampingRatio = .9f, stiffness = 360f))
         }
+        BackHandler(enabled = busy) { /* Keep the draft alive while export reads it. */ }
         fun submit(action: String) {
             if (busy || height <= 0) return
             busy = true
             scope.launch {
                 try {
-                    export(action, height, (height * top).roundToInt(), (height * bottom).roundToInt())
+                    val start = (height * top).roundToInt().coerceIn(0, height - 1)
+                    val end = (height * bottom).roundToInt().coerceIn(start + 1, height)
+                    export(action, height, start, end)
                     finish()
                 } catch (e: CancellationException) {
                     throw e
@@ -122,9 +126,9 @@ class LongCaptureActivity : ComponentActivity() {
                     }
                 }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else Text("Pinch to zoom · Drag handles to crop · ${((bottom - top) * height).roundToInt()} px",
-                style = MaterialTheme.typography.labelLarge)
+            Box(Modifier.fillMaxWidth().height(4.dp)) {
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(enabled = !busy, onClick = { top = 0f; bottom = 1f; reset++ }) { Text("Reset") }
                 for (action in listOf("Copy", "Share", "Save & edit")) {

@@ -354,7 +354,8 @@ fun StatusPill(
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(bgColor)
+            .background(if (LocalLiquidGlassEnabled.current) Color.Transparent else bgColor)
+            .glassFinish(24.dp, bgColor)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
         Text(

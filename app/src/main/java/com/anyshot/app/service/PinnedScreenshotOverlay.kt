@@ -8,7 +8,9 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.view.GestureDetector
-import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -126,6 +128,8 @@ class PinnedScreenshotOverlay(
         layoutParams = lp
 
         val container = FrameLayout(context).apply {
+            // A second finger near a toolbar still belongs to the image pinch.
+            isMotionEventSplittingEnabled = false
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 22f * density
@@ -141,9 +145,7 @@ class PinnedScreenshotOverlay(
         }
 
         val imgMatrix = Matrix()
-        var imgZoom = 1f
-        var imgPanX = 0f
-        var imgPanY = 0f
+        val viewport = PinnedImageViewport()
         val imageView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.MATRIX
             setBackgroundColor(surfaceColor)
@@ -154,15 +156,10 @@ class PinnedScreenshotOverlay(
             val vh = imageView.height.toFloat()
             if (vw <= 1f || vh <= 1f || bmp.width <= 0 || bmp.height <= 0) return
             val baseScale = minOf(vw / bmp.width, vh / bmp.height)
-            val totalScale = baseScale * imgZoom
-            val drawW = bmp.width * totalScale
-            val drawH = bmp.height * totalScale
-            val maxPanX = ((drawW - vw) / 2f).coerceAtLeast(0f)
-            val maxPanY = ((drawH - vh) / 2f).coerceAtLeast(0f)
-            imgPanX = imgPanX.coerceIn(-maxPanX, maxPanX)
-            imgPanY = imgPanY.coerceIn(-maxPanY, maxPanY)
-            val tx = (vw - drawW) / 2f + imgPanX
-            val ty = (vh - drawH) / 2f + imgPanY
+            viewport.resize(Size(vw, vh), Size(bmp.width * baseScale, bmp.height * baseScale))
+            val totalScale = baseScale * viewport.zoom
+            val tx = (vw - bmp.width * totalScale) / 2f + viewport.pan.x
+            val ty = (vh - bmp.height * totalScale) / 2f + viewport.pan.y
             imgMatrix.reset()
             imgMatrix.postScale(totalScale, totalScale)
             imgMatrix.postTranslate(tx, ty)
@@ -173,7 +170,7 @@ class PinnedScreenshotOverlay(
             imageView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
                 topMargin = (42 * density).roundToInt()
-                bottomMargin = (40 * density).roundToInt()
+                bottomMargin = (46 * density).roundToInt()
             }
         )
 
@@ -239,74 +236,73 @@ class PinnedScreenshotOverlay(
         }
         topBar.setOnTouchListener(dragListener)
 
-        val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                imgZoom = (imgZoom * detector.scaleFactor).coerceIn(1f, 5f)
-                if (imgZoom <= 1.02f) {
-                    imgZoom = 1f
-                    imgPanX = 0f
-                    imgPanY = 0f
-                }
-                applyImageMatrix()
-                return true
-            }
-        })
-        val doubleTapDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        var previous = Offset.Zero
+        var span = 0f
+        var pinched = false
+        var dragging = false
+        var doubleTap = false
+        val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                imgZoom = if (imgZoom > 1.2f) 1f else 2.4f
-                imgPanX = 0f
-                imgPanY = 0f
-                applyImageMatrix()
+                doubleTap = true
                 return true
             }
-        })
-        var imgLastX = 0f
-        var imgLastY = 0f
-        var imgDraggingWindow = false
+        }).apply { setIsLongpressEnabled(false) }
+
+        fun MotionEvent.point(index: Int) = Offset(getX(index), getY(index))
         imageView.setOnTouchListener { _, event ->
-            scaleDetector.onTouchEvent(event)
-            doubleTapDetector.onTouchEvent(event)
-            if (scaleDetector.isInProgress) {
-                imgDraggingWindow = false
-                return@setOnTouchListener true
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                pinched = false
+                doubleTap = false
+                dragging = false
+                previous = event.point(0)
+                dragListener.onTouch(imageView, event)
             }
+            taps.onTouchEvent(event)
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    imgLastX = event.rawX
-                    imgLastY = event.rawY
-                    if (imgZoom <= 1.02f) {
-                        imgDraggingWindow = true
-                        dragStartX = event.rawX
-                        dragStartY = event.rawY
-                        winStartX = lp.x
-                        winStartY = lp.y
-                    } else {
-                        imgDraggingWindow = false
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                    // Rebase on the remaining fingers, even when the first finger lifts.
+                    pinched = true
+                    val skip = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+                    val first = if (skip == 0) 1 else 0
+                    val second = if (skip == 0 || skip == 1) 2 else 1
+                    previous = event.point(first)
+                    if (second < event.pointerCount) {
+                        val other = event.point(second)
+                        span = (other - previous).getDistance()
+                        previous = (previous + other) / 2f
                     }
-                    true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (event.pointerCount == 1) {
-                        if (imgZoom > 1.02f && !imgDraggingWindow) {
-                            imgPanX += event.rawX - imgLastX
-                            imgPanY += event.rawY - imgLastY
-                            imgLastX = event.rawX
-                            imgLastY = event.rawY
+                    if (event.pointerCount >= 2) {
+                        val a = event.point(0)
+                        val b = event.point(1)
+                        val center = (a + b) / 2f
+                        val distance = (a - b).getDistance()
+                        val factor = if (span > 1f && distance > 1f) distance / span else 1f
+                        viewport.transform(previous, center, factor)
+                        previous = center
+                        span = distance
+                        applyImageMatrix()
+                    } else {
+                        val point = event.point(0)
+                        if (!dragging && (point - previous).getDistance() > slop) dragging = true
+                        if (viewport.zoom > 1f && (dragging || pinched)) {
+                            viewport.transform(previous, point, 1f)
+                            previous = point
                             applyImageMatrix()
-                        } else if (imgDraggingWindow) {
-                            lp.x = winStartX + (event.rawX - dragStartX).roundToInt()
-                            lp.y = winStartY + (event.rawY - dragStartY).roundToInt()
-                            runCatching { windowManager.updateViewLayout(container, lp) }
+                        } else if (dragging && !pinched && !doubleTap) {
+                            dragListener.onTouch(imageView, event)
                         }
                     }
-                    true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    imgDraggingWindow = false
-                    true
+                MotionEvent.ACTION_UP -> if (doubleTap && !pinched && !dragging) {
+                    viewport.doubleTap(event.point(0))
+                    applyImageMatrix()
                 }
-                else -> true
             }
+            true
         }
 
         container.addView(

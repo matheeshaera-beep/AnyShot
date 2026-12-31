@@ -48,7 +48,7 @@ import kotlin.math.roundToInt
  * Architectural guarantees:
  * - Zero Jetpack Compose / Material3 / LifecycleRegistry / ViewModelStore overhead (~5–15ms show, ~2–3MB RAM).
  * - All 120Hz RK4 spring physics, layout geometry, countdown, and gestures run in Rust (`hud_engine`).
- * - True 120Hz / 0%-CPU SurfaceFlinger live cross-window blur via visual `WindowContext` +
+ * - SurfaceFlinger live cross-window blur via visual `WindowContext` +
  *   post-attach `Window.setBackgroundBlurRadius()` + non-zero translucent `GradientDrawable`
  *   (never clobbered, never frozen-screenshot fallback, never transparent during drag).
  * - Smart dynamic overlay-type routing: `TYPE_APPLICATION_OVERLAY` for normal apps/launcher,
@@ -184,7 +184,7 @@ class OverlayManager(
             return false
         }
 
-        val styleSpec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle)
+        val styleSpec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle).withWindowStrength(settings.hudBlurStrength)
         val wantsBlur = styleSpec.windowBlurRadiusDp > 0.5f
 
         fun buildAndShow(overlayType: Int): Boolean {
@@ -401,7 +401,7 @@ class OverlayManager(
             mainHandler.post {
                 if (isClosing || overlayDialog?.window !== win) return@post
                 val settings = userPreferences.settings.value
-                val spec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle)
+                val spec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle).withWindowStrength(settings.hudBlurStrength)
                 val isDark = resolveIsDark(hostCtx, settings.themeMode)
                 val metrics = resolveSafeScreenMetrics(hostCtx, targetWm)
                 val active = enabled && spec.windowBlurRadiusDp > 0.5f
@@ -427,7 +427,7 @@ class OverlayManager(
         pillBgDrawable?.setColor(veilArgb)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val blurPx = if (blurActive && spec.windowBlurRadiusDp > 0.5f) {
-                (spec.windowBlurRadiusDp * density).roundToInt().coerceIn(16, 96)
+                (spec.windowBlurRadiusDp * density).roundToInt().coerceIn(1, 96)
             } else {
                 0
             }
@@ -472,7 +472,7 @@ class OverlayManager(
         val settings = userPreferences.settings.value
         val metrics = resolveSafeScreenMetrics(hostCtx, targetWm)
         val isDark = resolveIsDark(hostCtx, settings.themeMode)
-        val spec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle)
+        val spec = FloatingBarStyleSpec.resolve(settings.hudBackdropStyle).withWindowStrength(settings.hudBlurStrength)
 
         applyPaletteToView(view, hostCtx, isDark)
         val params = buildLayoutParams(settings, metrics, view)

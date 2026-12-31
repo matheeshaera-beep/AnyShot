@@ -36,6 +36,11 @@ data class FloatingBarStyleSpec(
         return blurRadiusDp * blurStrength.coerceIn(0f, 1f)
     }
 
+    fun withWindowStrength(strength: Float): FloatingBarStyleSpec =
+        if (style == HudBackdropStyle.LIQUID_GLASS) {
+            copy(windowBlurRadiusDp = windowBlurRadiusDp * strength.coerceIn(0f, 1f))
+        } else this
+
     companion object {
         fun resolve(style: HudBackdropStyle): FloatingBarStyleSpec = when (style) {
             HudBackdropStyle.SOLID -> FloatingBarStyleSpec(
@@ -116,12 +121,22 @@ data class FloatingBarStyleSpec(
                 useMonolithicTransparentPods = true,
                 podTintAlpha = 0.10f,
                 shadowElevationDp = 0f,
-                windowBlurRadiusDp = 18f,
-                windowLiveVeilAlphaLight = 0.18f,
-                windowLiveVeilAlphaDark = 0.22f,
+                windowBlurRadiusDp = 12f,
+                windowLiveVeilAlphaLight = 0.38f,
+                windowLiveVeilAlphaDark = 0.40f,
                 windowFallbackVeilAlphaLight = 0.87f,
                 windowFallbackVeilAlphaDark = 0.80f
             )
         }
     }
+}
+
+// Shared ARGB values keep the Compose preview and native window in sync.
+internal enum class GlassPod(private val dark: Int, private val light: Int) {
+    Neutral(0x62141923, 0x72FFFFFF),
+    Keep(0xA6184696.toInt(), 0xABD0E4FF.toInt()),
+    Timer(0xB0583905.toInt(), 0xBEFFF0CC.toInt()),
+    Delete(0xB078171F.toInt(), 0xBEFFE0DE.toInt());
+
+    fun argb(isDark: Boolean) = if (isDark) dark else light
 }

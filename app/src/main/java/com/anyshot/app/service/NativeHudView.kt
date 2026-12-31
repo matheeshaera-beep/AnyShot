@@ -32,6 +32,7 @@ import androidx.core.graphics.drawable.DrawableCompat
 import com.anyshot.app.R
 import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.ui.components.FloatingBarSlot
+import com.anyshot.app.ui.components.GlassPod
 import com.anyshot.app.ui.components.FloatingBarStyleSpec
 import com.anyshot.rust.AnyShotNative
 import kotlin.math.abs
@@ -44,7 +45,7 @@ import kotlin.math.roundToInt
  *
  * - All layout geometry, 120Hz RK4 spring physics, countdown, and gesture arbitration run in
  *   Rust (`anyshot-core::hud_engine`) via flat primitive JNI arrays (zero GC churn).
- * - Live background blur is composited at 120Hz / 0% CPU by Android SurfaceFlinger on the
+ * - Live background blur is composited by Android SurfaceFlinger on the
  *   hosting PhoneWindow (`Window.setBackgroundBlurRadius`), while this View renders the
  *   crisp optical rim (AGSL Fresnel shader on API 33+), 100%-opaque action pods, countdown
  *   ring, and URL chip directly in one HWUI pass.
@@ -422,6 +423,39 @@ internal class NativeHudView(
         setMeasuredDimension(w, h)
     }
 
+    private val neck = Path()
+    private val neckPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    // Draw a narrowing meniscus only between aligned neighbours. The window and
+    // Rust hit rectangles stay fixed while the existing reposition spring settles.
+    private fun drawJoin(canvas: Canvas, a: HudElementRect, b: HudElementRect, amount: Float) {
+        if (a.actionId == NativeHudLayout.ACTION_THUMBNAIL || b.actionId == NativeHudLayout.ACTION_THUMBNAIL) return
+        val ax = (a.left + a.right) / 2f
+        val ay = (a.top + a.bottom) / 2f
+        val vertical = abs(ax - (b.left + b.right) / 2f) < 1f
+        if (!vertical && abs(ay - (b.top + b.bottom) / 2f) >= 1f) return
+        val gap = if (vertical) b.top - a.bottom else b.left - a.right
+        if (gap <= 0f || gap > density * 16f) return
+        val span = if (vertical) min(a.right - a.left, b.right - b.left)
+            else min(a.bottom - a.top, b.bottom - b.top)
+        val edge = span * 0.34f * amount
+        val waist = edge * amount * 0.58f
+        canvas.save()
+        if (vertical) {
+            canvas.translate(ax, a.bottom)
+            canvas.rotate(90f)
+        } else canvas.translate(a.right, ay)
+        neck.rewind()
+        neck.moveTo(-density, -edge)
+        neck.cubicTo(0f, -waist, gap, -waist, gap + density, -edge)
+        neck.lineTo(gap + density, edge)
+        neck.cubicTo(gap, waist, 0f, waist, -density, edge)
+        neck.close()
+        neckPaint.alpha = (60f * amount).roundToInt()
+        canvas.drawPath(neck, neckPaint)
+        canvas.restore()
+    }
+
     override fun onDraw(canvas: Canvas) {
         val l = layout ?: return
         val w = width.toFloat()
@@ -433,6 +467,20 @@ internal class NativeHudView(
         // 1. Optical Liquid Glass rim/caustic/touch specular pass (drawn cleanly over SurfaceFlinger blur)
         drawGlassChrome(canvas, w, h, cornerPx)
 
+        val lift = if (backdropStyle == HudBackdropStyle.LIQUID_GLASS) repositionGlow.coerceIn(0f, 1f) else 0f
+        canvas.save()
+        if (lift > 0f) {
+            val stretch = min(0.018f, l.padPx / max(w, h)) * lift
+            val squeeze = 0.035f * lift
+            canvas.scale(
+                if (w > h) 1f + stretch else 1f - squeeze,
+                if (w > h) 1f - squeeze else 1f + stretch,
+                w / 2f, h / 2f
+            )
+            for (i in 1 until l.elements.size) {
+                drawJoin(canvas, l.elements[i - 1], l.elements[i], lift)
+            }
+        }
         // 2. Render every element from Rust HudLayout
         for (i in l.elements.indices) {
             val el = l.elements[i]
@@ -442,6 +490,7 @@ internal class NativeHudView(
                 drawActionElement(canvas, el, l, isGlass)
             }
         }
+        canvas.restore()
     }
 
     private fun drawGlassChrome(canvas: Canvas, w: Float, h: Float, cornerPx: Float) {
@@ -637,6 +686,7 @@ internal class NativeHudView(
         }
         val neutralPodBg = when {
             !isGlass -> surfaceHighestColor
+            backdropStyle == HudBackdropStyle.LIQUID_GLASS -> GlassPod.Neutral.argb(isDark)
             isDark -> 0xE0202634.toInt()
             else -> 0xECFFFFFF.toInt()
         }
@@ -647,6 +697,7 @@ internal class NativeHudView(
         }
         val keepPodBg = when {
             !isGlass -> accentContainerColor
+            backdropStyle == HudBackdropStyle.LIQUID_GLASS -> GlassPod.Keep.argb(isDark)
             isDark -> 0xE81C3B6E.toInt()
             else -> 0xF2DCE8FF.toInt()
         }
@@ -657,6 +708,7 @@ internal class NativeHudView(
         }
         val timerPodBg = when {
             !isGlass -> if (isDark) 0xFF533906.toInt() else 0xFFFFE5B8.toInt()
+            backdropStyle == HudBackdropStyle.LIQUID_GLASS -> GlassPod.Timer.argb(isDark)
             isDark -> 0xE8573B08.toInt()
             else -> 0xF2FFF0CC.toInt()
         }
@@ -667,6 +719,7 @@ internal class NativeHudView(
         }
         val deletePodBg = when {
             !isGlass -> if (isDark) 0xFF381619.toInt() else 0xFFFEE2E2.toInt()
+            backdropStyle == HudBackdropStyle.LIQUID_GLASS -> GlassPod.Delete.argb(isDark)
             isDark -> 0xE8631A1A.toInt()
             else -> 0xF2FFE0DE.toInt()
         }
@@ -813,7 +866,7 @@ internal class NativeHudView(
         /**
          * Lightweight AGSL optical rim + top caustic + touch-reactive specular overlay shader.
          * Renders directly in a single HWUI pass with ZERO offscreen GraphicsLayer copies over
-         * SurfaceFlinger's live 120Hz hardware cross-window blur.
+         * SurfaceFlinger's live hardware cross-window blur.
          */
         const val LIQUID_RIM_AGSL = """
             uniform float2 resolution;
@@ -855,12 +908,12 @@ internal class NativeHudView(
                 float bottomBounce = clamp(n.y * 0.62 + n.x * 0.42, 0.0, 1.0);
                 float dualArc = 0.80 * topLight + 0.38 * bottomBounce + 0.14;
 
-                float rimThickness = mix(2.6, 4.4, repositionGlow);
-                float rimMask = smoothstep(rimThickness, 0.0, -d);
+                float rimThickness = bw * mix(0.085, 0.13, repositionGlow);
+                float rimMask = 1.0 - smoothstep(0.0, rimThickness, -d);
                 float rimPeak = mix(0.86, 0.72, isDark) + repositionGlow * 0.22;
                 float rimAlpha = clamp(rimMask * dualArc * rimPeak, 0.0, 0.95);
 
-                float innerBloom = pow(edgeT, 1.6) * topLight * mix(0.24, 0.14, isDark);
+                float innerBloom = pow(edgeT, 1.6) * topLight * mix(0.18, 0.10, isDark);
                 float holdAura = pow(edgeT, 1.35) * repositionGlow * 0.18;
 
                 float touchDist = length(fragCoord - touchPos);

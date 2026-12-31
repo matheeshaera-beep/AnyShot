@@ -1,5 +1,6 @@
 package com.anyshot.app.ui
 
+import com.anyshot.app.ui.components.glassFinish
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
@@ -425,7 +426,16 @@ fun DashboardScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { data ->
+                val colors = MaterialTheme.colorScheme
+                androidx.compose.material3.Snackbar(
+                    snackbarData = data,
+                    modifier = Modifier.glassFinish(22.dp, colors.inverseSurface),
+                    containerColor = if (LocalLiquidGlassEnabled.current) Color.Transparent else colors.inverseSurface
+                )
+            }
+        },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         val liquidGlassOn = LocalLiquidGlassEnabled.current

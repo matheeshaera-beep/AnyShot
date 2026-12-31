@@ -1,5 +1,7 @@
 package com.anyshot.app.ui.screens
 
+import com.anyshot.app.ui.components.glassLens
+import com.anyshot.app.ui.components.glassFinish
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -17,23 +19,20 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.runtime.State
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -70,6 +69,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import com.anyshot.app.ui.components.LiquidGlassBackdropHost
+import com.anyshot.app.ui.theme.LocalIsDarkTheme
+import com.anyshot.app.ui.theme.LocalLiquidGlassEnabled
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -110,6 +112,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -302,59 +306,46 @@ fun ScreenshotDetailModal(
         }
     }
 
-    // Hide Android system status bar (battery/clock) & navigation bar in fullscreen mode
-    DisposableEffect(showChrome, view) {
-        val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
-            .filterIsInstance<Activity>()
-            .firstOrNull()
-        val window = activity?.window
-        val controller = if (window != null) WindowCompat.getInsetsController(window, view) else null
-        if (controller != null) {
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (!showChrome) {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
+    val controller = remember(view, context) {
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()?.window?.let { WindowCompat.getInsetsController(it, view) }
+    }
+    DisposableEffect(controller) {
+        val previous = controller?.systemBarsBehavior
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (previous != null) controller.systemBarsBehavior = previous
         }
+    }
+    LaunchedEffect(showChrome, controller) {
+        if (showChrome) controller?.show(WindowInsetsCompat.Type.systemBars())
+        else controller?.hide(WindowInsetsCompat.Type.systemBars())
     }
 
     BackHandler(onBack = onDismiss)
 
     val stageAlpha = (1f - (abs(dismissDragY.value) / (dismissThresholdPx * 2.4f))).coerceIn(0.35f, 1f)
 
-    // Smooth GPU-driven fullscreen transition (zero layout re-measure/jump when hiding chrome or system bars)
-    val chromeProgress by animateFloatAsState(
+    val chromeProgress = animateFloatAsState(
         targetValue = if (showChrome) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 360f),
+        animationSpec = tween(240),
         label = "fullscreen_chrome_progress"
     )
-    val stageBaseColor by animateColorAsState(
-        targetValue = if (showChrome) MaterialTheme.colorScheme.background else Color.Black,
-        animationSpec = tween(durationMillis = 240),
-        label = "fullscreen_stage_bg"
-    )
-
-    // Latch non-zero system bar heights so top/bottom chrome never jumps mid-slide when bars hide
-    val liveStatusTopPx = WindowInsets.statusBars.getTop(density)
-    val liveNavBottomPx = WindowInsets.navigationBars.getBottom(density)
-    var stableStatusTopPx by remember { mutableIntStateOf(liveStatusTopPx) }
-    var stableNavBottomPx by remember { mutableIntStateOf(liveNavBottomPx) }
-    if (liveStatusTopPx > 0 && liveStatusTopPx != stableStatusTopPx) stableStatusTopPx = liveStatusTopPx
-    if (liveNavBottomPx > 0 && liveNavBottomPx != stableNavBottomPx) stableNavBottomPx = liveNavBottomPx
-    val stableStatusTopDp = with(density) { stableStatusTopPx.toDp() }
-    val stableNavBottomDp = with(density) { stableNavBottomPx.toDp() }
+    val stableStatusTopDp = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }
+    val stableNavBottomDp = with(density) { WindowInsets.navigationBarsIgnoringVisibility.getBottom(this).toDp() }
 
     var topChromePx by remember { mutableFloatStateOf(0f) }
     var bottomChromePx by remember { mutableFloatStateOf(0f) }
 
-    Box(
+    val glass = LocalLiquidGlassEnabled.current
+    val dark = LocalIsDarkTheme.current
+    val palette = MaterialTheme.colorScheme
+    LiquidGlassBackdropHost(
+        captureEnabled = glass,
+        backdropFloorColor = Color.Transparent,
         modifier = Modifier
             .fillMaxSize()
-            .background(stageBaseColor.copy(alpha = stageAlpha))
             .pointerInput(activeZoomScale) {
                 if (activeZoomScale <= 1f) {
                     detectVerticalDragGestures(
@@ -378,61 +369,61 @@ fun ScreenshotDetailModal(
                         }
                     )
                 }
-            }
-    ) {
-        // Permanently full-bleed stage: scales & centers smoothly on GPU between unobstructed chrome and fullscreen
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = activeZoomScale <= 1f,
-            pageSpacing = 16.dp,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val dismissScale = (1f - (dismissDragY.value / (dismissThresholdPx * 6f))).coerceIn(0.88f, 1f)
-                    scaleX = dismissScale
-                    scaleY = dismissScale
-                    translationY = dismissDragY.value
-                }
-        ) { pageIdx ->
-            val pageShot = pagerItems[pageIdx]
-            ZoomableScreenshotPage(
-                screenshot = pageShot,
-                topInset = topChromePx * chromeProgress,
-                bottomInset = bottomChromePx * chromeProgress,
-                onTapStage = { showChrome = !showChrome },
-                onScaleChanged = { newScale ->
-                    if (pageIdx == pagerState.currentPage) {
-                        activeZoomScale = newScale
+            },
+        backdropContent = {
+            Box(Modifier.matchParentSize().drawBehind {
+                drawRect(lerp(Color.Black, palette.background, chromeProgress.value).copy(alpha = stageAlpha))
+            })
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = activeZoomScale <= 1f,
+                pageSpacing = 16.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val dismissScale = (1f - (dismissDragY.value / (dismissThresholdPx * 6f))).coerceIn(0.88f, 1f)
+                        scaleX = dismissScale
+                        scaleY = dismissScale
+                        translationY = dismissDragY.value
                     }
-                }
-            )
+            ) { pageIdx ->
+                val pageShot = pagerItems[pageIdx]
+                ZoomableScreenshotPage(
+                    screenshot = pageShot,
+                    topInset = topChromePx + with(density) { 8.dp.toPx() },
+                    bottomInset = bottomChromePx,
+                    chromeProgress = chromeProgress,
+                    onTapStage = { showChrome = !showChrome },
+                    onScaleChanged = { newScale ->
+                        if (pageIdx == pagerState.currentPage) {
+                            activeZoomScale = newScale
+                        }
+                    }
+                )
+            }
         }
-
-        // Top Chrome overlay (slides & fades smoothly without resizing the image stage)
+    ) {
+        // Top Chrome overlay
         AnimatedVisibility(
             visible = showChrome,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) topChromePx = it.height.toFloat() },
-            enter = fadeIn(tween(220)) + slideInVertically(
-                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
-                initialOffsetY = { -it }
-            ),
-            exit = fadeOut(tween(180)) + slideOutVertically(
-                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
-                targetOffsetY = { -it }
-            )
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(240))
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = if (glass) Color.Transparent else palette.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth()
+                    .then(if (glass) Modifier.padding(top = stableStatusTopDp, start = 12.dp, end = 12.dp) else Modifier)
+                    .glassLens(26.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = stableStatusTopDp, start = 8.dp, end = 8.dp, bottom = 6.dp),
+                        .padding(top = if (glass) 6.dp else stableStatusTopDp, start = 8.dp, end = 8.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -501,6 +492,9 @@ fun ScreenshotDetailModal(
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
+                            modifier = Modifier.glassFinish(20.dp),
+                            shape = if (glass) RoundedCornerShape(20.dp) else androidx.compose.material3.MenuDefaults.shape,
+                            containerColor = if (glass) Color.Transparent else androidx.compose.material3.MenuDefaults.containerColor,
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
                             DropdownMenuItem(
@@ -541,21 +535,15 @@ fun ScreenshotDetailModal(
             }
         }
 
-        // Bottom Chrome overlay (slides & fades smoothly without resizing the image stage)
+        // Bottom Chrome overlay
         AnimatedVisibility(
             visible = showChrome,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) bottomChromePx = it.height.toFloat() },
-            enter = fadeIn(tween(220)) + slideInVertically(
-                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
-                initialOffsetY = { it }
-            ),
-            exit = fadeOut(tween(180)) + slideOutVertically(
-                animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
-                targetOffsetY = { it }
-            )
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(240))
         ) {
             Column(
                 modifier = Modifier
@@ -565,14 +553,14 @@ fun ScreenshotDetailModal(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    onClick = { showDetailsSheet = true },
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = if (glass) Color.Transparent else palette.surfaceContainerHigh.copy(alpha = 0.94f),
+                    border = if (glass) null else BorderStroke(0.75.dp, palette.outlineVariant),
                     modifier = Modifier.testTag("detail_open_details_sheet_btn")
+                        .clip(CircleShape).clickable { showDetailsSheet = true }.glassLens(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -592,9 +580,9 @@ fun ScreenshotDetailModal(
 
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
+                    color = if (glass) Color.Transparent else palette.surfaceContainerHighest.copy(alpha = 0.96f),
+                    border = if (glass) null else BorderStroke(0.75.dp, palette.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().glassLens(24.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -648,7 +636,11 @@ fun ScreenshotDetailModal(
                         ViewerActionButton(
                             icon = Icons.Rounded.Delete,
                             label = if (screenshot.status == "TRASHED") "Erase" else "Delete",
-                            tint = semantic.crimson,
+                            tint = when {
+                                !glass -> semantic.crimson
+                                dark -> Color(0xFFFFB4AB)
+                                else -> Color(0xFF950E19)
+                            },
                             onClick = {
                                 if (screenshot.status == "TRASHED") {
                                     showPermanentDeleteConfirm = true
@@ -697,10 +689,19 @@ fun ScreenshotDetailModal(
     // Grouped Material 3 Expressive Details Inspector Sheet
     if (showDetailsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        val sheetContainerColor = when {
+            !glass -> palette.surfaceContainerLow
+            dark -> Color(0xF511151E)
+            else -> Color(0xF5F4F7FC)
+        }
         ModalBottomSheet(
             onDismissRequest = { showDetailsSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            shape = sheetShape,
+            contentColor = palette.onSurface,
+            containerColor = sheetContainerColor,
+            scrimColor = Color.Black.copy(alpha = if (glass) 0.56f else 0.42f)
         ) {
             Column(
                 modifier = Modifier
@@ -718,26 +719,31 @@ fun ScreenshotDetailModal(
 
                 // Group 1: Tight 2dp grouped stack (Keep/Timer, Collections, Note)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                    ExpressiveGroupedCard(
+                        position = GroupedCardPosition.TOP,
+                        horizontalPadding = 0.dp
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "Retention & Auto-Delete Timer",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 item {
-                                    FilterChip(
+                                    DetailChip(
                                         selected = screenshot.status == "KEPT",
                                         onClick = onKeep,
                                         label = { Text("Keep forever") }
                                     )
                                 }
                                 items(DetailTimerPresets) { (mins, label) ->
-                                    FilterChip(
+                                    DetailChip(
                                         selected = activeTimerMinutes == mins,
                                         onClick = { onSetTimer(mins) },
                                         label = { Text(label) }
@@ -747,33 +753,38 @@ fun ScreenshotDetailModal(
                         }
                     }
 
-                    ExpressiveGroupedCard(position = GroupedCardPosition.MIDDLE) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                    ExpressiveGroupedCard(
+                        position = GroupedCardPosition.MIDDLE,
+                        horizontalPadding = 0.dp
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "Collection",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 item {
-                                    FilterChip(
+                                    DetailChip(
                                         selected = screenshot.collectionId == null,
                                         onClick = { onSelectCollection(null) },
                                         label = { Text("None") }
                                     )
                                 }
                                 items(collections, key = { it.id }) { col ->
-                                    FilterChip(
+                                    DetailChip(
                                         selected = screenshot.collectionId == col.id,
                                         onClick = { onSelectCollection(col.id) },
                                         label = { Text(col.name) }
                                     )
                                 }
                                 item {
-                                    FilterChip(
+                                    DetailChip(
                                         selected = false,
                                         onClick = { showNewCollectionDialog = true },
                                         leadingIcon = {
@@ -787,10 +798,7 @@ fun ScreenshotDetailModal(
                     }
 
                     ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = "Note",
                                 style = MaterialTheme.typography.labelLarge,
@@ -804,6 +812,7 @@ fun ScreenshotDetailModal(
                                     value = noteText,
                                     onValueChange = { noteText = it },
                                     placeholder = { Text("Add a searchable note…") },
+                                    shape = RoundedCornerShape(14.dp),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -834,10 +843,7 @@ fun ScreenshotDetailModal(
                 // Group 2: Smart OCR Chips + Collapsible File Metadata
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     ExpressiveGroupedCard(position = GroupedCardPosition.TOP) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -858,7 +864,7 @@ fun ScreenshotDetailModal(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     smartChips.forEach { chip ->
-                                        FilterChip(
+                                        DetailChip(
                                             selected = chip.isUrl || chip.isSensitive,
                                             onClick = {
                                                 if (chip.isUrl) {
@@ -905,12 +911,12 @@ fun ScreenshotDetailModal(
                         }
                     }
 
-                    ExpressiveGroupedCard(position = GroupedCardPosition.BOTTOM) {
+                    ExpressiveGroupedCard(
+                        position = GroupedCardPosition.BOTTOM,
+                        modifier = Modifier.clickable { showFileInfoExpanded = !showFileInfoExpanded }
+                    ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showFileInfoExpanded = !showFileInfoExpanded }
-                                .padding(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
@@ -1018,7 +1024,14 @@ fun ScreenshotDetailModal(
         ModalBottomSheet(
             onDismissRequest = { showFullInfoSheet = false },
             sheetState = infoSheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            contentColor = palette.onSurface,
+            containerColor = when {
+                !glass -> palette.surfaceContainerLow
+                dark -> Color(0xF511151E)
+                else -> Color(0xF5F4F7FC)
+            },
+            scrimColor = Color.Black.copy(alpha = if (glass) 0.56f else 0.42f)
         ) {
             Column(
                 modifier = Modifier
@@ -1061,6 +1074,14 @@ fun ScreenshotDetailModal(
         val reminderSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showReminderSheet = false },
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            contentColor = palette.onSurface,
+            containerColor = when {
+                !glass -> androidx.compose.material3.BottomSheetDefaults.ContainerColor
+                dark -> Color(0xF511151E)
+                else -> Color(0xF5F4F7FC)
+            },
+            scrimColor = Color.Black.copy(alpha = if (glass) 0.56f else 0.42f),
             sheetState = reminderSheetState
         ) {
             Column(
@@ -1083,8 +1104,9 @@ fun ScreenshotDetailModal(
                             showReminderSheet = false
                         },
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
+                        color = if (glass) Color.Transparent else palette.surfaceContainerHigh,
+                        contentColor = palette.onSurface,
+                        modifier = Modifier.fillMaxWidth().glassFinish(16.dp, interactive = true)
                     ) {
                         Text(label, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodyLarge)
                     }
@@ -1166,6 +1188,7 @@ private fun ZoomableScreenshotPage(
     screenshot: ScreenshotEntity,
     topInset: Float,
     bottomInset: Float,
+    chromeProgress: State<Float>,
     onTapStage: () -> Unit,
     onScaleChanged: (Float) -> Unit
 ) {
@@ -1194,10 +1217,14 @@ private fun ZoomableScreenshotPage(
 
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var frame by remember(screenshot.id) { mutableStateOf(IntSize.Zero) }
-    val geometry = ViewerGeometry(viewport, frame, topInset, bottomInset)
+    // Keep the exact fit and center from the start of a pinch until zoom resets.
+    var zoomProgress by remember(screenshot.id) { mutableFloatStateOf(1f) }
+    fun geometry() = ViewerGeometry(viewport, frame, topInset, bottomInset,
+        if (scale > 1f) zoomProgress else chromeProgress.value)
     val updateZoom by rememberUpdatedState { focus: Offset, pan: Offset, target: Float ->
         val next = target.coerceIn(1f, 8f).let { if (it < 1.01f) 1f else it }
-        offset = geometry.transform(offset, scale, next, focus, pan)
+        if (scale == 1f) zoomProgress = chromeProgress.value
+        offset = geometry().transform(offset, scale, next, focus, pan)
         scale = next
         onScaleChanged(next)
     }
@@ -1235,8 +1262,7 @@ private fun ZoomableScreenshotPage(
                         }
                     } while (event.changes.any { it.pressed })
                 }
-            }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            },
         contentAlignment = Alignment.Center
     ) {
         val bmp = fullBitmap
@@ -1251,8 +1277,26 @@ private fun ZoomableScreenshotPage(
                     val boxAspect = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
                     val fitW = if (imgAspect > boxAspect) maxWidth else maxHeight * imgAspect
                     val fitH = if (imgAspect > boxAspect) maxWidth / imgAspect else maxHeight
-                    val frameShape = RoundedCornerShape(if (scale > 1f) 0.dp else 10.dp)
                     val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                    // Fitted images end above the tools. Carry their colors into the
+                    // empty margin without hiding the bottom of the screenshot.
+                    if (LocalLiquidGlassEnabled.current && android.os.Build.VERSION.SDK_INT >= 31 &&
+                        bottomInset > 1f && scale == 1f
+                    ) {
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = null,
+                            alignment = Alignment.BottomCenter,
+                            contentScale = ContentScale.Crop,
+                            alpha = if (LocalIsDarkTheme.current) 0.36f else 0.22f,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(with(LocalDensity.current) { bottomInset.toDp() })
+                                .graphicsLayer { alpha = chromeProgress.value }
+                                .blur(46.dp, BlurredEdgeTreatment.Unbounded)
+                        )
+                    }
                     Image(
                         bitmap = imageBitmap,
                         contentDescription = screenshot.fileName,
@@ -1261,16 +1305,13 @@ private fun ZoomableScreenshotPage(
                             .size(fitW, fitH)
                             .onSizeChanged { frame = it }
                             .graphicsLayer {
+                                val geometry = geometry()
                                 val shift = geometry.clamp(offset, scale)
                                 scaleX = geometry.fit * scale
                                 scaleY = scaleX
                                 translationX = shift.x
                                 translationY = geometry.centerY + shift.y
                             }
-                            .clip(frameShape)
-                            .then(if (scale == 1f) Modifier.border(
-                                0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), frameShape
-                            ) else Modifier)
                     )
                 }
             }
@@ -1293,4 +1334,39 @@ private fun nextMorningNineMillis(): Long {
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
+}
+
+@Composable
+private fun DetailChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    leadingIcon: (@Composable () -> Unit)? = null
+) {
+    if (!LocalLiquidGlassEnabled.current) {
+        FilterChip(selected = selected, onClick = onClick, label = label, leadingIcon = leadingIcon)
+        return
+    }
+    val palette = MaterialTheme.colorScheme
+    val tint = if (selected) palette.secondaryContainer else palette.surfaceContainerHigh
+    val contentColor = if (selected) palette.onSecondaryContainer else palette.onSurface
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides contentColor
+    ) {
+        androidx.compose.material3.ProvideTextStyle(MaterialTheme.typography.labelLarge) {
+            Row(
+                modifier = Modifier
+                    .glassFinish(14.dp, tint, interactive = true)
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (leadingIcon != null) {
+                    leadingIcon()
+                }
+                label()
+            }
+        }
+    }
 }

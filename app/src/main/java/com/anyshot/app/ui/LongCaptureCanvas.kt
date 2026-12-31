@@ -29,16 +29,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 internal class CaptureViewport(val screen: IntSize, val width: Int, val height: Int, val inset: Float) {
     val fitWidth = screen.width.toFloat() / width
     val overview = minOf(fitWidth, (screen.height - 2 * inset).coerceAtLeast(1f) / height)
-    var scale by mutableFloatStateOf(fitWidth)
-    var origin by mutableStateOf(clamp(Offset(0f, inset), fitWidth))
+    var scale by mutableFloatStateOf(overview)
+    var origin by mutableStateOf(clamp(Offset(0f, inset), overview))
     val span get() = scale * height
     fun row(y: Float) = ((y - origin.y) / span).coerceIn(0f, 1f)
     fun handle(fraction: Float) = (origin.y + fraction * span).coerceIn(inset, screen.height - inset)
+
+    fun dragHandle(initial: Float, distance: Float): Float = row(handle(initial) + distance)
 
     private fun clamp(p: Offset, zoom: Float): Offset {
         val dx = screen.width - width * zoom
@@ -79,7 +80,10 @@ internal fun LongCaptureCanvas(
     val band = ((sizePx.height / view.scale).toInt().coerceIn(1, height) / 2).coerceAtLeast(1)
     val index = (view.row(0f) * height).toInt() / band
     LaunchedEffect(view, sample, band, index) {
-        if (sizePx.width == 0 || overview.height >= height / sample) return@LaunchedEffect
+        if (sizePx.width == 0 || overview.height >= height / sample) {
+            detail = null
+            return@LaunchedEffect
+        }
         delay(70)
         val rows = Rect(0, ((index - 1) * band).coerceAtLeast(0), width, ((index + 4) * band).coerceAtMost(height))
         detail = withContext(Dispatchers.IO) {
@@ -113,7 +117,8 @@ internal fun LongCaptureCanvas(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val a = abs(down.position.y - view.handle(cropTop))
                 val b = abs(down.position.y - view.handle(cropBottom))
-                val upper = a < b
+                // When both handles are pinned to one edge, move the one nearest the visible rows.
+                val upper = a < b || (a == b && view.handle(cropTop) > size.height / 2f)
                 val handle = minOf(a,b) <= inset && abs(down.position.x - size.width / 2f) <= 56.dp.toPx()
                 var pinch = false
                 var dragging = false
@@ -129,10 +134,11 @@ internal fun LongCaptureCanvas(
                     if (pinch || (pos - down.position).getDistance() > viewConfiguration.touchSlop) dragging = true
                     if (dragging && event.changes.any { it.pressed }) {
                         if (handle && !pinch) {
-                            val fraction = view.row(pos.y)
+                            val initial = if (upper) initialTop else initialBottom
+                            val fraction = view.dragHandle(initial, pos.y - down.position.y)
                             val gap = 1f / height
-                            if (upper) onCrop(fraction.coerceAtMost(initialBottom - gap), initialBottom)
-                            else onCrop(initialTop, fraction.coerceAtLeast(initialTop + gap))
+                            if (upper) onCrop(fraction.coerceIn(0f, (initialBottom - gap).coerceAtLeast(0f)), initialBottom)
+                            else onCrop(initialTop, fraction.coerceIn((initialTop + gap).coerceAtMost(1f), 1f))
                         } else {
                             val focus = event.calculateCentroid(useCurrent = false)
                             if (focus != Offset.Unspecified) view.move(focus, event.calculatePan(), event.calculateZoom())

@@ -2,6 +2,7 @@ package com.anyshot.app
 
 import com.anyshot.app.data.HudBackdropStyle
 import com.anyshot.app.ui.components.FloatingBarStyleSpec
+import com.anyshot.app.ui.components.GlassPod
 import com.anyshot.app.ui.components.LiquidGlass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,29 @@ class FloatingBarStyleSpecTest {
     }
 
     @Test
+    fun windowBlurTracksPreferenceWithoutCompoundingOnRotation() {
+        val spec = FloatingBarStyleSpec.resolve(HudBackdropStyle.LIQUID_GLASS)
+        assertEquals(0f, spec.withWindowStrength(-1f).windowBlurRadiusDp, 0f)
+        assertEquals(9f, spec.withWindowStrength(0.75f).windowBlurRadiusDp, 0f)
+        assertEquals(12f, spec.withWindowStrength(2f).windowBlurRadiusDp, 0f)
+        assertEquals(12f, spec.windowBlurRadiusDp, 0f)
+    }
+
+    @Test
+    fun liveGlassTransmitsBackgroundEvenUnderButtons() {
+        val glass = FloatingBarStyleSpec.resolve(HudBackdropStyle.LIQUID_GLASS)
+        for (dark in listOf(true, false)) {
+            val veil = if (dark) glass.windowLiveVeilAlphaDark else glass.windowLiveVeilAlphaLight
+            for (pod in GlassPod.entries) {
+                val alpha = (pod.argb(dark) ushr 24) / 255f
+                val transmission = (1f - veil) * (1f - alpha)
+                assertTrue("$pod should retain background color", transmission > 0.14f)
+                if (pod == GlassPod.Neutral) assertTrue(transmission in 0.30f..0.40f)
+            }
+        }
+    }
+
+    @Test
     fun agslShaderContainsRequiredOpticalAndSafetyGuards() {
         val shader = LiquidGlass.LIQUID_GLASS_AGSL
         assertTrue(shader.contains("half4 main(float2 fragCoord)"))
@@ -79,7 +103,7 @@ class FloatingBarStyleSpecTest {
         val frosted = FloatingBarStyleSpec.resolve(HudBackdropStyle.FROSTED)
 
         assertEquals(0f, solid.windowBlurRadiusDp, 0.001f)
-        assertEquals(18f, liquid.windowBlurRadiusDp, 0.001f)
+        assertEquals(12f, liquid.windowBlurRadiusDp, 0.001f)
         assertEquals(26f, tinted.windowBlurRadiusDp, 0.001f)
         assertEquals(32f, frosted.windowBlurRadiusDp, 0.001f)
 

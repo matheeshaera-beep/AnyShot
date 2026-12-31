@@ -563,8 +563,7 @@ fun FloatingBarPill(
             }
     }
 
-    // 100% solid, unmistakable icon inks & crisp solid-clarity backing pods for ALL glass modes
-    // while keeping the outer floating bar capsule pure refractive Liquid Glass / Frosted / Color!
+    // Keep glyphs opaque while the control surfaces transmit backdrop colors.
     val neutralInk = when {
         isGlass && isDark -> Color.White
         isGlass && !isDark -> Color(0xFF11151E)
@@ -572,6 +571,7 @@ fun FloatingBarPill(
     }
     val neutralPodBg = when {
         !isGlass -> MaterialTheme.colorScheme.surfaceContainerHighest
+        backdropStyle == HudBackdropStyle.LIQUID_GLASS -> Color(GlassPod.Neutral.argb(isDark))
         isDark -> Color(0xE0202634)
         else -> Color(0xECFFFFFF)
     }
@@ -583,6 +583,7 @@ fun FloatingBarPill(
 
     val keepPodBg = when {
         !isGlass -> MaterialTheme.colorScheme.primaryContainer
+        backdropStyle == HudBackdropStyle.LIQUID_GLASS -> Color(GlassPod.Keep.argb(isDark))
         isDark -> Color(0xE81C3B6E)
         else -> Color(0xF2DCE8FF)
     }
@@ -594,6 +595,7 @@ fun FloatingBarPill(
 
     val timerPodBg = when {
         !isGlass -> MaterialTheme.colorScheme.tertiaryContainer
+        backdropStyle == HudBackdropStyle.LIQUID_GLASS -> Color(GlassPod.Timer.argb(isDark))
         isDark -> Color(0xE8573B08)
         else -> Color(0xF2FFF0CC)
     }
@@ -605,6 +607,7 @@ fun FloatingBarPill(
 
     val deletePodBg = when {
         !isGlass -> MaterialTheme.colorScheme.errorContainer
+        backdropStyle == HudBackdropStyle.LIQUID_GLASS -> Color(GlassPod.Delete.argb(isDark))
         isDark -> Color(0xE8631A1A)
         else -> Color(0xF2FFE0DE)
     }

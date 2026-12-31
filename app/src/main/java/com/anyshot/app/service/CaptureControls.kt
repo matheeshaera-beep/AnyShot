@@ -146,14 +146,19 @@ internal class CaptureControls(private val service: AccessibilityService, privat
         val canvas = Canvas(result)
         val extra = (report.height - height).coerceIn(1, frame.height)
         val up = report.direction == 2
-        val strip = if (old == null) h else (h - old.height).coerceAtLeast(1)
-        if (old != null) {
-            val offset = if (up) strip else 0
-            canvas.drawBitmap(old, null, Rect(0, offset, w, offset + h - strip), null)
+        // Replace the previous fixed edge with the new content and one copy of the edge.
+        val fixed = if (up) report.fixedTop else report.fixedBottom
+        val rows = (extra + fixed).coerceIn(1, frame.height)
+        val strip = (h * rows.toFloat() / report.height).roundToInt().coerceIn(1, h)
+        if (old != null && strip < h) {
+            val trim = (old.height * fixed.toFloat() / height).roundToInt().coerceIn(0, old.height - 1)
+            val src = if (up) Rect(0, trim, w, old.height) else Rect(0, 0, w, old.height - trim)
+            val dst = if (up) Rect(0, strip, w, h) else Rect(0, 0, w, h - strip)
+            canvas.drawBitmap(old, src, dst, null)
         }
-        val y = if (up) 0 else frame.height - extra
+        val y = if (up) 0 else frame.height - rows
         val top = if (up) 0 else h - strip
-        canvas.drawBitmap(frame, Rect(0, y, frame.width, y + extra), Rect(0, top, w, top + strip), null)
+        canvas.drawBitmap(frame, Rect(0, y, frame.width, y + rows), Rect(0, top, w, top + strip), null)
         preview = result
         height = report.height
         thumbnail.setImageBitmap(result)

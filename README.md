@@ -66,11 +66,11 @@ There is no preset duration, step count or image size. Available storage, memory
 
 ## The Vault App
 
-* **Vault:** Automatically imports existing screenshots (while excluding `anyshot_edited_*` and `anyshot_restored_*` outputs). Filter by `All`, `Timers`, `Kept`, `Collections`, `By App`, `Trash`, or hardened `Private` vault. Includes a duplicate cleaner, multi-select PDF export, and a zoomable viewer.
+* **Vault:** Automatically imports existing screenshots (while excluding `anyshot_edited_*` and `anyshot_restored_*` outputs). Filter by `All`, `Timers`, `Kept`, `Collections`, `By App`, `Trash`, or hardened `Private` vault. Includes a duplicate cleaner, multi-select PDF export, and a zoomable viewer with **Live Text selection** (long-press any text on a screenshot to select with Android-style handles and copy or share).
 * **Hardened Private Vault:** Uses `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` authentication and automatically applies `FLAG_SECURE` while Private Vault content is on screen so Android Recents never captures private thumbnails.
 * **Unified Memory Pipeline:** Uses a single app-wide Coil `ImageLoader` (bounded 15% memory cache, no duplicate disk cache) across Compose grids and detail views.
 * **Search:** Fast offline full-text search (Room FTS4) across OCR text, notes, source apps, and collections.
-* **Editor:** Crop, annotate, or smart-redact sensitive info with a **Copy / Replace** toggle in the top bar so you can overwrite originals cleanly without leaving duplicate files behind.
+* **Editor:** Google Photos–style Liquid Glass bottom dock with Crop, Draw, Shapes, Text, and Smart PII Redact tools plus a **Copy / Replace** toggle in the top bar so you can overwrite originals cleanly without leaving duplicate files behind.
 * **Rules & Settings:** Default auto-delete timer, Trash retention (`Immediate`, `7 days`, `30 days`), Burn after use, metadata stripping, automatic PII checks before sharing, system popup hiding, Per-App Rules, local ZIP Backup/Restore, themes, and Root/Shizuku controls.
 
 ## Under the Hood
@@ -146,13 +146,15 @@ cd ..
 # 2. Run Android unit tests
 gradle :app:testDebugUnitTest --no-daemon
 
-# 3. Build signed, R8-minified Release APK
+# 3. Build signed, R8-minified Release APKs (Standard & Power)
 KEYSTORE_PATH=/path/to/anyshot-release.jks \
 STORE_PASSWORD=... \
 KEY_ALIAS=upload \
 KEY_PASSWORD=... \
-gradle :app:assembleRelease --no-daemon -PanyshotVersionName=3.9.1
+gradle :app:assembleStandardRelease :app:assemblePowerRelease --no-daemon -PanyshotVersionName=3.10.0
 ```
+
+See [CHANGELOG.md](./CHANGELOG.md) for the full release history.
 
 ### GitHub Actions Release Signing
 

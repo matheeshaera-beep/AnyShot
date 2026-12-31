@@ -19,9 +19,9 @@ import com.anyshot.app.service.SensitiveRegion
 
 internal enum class StudioDockTab(val label: String, @param:DrawableRes val iconRes: Int) {
     CROP("Crop", R.drawable.ic_hud_crop),
-    DRAW("Draw", R.drawable.ic_ui_brush),
+    DRAW("Draw", R.drawable.ic_editor_pen),
     SHAPES("Shapes", R.drawable.ic_ui_arrow_diag),
-    TEXT("Text", R.drawable.ic_ui_note),
+    TEXT("Text", R.drawable.ic_editor_text),
     REDACT("Redact", R.drawable.ic_hud_blur)
 }
 

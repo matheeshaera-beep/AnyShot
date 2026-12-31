@@ -34,6 +34,17 @@ data class OcrTextBox(
     val boundingBox: Rect
 )
 
+data class SelectableOcrWord(
+    val index: Int,
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val lineIndex: Int,
+    val blockIndex: Int
+)
+
 data class OcrScanResult(
     val fullText: String,
     val textBoxes: List<OcrTextBox>,
@@ -237,6 +248,73 @@ object OcrAndBarcodeEngine {
                 detectedOtp = otp,
                 errorMessage = null
             )
+        } finally {
+            withContext(NonCancellable) {
+                releaseScanSlot()
+            }
+        }
+    }
+
+    /**
+     * Lightweight word-level OCR for interactive Live Text selection in the screenshot viewer.
+     * Uses only the text recognizer (no barcode scanner) and returns words in reading order.
+     */
+    suspend fun recognizeSelectableWords(bitmap: Bitmap): List<SelectableOcrWord> = withContext(Dispatchers.IO) {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return@withContext emptyList()
+        val image = InputImage.fromBitmap(bitmap, 0)
+        val recognizer = acquireTextRecognizer()
+        try {
+            val result = try {
+                recognizer.process(image).awaitResult()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return@withContext emptyList()
+            }
+            val words = mutableListOf<SelectableOcrWord>()
+            var lineIdx = 0
+            result.textBlocks.forEachIndexed { blockIdx, block ->
+                for (line in block.lines) {
+                    val elements = line.elements
+                    if (elements.isEmpty()) {
+                        val lineBox = line.boundingBox
+                        if (lineBox != null && line.text.isNotBlank()) {
+                            words.add(
+                                SelectableOcrWord(
+                                    index = words.size,
+                                    text = line.text,
+                                    left = lineBox.left,
+                                    top = lineBox.top,
+                                    right = lineBox.right,
+                                    bottom = lineBox.bottom,
+                                    lineIndex = lineIdx,
+                                    blockIndex = blockIdx
+                                )
+                            )
+                        }
+                    } else {
+                        for (el in elements) {
+                            val elBox = el.boundingBox ?: continue
+                            val clean = el.text
+                            if (clean.isBlank()) continue
+                            words.add(
+                                SelectableOcrWord(
+                                    index = words.size,
+                                    text = clean,
+                                    left = elBox.left,
+                                    top = elBox.top,
+                                    right = elBox.right,
+                                    bottom = elBox.bottom,
+                                    lineIndex = lineIdx,
+                                    blockIndex = blockIdx
+                                )
+                            )
+                        }
+                    }
+                    lineIdx++
+                }
+            }
+            words
         } finally {
             withContext(NonCancellable) {
                 releaseScanSlot()

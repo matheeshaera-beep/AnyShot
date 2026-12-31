@@ -251,6 +251,7 @@ fun ScreenshotDetailModal(
     val pagerState = rememberPagerState(initialPage = currentIdx) { pagerItems.size }
 
     var activeZoomScale by remember(screenshot.id) { mutableFloatStateOf(1f) }
+    var textSelectionActive by remember(screenshot.id) { mutableStateOf(false) }
     var showChrome by remember { mutableStateOf(true) }
     var noteText by remember(screenshot.id, screenshot.note) { mutableStateOf(screenshot.note.orEmpty()) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -346,8 +347,8 @@ fun ScreenshotDetailModal(
         backdropFloorColor = Color.Transparent,
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(activeZoomScale) {
-                if (activeZoomScale <= 1f) {
+            .pointerInput(activeZoomScale, textSelectionActive) {
+                if (activeZoomScale <= 1f && !textSelectionActive) {
                     detectVerticalDragGestures(
                         onDragEnd = {
                             if (dismissDragY.value > dismissThresholdPx) {
@@ -376,7 +377,7 @@ fun ScreenshotDetailModal(
             })
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = activeZoomScale <= 1f,
+                userScrollEnabled = activeZoomScale <= 1f && !textSelectionActive,
                 pageSpacing = 16.dp,
                 modifier = Modifier
                     .fillMaxSize()
@@ -397,6 +398,11 @@ fun ScreenshotDetailModal(
                     onScaleChanged = { newScale ->
                         if (pageIdx == pagerState.currentPage) {
                             activeZoomScale = newScale
+                        }
+                    },
+                    onTextSelectionActiveChanged = { active ->
+                        if (pageIdx == pagerState.currentPage) {
+                            textSelectionActive = active
                         }
                     }
                 )
@@ -1190,16 +1196,29 @@ private fun ZoomableScreenshotPage(
     bottomInset: Float,
     chromeProgress: State<Float>,
     onTapStage: () -> Unit,
-    onScaleChanged: (Float) -> Unit
+    onScaleChanged: (Float) -> Unit,
+    onTextSelectionActiveChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     var fullBitmap by remember(screenshot.id) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(screenshot.id) { mutableStateOf(true) }
     var scale by remember(screenshot.id) { mutableFloatStateOf(1f) }
     var offset by remember(screenshot.id) { mutableStateOf(Offset.Zero) }
+    var ocrWords by remember(screenshot.id) { mutableStateOf<List<com.anyshot.app.service.SelectableOcrWord>>(emptyList()) }
+    var ocrLoaded by remember(screenshot.id) { mutableStateOf(false) }
+    var selectionRange by remember(screenshot.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    LaunchedEffect(selectionRange != null) {
+        onTextSelectionActiveChanged(selectionRange != null)
+    }
 
     LaunchedEffect(screenshot.id, screenshot.uriString, screenshot.filePath) {
         isLoading = true
+        ocrWords = emptyList()
+        ocrLoaded = false
+        selectionRange = null
         fullBitmap = ThumbnailCache.loadFullBitmap(
             context = context,
             uriString = screenshot.uriString,
@@ -1209,8 +1228,15 @@ private fun ZoomableScreenshotPage(
         isLoading = false
     }
 
+    LaunchedEffect(screenshot.id, fullBitmap) {
+        val bmp = fullBitmap ?: return@LaunchedEffect
+        ocrWords = OcrAndBarcodeEngine.recognizeSelectableWords(bmp)
+        ocrLoaded = true
+    }
+
     DisposableEffect(screenshot.id) {
         onDispose {
+            onTextSelectionActiveChanged(false)
             fullBitmap = null
         }
     }
@@ -1221,6 +1247,23 @@ private fun ZoomableScreenshotPage(
     var zoomProgress by remember(screenshot.id) { mutableFloatStateOf(1f) }
     fun geometry() = ViewerGeometry(viewport, frame, topInset, bottomInset,
         if (scale > 1f) zoomProgress else chromeProgress.value)
+    fun currentImageTransform(): ImageViewportTransform {
+        val bmp = fullBitmap ?: return ImageViewportTransform(0f, 0f, 0f, 0f, 0, 0)
+        val g = geometry()
+        val shift = g.clamp(offset, scale)
+        val renderedW = frame.width * g.fit * scale
+        val renderedH = frame.height * g.fit * scale
+        val cx = viewport.width / 2f + shift.x
+        val cy = viewport.height / 2f + g.centerY + shift.y
+        return ImageViewportTransform(
+            imgLeft = cx - renderedW / 2f,
+            imgTop = cy - renderedH / 2f,
+            renderedWidth = renderedW,
+            renderedHeight = renderedH,
+            bitmapWidth = bmp.width,
+            bitmapHeight = bmp.height
+        )
+    }
     val updateZoom by rememberUpdatedState { focus: Offset, pan: Offset, target: Float ->
         val next = target.coerceIn(1f, 8f).let { if (it < 1.01f) 1f else it }
         if (scale == 1f) zoomProgress = chromeProgress.value
@@ -1229,6 +1272,10 @@ private fun ZoomableScreenshotPage(
         onScaleChanged(next)
     }
     val tapStage by rememberUpdatedState(onTapStage)
+    val latestOcrWords by rememberUpdatedState(ocrWords)
+    val latestOcrLoaded by rememberUpdatedState(ocrLoaded)
+    val latestSelection by rememberUpdatedState(selectionRange)
+    val hitSlopScreenPx = with(density) { 28.dp.toPx() }
 
     Box(
         modifier = Modifier
@@ -1236,9 +1283,38 @@ private fun ZoomableScreenshotPage(
             .onSizeChanged { viewport = it }
             .pointerInput(screenshot.id) {
                 detectTapGestures(
-                    onTap = { tapStage() },
+                    onTap = {
+                        if (latestSelection != null) {
+                            selectionRange = null
+                        } else {
+                            tapStage()
+                        }
+                    },
                     onDoubleTap = { tap ->
-                        updateZoom(tap, Offset.Zero, if (scale > 1f) 1f else 2.4f)
+                        if (latestSelection != null) {
+                            selectionRange = null
+                        } else {
+                            updateZoom(tap, Offset.Zero, if (scale > 1f) 1f else 2.4f)
+                        }
+                    },
+                    onLongPress = { pressPoint ->
+                        val words = latestOcrWords
+                        val tf = currentImageTransform()
+                        if (!tf.isValid) return@detectTapGestures
+                        if (words.isEmpty()) {
+                            if (latestOcrLoaded) {
+                                Toast.makeText(context, "No selectable text found", Toast.LENGTH_SHORT).show()
+                            }
+                            return@detectTapGestures
+                        }
+                        val bmpPoint = tf.screenToBitmap(pressPoint)
+                        val hit = findWordAt(words, bmpPoint, hitSlopScreenPx * tf.bitmapPixelsPerScreenPixel)
+                        if (hit != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            selectionRange = hit to hit
+                        } else {
+                            Toast.makeText(context, "Hold directly on text to select", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 )
             }
@@ -1313,6 +1389,46 @@ private fun ZoomableScreenshotPage(
                                 translationY = geometry.centerY + shift.y
                             }
                     )
+                    val activeRange = selectionRange
+                    if (activeRange != null && ocrWords.isNotEmpty()) {
+                        LiveTextSelectionOverlay(
+                            words = ocrWords,
+                            selectionStart = activeRange.first,
+                            selectionEnd = activeRange.second,
+                            transform = currentImageTransform(),
+                            viewportSize = viewport,
+                            topSafePx = if (chromeProgress.value > 0.5f) topInset else 0f,
+                            bottomSafePx = if (chromeProgress.value > 0.5f) bottomInset else 0f,
+                            onSelectionChanged = { s, e -> selectionRange = s to e },
+                            onCopy = { text ->
+                                ScreenshotActions.copyTextToClipboard(
+                                    context = context,
+                                    label = "AnyShot",
+                                    text = text,
+                                    isSensitive = false
+                                )
+                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                selectionRange = null
+                            },
+                            onSelectAll = {
+                                if (ocrWords.isNotEmpty()) {
+                                    selectionRange = 0 to ocrWords.lastIndex
+                                }
+                            },
+                            onShare = { text ->
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share text").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
+                                selectionRange = null
+                            },
+                            onClear = { selectionRange = null }
+                        )
+                    }
                 }
             }
             else -> {

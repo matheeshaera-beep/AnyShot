@@ -1895,43 +1895,57 @@ class EditorActivity : ComponentActivity() {
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         )
 
+                        val isCropModified = cropLeft > 0.001f || cropTop > 0.001f ||
+                            cropRight < 0.999f || cropBottom < 0.999f ||
+                            rotationDegrees != 0 || canvasZoom > 1.01f
+
                         PortraitStudioDock(activeTab, controls = { tab ->
                             when (tab) {
                                 StudioDockTab.CROP -> {
-                                    LazyRow(
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        items(CropAspect.entries) { aspect ->
-                                            StudioPillButton(
-                                                label = aspect.label,
-                                                selected = cropAspect == aspect,
-                                                onClick = { applyCropAspect(aspect) }
-                                            )
-                                        }
-                                        item {
-                                            StudioPillButton(
-                                                label = "Rotate 90°",
-                                                selected = false,
-                                                onClick = {
-                                                    pushUndo()
-                                                    rotationDegrees = (rotationDegrees + 90) % 360
-                                                }
-                                            )
-                                        }
-                                        item {
-                                            StudioPillButton(
-                                                label = "Reset",
-                                                selected = false,
-                                                onClick = {
-                                                    pushUndo()
-                                                    cropLeft = 0f; cropTop = 0f; cropRight = 1f; cropBottom = 1f
-                                                    cropAspect = CropAspect.FREE
-                                                    rotationDegrees = 0
-                                                    canvasZoom = 1f; canvasPan = Offset.Zero
-                                                }
-                                            )
+                                        StudioIconAction(
+                                            iconRes = R.drawable.ic_editor_rotate,
+                                            contentDescription = "Rotate 90°",
+                                            onClick = {
+                                                pushUndo()
+                                                rotationDegrees = (rotationDegrees + 90) % 360
+                                            }
+                                        )
+                                        StudioIconAction(
+                                            iconRes = R.drawable.ic_editor_reset,
+                                            contentDescription = "Reset crop",
+                                            enabled = isCropModified,
+                                            onClick = {
+                                                pushUndo()
+                                                cropLeft = 0f; cropTop = 0f; cropRight = 1f; cropBottom = 1f
+                                                cropAspect = CropAspect.FREE
+                                                rotationDegrees = 0
+                                                canvasZoom = 1f; canvasPan = Offset.Zero
+                                            }
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .width(1.dp)
+                                                .height(20.dp)
+                                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                                        )
+                                        LazyRow(
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            items(CropAspect.entries) { aspect ->
+                                                StudioPillButton(
+                                                    label = aspect.label,
+                                                    selected = cropAspect == aspect,
+                                                    onClick = { applyCropAspect(aspect) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1939,12 +1953,15 @@ class EditorActivity : ComponentActivity() {
                                 StudioDockTab.DRAW -> {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             DrawSubTool.entries.forEach { sub ->
                                                 StudioPillButton(
-                                                    label = sub.label,
+                                                    label = if (sub == DrawSubTool.HIGHLIGHT) "Marker" else sub.label,
+                                                    iconRes = if (sub == DrawSubTool.PEN) R.drawable.ic_editor_pen
+                                                        else R.drawable.ic_editor_highlighter,
                                                     selected = drawSubTool == sub,
                                                     onClick = { drawSubTool = sub }
                                                 )
@@ -1953,8 +1970,24 @@ class EditorActivity : ComponentActivity() {
                                                 value = strokeWidthDp,
                                                 onValueChange = { strokeWidthDp = it },
                                                 valueRange = 2f..18f,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier.weight(1f).height(32.dp)
                                             )
+                                            Box(
+                                                modifier = Modifier.size(22.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size((strokeWidthDp.coerceIn(4f, 18f)).dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            selectedColor.copy(
+                                                                alpha = if (drawSubTool == DrawSubTool.HIGHLIGHT) 0.5f else 1f
+                                                            )
+                                                        )
+                                                        .border(0.75.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                                                )
+                                            }
                                         }
                                         ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
                                     }
@@ -1963,12 +1996,19 @@ class EditorActivity : ComponentActivity() {
                                 StudioDockTab.SHAPES -> {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             ShapeSubTool.entries.forEach { sub ->
-                                                StudioPillButton(
-                                                    label = sub.label,
+                                                val icon = when (sub) {
+                                                    ShapeSubTool.ARROW -> R.drawable.ic_ui_arrow_diag
+                                                    ShapeSubTool.RECT -> R.drawable.ic_editor_rect
+                                                    ShapeSubTool.CIRCLE -> R.drawable.ic_editor_circle
+                                                }
+                                                StudioIconAction(
+                                                    iconRes = icon,
+                                                    contentDescription = sub.label,
                                                     selected = shapeSubTool == sub,
                                                     onClick = { shapeSubTool = sub }
                                                 )
@@ -1977,7 +2017,12 @@ class EditorActivity : ComponentActivity() {
                                                 value = strokeWidthDp,
                                                 onValueChange = { strokeWidthDp = it },
                                                 valueRange = 2f..14f,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier.weight(1f).height(32.dp)
+                                            )
+                                            Text(
+                                                text = "${strokeWidthDp.roundToInt()}pt",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
@@ -1987,11 +2032,13 @@ class EditorActivity : ComponentActivity() {
                                 StudioDockTab.TEXT -> {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             StudioPillButton(
-                                                label = "+ Add text",
+                                                label = "Add text",
+                                                iconRes = R.drawable.ic_editor_text,
                                                 selected = true,
                                                 onClick = {
                                                     pendingTextPosition = Offset(0.5f, 0.5f)
@@ -2003,7 +2050,12 @@ class EditorActivity : ComponentActivity() {
                                                 value = textSizeSp,
                                                 onValueChange = { textSizeSp = it },
                                                 valueRange = 12f..32f,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier.weight(1f).height(32.dp)
+                                            )
+                                            Text(
+                                                text = "${textSizeSp.roundToInt()}sp",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         ColorSwatchRow(selectedColor = selectedColor, onSelect = { selectedColor = it })
@@ -2018,65 +2070,79 @@ class EditorActivity : ComponentActivity() {
                                     ) {
                                         StudioPillButton(
                                             label = "Pixelate",
+                                            iconRes = R.drawable.ic_hud_blur,
                                             selected = redactionStyle == RedactionStyle.PIXELATE,
                                             onClick = { redactionStyle = RedactionStyle.PIXELATE }
                                         )
                                         StudioPillButton(
                                             label = "Blackout",
+                                            iconRes = R.drawable.ic_ui_visibility_off,
                                             selected = redactionStyle == RedactionStyle.BLACKOUT,
                                             onClick = { redactionStyle = RedactionStyle.BLACKOUT }
                                         )
                                         Spacer(modifier = Modifier.weight(1f))
                                         StudioPillButton(
-                                            label = if (isScanningPii) "Scanning…" else "Scan PII",
-                                            selected = false,
+                                            label = if (isScanningPii) "Scanning…" else "Auto PII",
+                                            iconRes = R.drawable.ic_ui_sparkle,
+                                            selected = isScanningPii,
                                             onClick = { baseBitmap?.let { runSmartPiiScan(it) } }
                                         )
                                     }
                                 }
                             }
                         }) {
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (glass) .20f else 1f),
-                                border = if (glass) null else BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly
-                                ) {
-                                    StudioDockTab.entries.forEach { tab ->
-                                        val selected = activeTab == tab
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                StudioDockTab.entries.forEach { tab ->
+                                    val selected = activeTab == tab
+                                    val iconTint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    val labelColor = if (selected) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { activeTab = tab }
+                                            .padding(vertical = 2.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(
-                                                    if (selected) MaterialTheme.colorScheme.primaryContainer
-                                                    else Color.Transparent
+                                                .width(52.dp)
+                                                .height(30.dp)
+                                                .then(
+                                                    if (selected) {
+                                                        if (glass) Modifier.glassFinish(
+                                                            15.dp,
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                                        ) else Modifier
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                                    } else Modifier
                                                 )
-                                                .clickable { activeTab = tab }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
                                             Icon(
                                                 painter = painterResource(tab.iconRes),
                                                 contentDescription = tab.label,
-                                                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = tab.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                                tint = iconTint,
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = labelColor,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }
@@ -2139,7 +2205,7 @@ private fun PortraitStudioDock(
 ) {
     val glass = LocalLiquidGlassEnabled.current
     val density = LocalDensity.current
-    val rowHeight = with(density) { maxOf(48.dp, MaterialTheme.typography.labelLarge.lineHeight.toDp() + 20.dp) }
+    val rowHeight = 36.dp
     val swatchSpace = with(density) { 8.dp.roundToPx() + 30.dp.roundToPx() }
     val compact = tab == StudioDockTab.CROP || tab == StudioDockTab.REDACT
     val inset by animateIntAsState(
@@ -2150,10 +2216,17 @@ private fun PortraitStudioDock(
     Surface(
         color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface,
         tonalElevation = if (glass) 0.dp else 2.dp,
-        modifier = Modifier.fillMaxWidth().padding(top = with(density) { inset.toDp() }).glassLens(22.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = with(density) { inset.toDp() })
+            .then(if (glass) Modifier.padding(horizontal = 10.dp).navigationBarsPadding().padding(bottom = 8.dp) else Modifier)
+            .glassLens(26.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (glass) Modifier else Modifier.navigationBarsPadding())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Split one pixel budget so rounding cannot move the image during the transition.
@@ -2171,28 +2244,86 @@ private fun PortraitStudioDock(
 }
 
 @Composable
-private fun StudioPillButton(
-    label: String,
-    selected: Boolean,
+private fun StudioIconAction(
+    @androidx.annotation.DrawableRes iconRes: Int,
+    contentDescription: String,
+    selected: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val glass = LocalLiquidGlassEnabled.current
-    Surface(
-        modifier = Modifier.glassFinish(24.dp, if (selected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerHigh, interactive = true),
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (glass) Color.Transparent else if (selected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (glass || selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val palette = MaterialTheme.colorScheme
+    val tint = when {
+        selected -> palette.primaryContainer
+        else -> palette.surfaceContainerHigh.copy(alpha = if (glass) 0.55f else 1f)
+    }
+    val iconColor = when {
+        !enabled -> palette.onSurface.copy(alpha = 0.34f)
+        selected -> palette.onPrimaryContainer
+        else -> palette.onSurface
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(34.dp)
+            .then(
+                if (glass) Modifier.glassFinish(17.dp, tint, interactive = enabled)
+                else Modifier
+                    .clip(CircleShape)
+                    .background(tint)
+                    .then(if (selected) Modifier else Modifier.border(0.75.dp, palette.outlineVariant, CircleShape))
+            )
+            .clickable(enabled = enabled, onClick = onClick)
     ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = iconColor,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun StudioPillButton(
+    label: String,
+    selected: Boolean,
+    @androidx.annotation.DrawableRes iconRes: Int? = null,
+    onClick: () -> Unit
+) {
+    val glass = LocalLiquidGlassEnabled.current
+    val palette = MaterialTheme.colorScheme
+    val tint = if (selected) palette.primaryContainer else palette.surfaceContainerHigh.copy(alpha = if (glass) 0.55f else 1f)
+    val contentColor = if (selected) palette.onPrimaryContainer else palette.onSurface
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .height(34.dp)
+            .then(
+                if (glass) Modifier.glassFinish(17.dp, tint, interactive = true)
+                else Modifier
+                    .clip(CircleShape)
+                    .background(tint)
+                    .then(if (selected) Modifier else Modifier.border(0.75.dp, palette.outlineVariant, CircleShape))
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (iconRes != null) 11.dp else 13.dp)
+    ) {
+        if (iconRes != null) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(15.dp)
+            )
+        }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1
         )
     }
 }
@@ -2203,6 +2334,7 @@ private fun ColorSwatchRow(
     onSelect: (Color) -> Unit
 ) {
     LazyRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2210,16 +2342,23 @@ private fun ColorSwatchRow(
             val selected = color == selectedColor
             Box(
                 modifier = Modifier
-                    .size(if (selected) 30.dp else 26.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(color)
-                    .border(
-                        width = if (selected) 2.5.dp else 1.dp,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                        shape = CircleShape
+                    .then(
+                        if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        else Modifier
                     )
-                    .clickable { onSelect(color) }
-            )
+                    .clickable { onSelect(color) },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (selected) 20.dp else 24.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                )
+            }
         }
     }
 }
